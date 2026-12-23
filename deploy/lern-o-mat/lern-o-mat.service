@@ -1,0 +1,55 @@
+# Lern-O-Mat: Server mit eingebetteter Oberfläche, ein Programm.
+# `make deploy` legt die Datei nach /etc/systemd/system/lern-o-mat.service.
+# Davor steht Traefik, siehe traefik-lern-o-mat.yml.
+
+[Unit]
+Description=Lern-O-Mat (Lernzettel, Quiz, Karteikarten, Lernpfad)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=lern-o-mat
+Group=lern-o-mat
+ExecStart=/opt/lern-o-mat/lern-o-mat
+WorkingDirectory=/var/lib/lern-o-mat
+StateDirectory=lern-o-mat
+# Datenbank und Fotos liest nur der Dienst selbst (und root)
+StateDirectoryMode=0700
+UMask=0077
+# Nur für Traefik auf demselben Rechner erreichbar.
+# Belegt: 3001 Ausgebremst, 3002 Molthar, 3003 Doppelkopf, 3004 Spielothek,
+# 3005 VOKABOX, 3006 QUITT, 3007 vboard, 3009 ai-connector.
+Environment=HOST=127.0.0.1
+Environment=PORT=3008
+Environment=BASIS_URL=https://lern-o-mat.apps.diefranks.eu
+Environment=COOKIE_SICHER=1
+Environment=DATEN_DIR=/var/lib/lern-o-mat
+Environment=WOERTERBUCH_DIR=/opt/lern-o-mat/woerterbuch
+# KI_URL, KI_TOKEN, KI_GERAETE_TOKEN. Fehlt die Datei, läuft die App ohne KI.
+EnvironmentFile=-/etc/lern-o-mat/ki.env
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+# Der Server hat 833 MB für alle Apps. Im Leerlauf gemessen: rund 40 MB (auf dem Mac).
+MemoryMax=250M
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
