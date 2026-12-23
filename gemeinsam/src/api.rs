@@ -1,0 +1,362 @@
+//! Anfragen und Antworten der Schnittstelle zwischen Frontend und Backend.
+use crate::lernpfad::{FrageRef, SchrittRef};
+use crate::zettel::{Aufgabe, Grafik, Inhalt};
+use chrono::NaiveDate;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ich {
+    pub id: i64,
+    pub name: String,
+    pub admin: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Anmeldung {
+    pub name: String,
+    pub passwort: String,
+}
+
+/// Neues Konto (Einladung, erste Einrichtung) oder neues Passwort (Zurücksetzen).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MitLink {
+    pub link: String,
+    pub name: String,
+    pub passwort: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkArt { Einladung, Einrichtung, Passwort }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LinkInfo {
+    pub art: LinkArt,
+    pub name: String,
+    /// Lernzettel, die dieser Link freigibt.
+    pub zettel: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Einladung {
+    pub id: i64,
+    /// Nur direkt nach dem Erstellen gefüllt, gespeichert wird nur der Fingerabdruck.
+    pub link: Option<String>,
+    pub gueltig_bis: i64,
+    pub genutzt: u32,
+    pub hoechstens: u32,
+    pub gesperrt: bool,
+    /// Lernzettel, die alle sehen, die diesen Link benutzt haben.
+    pub zettel: Vec<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Konto { pub id: i64, pub name: String, pub admin: bool, pub seit: i64 }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NeuerLink { pub link: String }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KiStatus { pub bereit: bool, pub meldung: String, pub wartend: u32 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Umfang { Kurz, #[default] Mittel, Lang }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NeuesVorhaben {
+    pub fach: String,
+    pub klasse: u8,
+    /// Titel der Lektüre, für die Namensprüfung; leer, wenn keine.
+    pub werk: String,
+    pub umfang: Umfang,
+    /// Vorgegebene Themen; leer = KI schlägt vor.
+    pub themen: Vec<String>,
+    /// Ohne Nachfragen durchlaufen.
+    pub automatisch: bool,
+    /// Schon abgelesene Seiten aus dem Ordner des Fachs.
+    pub seiten: Vec<i64>,
+    /// Lernstoff zu den Themen aus dem Internet holen; sonst zählen nur die Aufschriebe.
+    #[serde(default)]
+    pub internet: bool,
+    /// Danach gleich einen Lernpfad anlegen.
+    #[serde(default)]
+    pub pfad: Option<PfadWunsch>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PfadWunsch { pub titel: String, pub datum: chrono::NaiveDate, pub ziel: u8 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    /// Fotos werden hochgeladen.
+    Hochladen,
+    /// KI liest Seiten ab.
+    Lesen,
+    /// Admin prüft den Text.
+    Pruefen,
+    /// KI sucht Themen oder ordnet zu.
+    Zuordnen,
+    /// Admin prüft die Zuordnung.
+    Themen,
+    /// KI schreibt Lernzettel.
+    Erstellen,
+    Fertig,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Thema {
+    pub titel: String,
+    pub seiten: Vec<i64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StellenArt {
+    /// Es gibt genau einen guten Vorschlag.
+    Vorschlag,
+    /// Mehrere Möglichkeiten.
+    Mehrdeutig,
+    Unbekannt,
+}
+
+/// Auffällige Stelle im abgelesenen Text; `von`/`bis` sind Byte-Positionen.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Stelle {
+    pub von: usize,
+    pub bis: usize,
+    pub art: StellenArt,
+    pub formel: bool,
+    pub vorschlaege: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Seite {
+    pub id: i64,
+    pub fach: String,
+    pub nummer: u32,
+    /// None, solange noch nicht abgelesen.
+    pub text: Option<String>,
+    pub fehler: Option<String>,
+    pub stellen: Vec<Stelle>,
+    /// Automatisch berichtigt: (gelesen, geändert in).
+    pub korrekturen: Vec<(String, String)>,
+    pub erstellt: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Vorhaben {
+    pub id: i64,
+    pub angaben: NeuesVorhaben,
+    pub phase: Phase,
+    pub seiten: Vec<Seite>,
+    pub themen: Vec<Thema>,
+    /// Zeile für den Fortschritt, z. B. „Seite 3 von 12“.
+    pub schritt: String,
+    pub fehler: Vec<String>,
+    /// Fertige Kapitel.
+    pub kapitel: Vec<String>,
+    /// Der Lernzettel, sobald das erste Kapitel fertig ist.
+    pub zettel: Option<i64>,
+    /// Der gewünschte Lernpfad, sobald er angelegt ist.
+    pub pfad: Option<i64>,
+    pub erstellt: i64,
+}
+
+/// Ein Lernzettel mit allen Kapiteln.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ZettelKurz {
+    pub id: i64,
+    pub titel: String,
+    pub fach: String,
+    pub klasse: u8,
+    /// Für alle Konten sichtbar, unabhängig von Links.
+    pub freigegeben: bool,
+    pub kapitel: Vec<String>,
+    pub fragen: u32,
+    pub erstellt: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Kapitel {
+    pub id: i64,
+    pub thema: String,
+    /// Falsch, wenn das Kapitel ohne eigene Aufschriebe entstand.
+    pub aus_aufschrieben: bool,
+    pub inhalt: Inhalt,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct QuizErgebnis { pub richtig: u32, pub gesamt: u32, pub am: i64 }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// `alt`: aus der Zeit, als Arbeiten nur ein Thema und eine Schwierigkeit hatten.
+pub struct ProbearbeitKurz { pub id: i64, pub titel: String, pub alt: bool, pub bearbeitungen: Vec<BearbeitungKurz> }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BearbeitungKurz { pub id: i64, pub abgegeben: bool, pub note: Option<f64>, pub am: i64 }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Zettel {
+    pub kurz: ZettelKurz,
+    pub kapitel: Vec<Kapitel>,
+    /// Fragen, die gerade schwerfallen, zuerst.
+    pub reihenfolge: Vec<FrageRef>,
+    /// Zuletzt falsch beantwortete Fragen.
+    pub schwierig: Vec<FrageRef>,
+    pub quiz: Vec<QuizErgebnis>,
+    pub probearbeiten: Vec<ProbearbeitKurz>,
+    /// Probearbeiten und Grafiken, die die KI noch erstellt.
+    pub in_arbeit: u32,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Antwort {
+    pub frage: FrageRef,
+    pub richtig: bool,
+    /// Karteikarten: 1 nochmal, 2 schwer, 3 gut, 4 einfach. Geht vor `richtig`.
+    #[serde(default)]
+    pub bewertung: Option<u8>,
+}
+
+/// Eigener Lernstand zu einem Lernzettel.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ZettelStand {
+    pub id: i64,
+    pub titel: String,
+    pub fach: String,
+    pub fragen: u32,
+    /// Mindestens einmal richtig, und davon sicher (Fach 3 und höher).
+    pub gewusst: u32,
+    pub sicher: u32,
+    /// Heute zu wiederholen, ohne die noch nie gezeigten.
+    pub faellig: u32,
+    pub noten: Vec<BearbeitungKurz>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Bearbeitung {
+    pub id: i64,
+    pub zettel: i64,
+    pub thema: String,
+    pub klasse: u8,
+    pub schwer: bool,
+    pub minuten: u32,
+    pub aufgaben: Vec<Aufgabe>,
+    pub antworten: Vec<String>,
+    pub punkte: Vec<Option<f64>>,
+    pub abgegeben: bool,
+    pub note: Option<f64>,
+    pub korrektur: Korrektur,
+    /// Je Aufgabe eine Rückmeldung der KI, sobald sie fertig ist.
+    pub feedback: Vec<Rueckmeldung>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Korrektur { #[default] Keine, Wartet, Fertig, Fehler }
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Rueckmeldung {
+    /// Vorschlag; die Person kann ihre Punkte ändern.
+    pub punkte: Option<f64>,
+    pub gut: String,
+    pub fehlt: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NeuerPfad { pub titel: String, pub datum: NaiveDate, pub ziel: u8, pub zettel: Vec<i64> }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PfadKurz {
+    pub id: i64,
+    pub titel: String,
+    pub datum: NaiveDate,
+    pub ziel: u8,
+    pub tage: i64,
+    pub fortschritt: u8,
+    /// Offene Aufgaben heute.
+    pub heute_offen: u32,
+    pub sterne: u32,
+    pub sterne_moeglich: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PfadTag { pub tag: NaiveDate, pub lesen: u32, pub fragen: u32, pub probearbeiten: u32 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StationsStand { Geschafft, Dran, Gesperrt }
+
+/// Ein Erklärschritt mit seinen Fragen.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Station {
+    pub schritt: SchrittRef,
+    pub zettel: i64,
+    pub kapitel: String,
+    pub fragen: Vec<FrageRef>,
+    /// Dazu ein paar Fragen aus früheren Stationen.
+    pub auffrischen: Vec<FrageRef>,
+    /// 0 bis 3, der beste Versuch zählt.
+    pub sterne: u8,
+    pub stand: StationsStand,
+    /// Gehört zur heutigen Etappe.
+    pub heute: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// Eine Arbeit über alle Lernzettel des Pfads. `bereit`: Die KI ist mit den Aufgaben fertig.
+pub struct PfadProbe { pub bereit: bool, pub geschrieben: bool, pub frei: bool, pub note: Option<f64> }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pfad {
+    pub kurz: PfadKurz,
+    /// Offene Wiederholungen von heute; erst danach geht es mit Neuem weiter.
+    pub wiederholen: Vec<FrageRef>,
+    pub stationen: Vec<Station>,
+    pub probe: PfadProbe,
+    pub tage: Vec<PfadTag>,
+    pub zettel: Vec<ZettelKurz>,
+}
+
+/// Ergebnis einer Station: beim ersten Versuch richtig.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct StationsErgebnis { pub schritt: SchrittRef, pub richtig: u32, pub gesamt: u32 }
+
+// ── Chat ──────────────────────────────────────────────────────────────────
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChatKurz { pub id: i64, pub titel: String, pub am: i64 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AntwortStand { Fertig, Wartet, Laeuft, Fehler }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Nachricht {
+    pub id: i64,
+    pub von_ki: bool,
+    pub text: String,
+    /// Bilder, die noch da sind; sie werden nach 24 Stunden gelöscht.
+    pub bilder: Vec<i64>,
+    pub grafik: Option<Grafik>,
+    pub stand: AntwortStand,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Chat {
+    pub id: i64,
+    pub titel: String,
+    /// Lernzettel, über den gesprochen wird.
+    pub zettel: Option<(i64, String)>,
+    pub nachrichten: Vec<Nachricht>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NeuerChat { pub zettel: Option<i64> }
+
+/// `bilder`: Nummern vorher hochgeladener Bilder.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NeueNachricht { pub text: String, pub bilder: Vec<i64> }

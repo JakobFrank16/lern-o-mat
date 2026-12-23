@@ -1,0 +1,423 @@
+//! Lernzettel, Fragen und Probearbeiten. Das Lesen verzeiht, was lokale Modelle ungenau liefern.
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+
+/// Liste aus Texten; nimmt auch einen durchgehenden Text und teilt ihn in Absätze.
+fn texte<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Ok(als_texte(&Value::deserialize(d)?))
+}
+
+fn als_texte(v: &Value) -> Vec<String> {
+    let roh: Vec<String> = match v {
+        Value::Null => vec![],
+        Value::String(s) => absaetze(s),
+        Value::Array(a) => a.iter().map(als_text).collect(),
+        Value::Object(o) => o.iter().map(|(k, w)| format!("{k}: {}", als_text(w))).collect(),
+        andere => vec![andere.to_string()],
+    };
+    roh.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+}
+
+fn als_text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.trim().to_string(),
+        Value::Null => String::new(),
+        Value::Object(o) => o.values().map(als_text).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(": "),
+        Value::Array(a) => a.iter().map(als_text).collect::<Vec<_>>().join(", "),
+        andere => andere.to_string(),
+    }
+}
+
+fn text<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(als_text(&Value::deserialize(d)?))
+}
+
+fn zeilen<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Vec<String>>, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Array(a) => a.iter().map(|z| match z {
+            Value::Array(zellen) => zellen.iter().map(als_text).collect(),
+            Value::Object(o) => o.values().map(als_text).collect(),
+            andere => vec![als_text(andere)],
+        }).collect(),
+        _ => vec![],
+    })
+}
+
+/// Teilt an Zeilenumbrüchen, sonst zu lange Texte nach etwa zwei Sätzen.
+fn absaetze(s: &str) -> Vec<String> {
+    let teile: Vec<String> = s.lines().map(str::trim).filter(|z| !z.is_empty()).map(String::from).collect();
+    if teile.len() != 1 || teile[0].chars().count() < 240 {
+        return teile;
+    }
+    let mut aus = vec![String::new()];
+    for satz in teile[0].split_inclusive(". ") {
+        if aus.last().is_some_and(|a| a.chars().count() > 160) {
+            aus.push(String::new());
+        }
+        aus.last_mut().unwrap().push_str(satz);
+    }
+    aus
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GrafikTyp {
+    Ablauf,
+    Zeitstrahl,
+    #[default]
+    Mindmap,
+    Vergleich,
+    Kreislauf,
+    /// Figuren oder Begriffe mit beschrifteten Pfeilen.
+    Beziehungen,
+    Saeulen,
+    Linien,
+    /// Schaubild aus Termen in x.
+    Funktion,
+    /// Kraftpfeile an einem Körper.
+    Kraefte,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kante {
+    #[serde(deserialize_with = "text")]
+    pub von: String,
+    #[serde(deserialize_with = "text")]
+    pub zu: String,
+    #[serde(deserialize_with = "text")]
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Wert {
+    #[serde(deserialize_with = "text")]
+    pub name: String,
+    #[serde(deserialize_with = "zahl")]
+    pub wert: f64,
+    /// Nur bei Kräften: oben, unten, links, rechts, auch kombiniert.
+    #[serde(deserialize_with = "text")]
+    pub richtung: String,
+}
+
+fn zahl<'de, D: Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),
+        Value::String(s) => s.trim().replace(',', ".").split_whitespace().next().and_then(|z| z.parse().ok()).unwrap_or(f64::NAN),
+        _ => f64::NAN,
+    })
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Grafik {
+    pub typ: GrafikTyp,
+    #[serde(deserialize_with = "text")]
+    pub titel: String,
+    #[serde(deserialize_with = "text")]
+    pub mitte: String,
+    #[serde(deserialize_with = "texte")]
+    pub punkte: Vec<String>,
+    /// Eine leere erste Überschrift darf fehlen, siehe `kopf`.
+    #[serde(deserialize_with = "texte")]
+    pub spalten: Vec<String>,
+    #[serde(deserialize_with = "zeilen")]
+    pub zeilen: Vec<Vec<String>>,
+    pub kanten: Vec<Kante>,
+    pub werte: Vec<Wert>,
+    #[serde(deserialize_with = "text")]
+    pub x_achse: String,
+    #[serde(deserialize_with = "text")]
+    pub y_achse: String,
+    #[serde(deserialize_with = "texte")]
+    pub terme: Vec<String>,
+    #[serde(deserialize_with = "zahl")]
+    pub x_von: f64,
+    #[serde(deserialize_with = "zahl")]
+    pub x_bis: f64,
+}
+
+/// Grafik zu einem Erklärschritt (ab 0).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Abbildung { pub schritt: usize, pub grafik: Grafik }
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Beispiel { pub schritt: usize, pub text: String }
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Frage {
+    /// Fortlaufend im Zettel, bleibt gleich, solange der Zettel lebt.
+    pub id: u32,
+    /// 1 leicht, 2 mittel, 3 schwer
+    pub stufe: u8,
+    #[serde(deserialize_with = "text")]
+    pub frage: String,
+    #[serde(deserialize_with = "text")]
+    pub antwort: String,
+    #[serde(deserialize_with = "texte")]
+    pub falsch: Vec<String>,
+}
+
+impl Frage {
+    pub fn brauchbar(&self) -> bool {
+        let gleich = |a: &str, b: &str| normal(a) == normal(b);
+        !self.frage.is_empty()
+            && !self.antwort.is_empty()
+            && self.falsch.len() >= 2
+            && !self.falsch.iter().any(|f| gleich(f, &self.antwort))
+            && !gleich(&self.falsch[0], &self.falsch[1])
+    }
+}
+
+/// Für den Vergleich, ob zwei Texte dasselbe sagen: nur Buchstaben und Ziffern, klein.
+pub fn normal(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// Anfänge der längeren Wörter: So zählen „Verwandte“ und „Verwandten“ als gleich.
+fn anfaenge(s: &str) -> std::collections::BTreeSet<String> {
+    s.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 3).map(|w| w.to_lowercase().chars().take(6).collect()).collect()
+}
+
+/// Fragen zwei Sätze fast dasselbe? Verglichen werden die Anfänge der Inhaltswörter.
+/// Fragefloskeln und Wörter aus dem Thema zählen nicht, die kommen überall vor.
+pub fn aehnlich(a: &str, b: &str, thema: &str) -> bool {
+    const FLOSKELN: &[&str] = &["welche", "welch", "warum", "wieso", "worum", "wofür", "wodurc", "rolle", "spielt", "spiele", "funkti", "bedeut", "haben", "wird", "werden", "wurde", "eine", "einem", "einen",
+        "einer", "eines", "dass", "nicht", "oder", "sich", "beim", "zwisch", "gibt", "sind", "sein", "seine", "ihre", "ihren", "nach", "nennt", "versch", "diese", "dieser", "durch", "über", "wichti", "typisc"];
+    let thema = anfaenge(thema);
+    let woerter = |s: &str| anfaenge(s).into_iter().filter(|w| !FLOSKELN.contains(&w.as_str()) && !thema.contains(w)).collect::<std::collections::BTreeSet<_>>();
+    let (a, b) = (woerter(a), woerter(b));
+    let (gemeinsam, kurz, lang) = (a.intersection(&b).count(), a.len().min(b.len()), a.len().max(b.len()));
+    // Gemessen an der kürzeren Frage: Ein angehängter Nebensatz macht noch keine neue.
+    if kurz >= 2 { gemeinsam * 4 >= kurz * 3 } else { gemeinsam == 1 && lang == 1 }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Inhalt {
+    #[serde(deserialize_with = "text")]
+    pub ueberblick: String,
+    #[serde(deserialize_with = "texte")]
+    pub kernpunkte: Vec<String>,
+    #[serde(deserialize_with = "texte")]
+    pub begriffe: Vec<String>,
+    #[serde(deserialize_with = "texte")]
+    pub erklaerschritte: Vec<String>,
+    /// Übersichtsgrafik älterer Zettel; neue haben Abbildungen an den Schritten.
+    pub grafik: Grafik,
+    pub abbildungen: Vec<Abbildung>,
+    pub beispiele: Vec<Beispiel>,
+    #[serde(deserialize_with = "text")]
+    pub hinweis: String,
+    pub fragen: Vec<Frage>,
+    /// Artikel aus dem Internet, auf denen das Kapitel beruht.
+    pub quellen: Vec<Quelle>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Quelle { pub titel: String, pub url: String }
+
+
+impl Inhalt {
+    pub fn pruefe(&self) -> Result<(), &'static str> {
+        if self.ueberblick.is_empty() {
+            return Err("Überblick fehlt");
+        }
+        if self.kernpunkte.len() < 3 {
+            return Err("zu wenige Kernpunkte");
+        }
+        if self.erklaerschritte.is_empty() {
+            return Err("Erklärung fehlt");
+        }
+        Ok(())
+    }
+
+    /// Welcher Erklärschritt eine Frage beantwortet, in der Reihenfolge der Fragen. Der Lernpfad fragt damit nur ab, was schon erklärt ist.
+    pub fn schritt_je_frage(&self) -> Vec<u32> {
+        let n = self.erklaerschritte.len().max(1);
+        let schritte: Vec<_> = self.erklaerschritte.iter().map(|s| anfaenge(s)).collect();
+        let punkte: Vec<Vec<usize>> = self.fragen.iter().map(|f| {
+            let w = anfaenge(&format!("{} {}", f.frage, f.antwort));
+            (0..n).map(|s| schritte.get(s).map_or(0, |x| x.intersection(&w).count())).collect()
+        }).collect();
+        // Bei Gleichstand der spätere Schritt: Dann ist sicher alles Nötige erklärt.
+        let mut aus: Vec<usize> = punkte.iter().map(|p| if p.iter().all(|x| *x == 0) { n - 1 } else { (0..n).max_by_key(|s| (p[*s], *s)).unwrap_or(0) }).collect();
+        // Kein Schritt ohne Frage: Er bekommt die passendste von einem späteren oder vollen Schritt.
+        for s in 0..n {
+            if aus.contains(&s) { continue; }
+            let frei = (0..aus.len()).filter(|i| aus.iter().filter(|x| **x == aus[*i]).count() >= 2).max_by_key(|i| (punkte[*i].get(s).copied(), aus.iter().filter(|x| **x == aus[*i]).count()));
+            if let Some(i) = frei { aus[i] = s; }
+        }
+        aus.into_iter().map(|s| s as u32).collect()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Aufgabe {
+    #[serde(deserialize_with = "text")]
+    pub text: String,
+    #[serde(deserialize_with = "punkte")]
+    pub punkte: u32,
+    /// Leer, solange die Arbeit nicht abgegeben ist.
+    #[serde(deserialize_with = "text")]
+    pub loesung: String,
+    /// 1 leicht, 2 mittel, 3 schwer; 0 bei älteren Arbeiten.
+    #[serde(deserialize_with = "stufe")]
+    pub stufe: u8,
+    #[serde(deserialize_with = "text")]
+    pub thema: String,
+}
+
+fn stufe<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> { Ok(punkte(d)?.min(3) as u8) }
+
+/// Welche Stufen ein Thema in der Probearbeit bekommt. Jedes Thema kommt vor, und zusammen kommen alle Stufen vor.
+pub fn stufen_fuer(thema: usize, themen: usize) -> &'static [u8] {
+    match (themen, thema % 3) {
+        (0 | 1, _) => &[1, 1, 2, 2, 3, 3],
+        (2 | 3, _) => &[1, 2, 3],
+        (4 | 5, 0) => &[1, 2],
+        (4 | 5, 1) => &[2, 3],
+        (4 | 5, _) => &[1, 3],
+        (_, 0) => &[1],
+        (_, 1) => &[2],
+        _ => &[3],
+    }
+}
+
+/// Setzt aus den Probearbeiten mehrerer Lernzettel eine zusammen. Leichtes steht vorn.
+pub fn ganze_arbeit(arbeiten: Vec<Vec<Aufgabe>>) -> Vec<Aufgabe> {
+    let mut themen: Vec<Vec<Aufgabe>> = vec![];
+    for arbeit in arbeiten {
+        let ab = themen.len();
+        for a in arbeit {
+            match themen[ab..].iter_mut().find(|t| t[0].thema == a.thema) { Some(t) => t.push(a), None => themen.push(vec![a]) }
+        }
+    }
+    let n = themen.len();
+    let mut aus = vec![];
+    for (i, mut da) in themen.into_iter().enumerate() {
+        for s in stufen_fuer(i, n) {
+            // Fehlt die Stufe, die nächstliegende.
+            let Some(k) = (0..da.len()).min_by_key(|k| da[*k].stufe.abs_diff(*s)) else { break };
+            aus.push(da.remove(k));
+        }
+    }
+    aus.sort_by_key(|a| a.stufe);
+    aus
+}
+
+/// Punkte je Thema: (Thema, erreicht, möglich). Aufgaben ohne eingetragene Punkte zählen nicht mit.
+pub fn auswertung(aufgaben: &[Aufgabe], punkte: &[Option<f64>], sonst: &str) -> Vec<(String, f64, u32)> {
+    let mut aus = Vec::<(String, f64, u32)>::new();
+    for (a, p) in aufgaben.iter().zip(punkte) {
+        let Some(p) = p else { continue };
+        let thema = if a.thema.is_empty() { sonst } else { &a.thema };
+        match aus.iter_mut().find(|x| x.0 == thema) { Some(x) => { x.1 += p; x.2 += a.punkte } None => aus.push((thema.into(), *p, a.punkte)) }
+    }
+    aus
+}
+
+/// Ab drei Vierteln der Punkte sitzt ein Thema.
+pub fn sitzt(erreicht: f64, moeglich: u32) -> bool { erreicht >= 0.75 * f64::from(moeglich) }
+
+/// Bearbeitungszeit aus den Punkten, auf 5 Minuten gerundet.
+pub fn minuten(aufgaben: &[Aufgabe]) -> u32 {
+    let p: u32 = aufgaben.iter().map(|a| a.punkte).sum();
+    ((p * 6 / 5).div_ceil(5) * 5).clamp(20, 180)
+}
+
+fn punkte<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Number(n) => n.as_f64().unwrap_or(0.0).round().clamp(0.0, 100.0) as u32,
+        Value::String(s) => s.split_whitespace().next().and_then(|z| z.parse().ok()).unwrap_or(0),
+        _ => 0,
+    })
+}
+
+/// Grobe Note, linear von 1 (alle Punkte) bis 6 (keine).
+pub fn note(erreicht: f64, moeglich: f64) -> Option<f64> {
+    (moeglich > 0.0).then(|| ((6.0 - 5.0 * (erreicht / moeglich).clamp(0.0, 1.0)) * 10.0).round() / 10.0)
+}
+
+pub fn note_text(n: f64) -> String {
+    format!("{n:.1}").replace('.', ",")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arbeit_hat_alle_themen_und_stufen() {
+        for themen in 3..12 {
+            let mut da = std::collections::BTreeSet::<u8>::new();
+            for t in 0..themen { da.extend(stufen_fuer(t, themen)); }
+            assert_eq!(da.len(), 3);
+        }
+        let a = |thema: &str, stufe| Aufgabe { thema: thema.into(), stufe, punkte: 4, ..Default::default() };
+        // Gleichnamige Themen verschiedener Zettel bleiben getrennt.
+        let g = ganze_arbeit(vec![vec![a("Inhalt", 1), a("Inhalt", 2), a("Inhalt", 3), a("Theater", 1), a("Theater", 2), a("Theater", 3)], vec![a("Inhalt", 1), a("Inhalt", 3), a("Optik", 2)], vec![]]);
+        assert_eq!(g.len(), 7, "4 Themen, je höchstens 2, Optik hat nur eine");
+        assert!(g.windows(2).all(|p| p[0].stufe <= p[1].stufe) && [1, 2, 3].iter().all(|s| g.iter().any(|a| a.stufe == *s)) && g.iter().any(|a| a.thema == "Optik"));
+        assert_eq!(minuten(&g), 35);
+        let w = auswertung(&[a("X", 1), a("", 2), a("X", 3), a("Y", 1)], &[Some(4.0), Some(1.0), Some(2.0), None], "Rest");
+        assert_eq!(w, [("X".to_string(), 6.0, 8), ("Rest".to_string(), 1.0, 4)]);
+        assert!(sitzt(6.0, 8) && !sitzt(1.0, 4));
+    }
+
+    #[test]
+    fn fragen_gehoeren_zum_erklaerten_schritt() {
+        let f = |id, frage: &str, antwort: &str| Frage { id, frage: frage.into(), antwort: antwort.into(), ..Default::default() };
+        let i = Inhalt {
+            erklaerschritte: vec!["Drei Götter suchen einen guten Menschen.".into(), "Shen Te kauft einen Tabakladen.".into(), "Am Ende steht eine Gerichtsszene.".into()],
+            fragen: vec![f(0, "Welchen Laden kauft sie?", "Einen Tabakladen"), f(1, "Wer sucht gute Menschen?", "Drei Götter"), f(2, "Was suchen die Götter?", "Einen guten Menschen"), f(3, "Unklar?", "Ja")],
+            ..Default::default()
+        };
+        assert_eq!(i.schritt_je_frage(), [1, 0, 0, 2]);
+        assert_eq!(Inhalt { fragen: i.fragen[..1].to_vec(), ..Default::default() }.schritt_je_frage(), [0]);
+        let knapp = Inhalt { fragen: i.fragen[1..3].to_vec(), ..i.clone() }.schritt_je_frage();
+        assert!(knapp.contains(&0) && knapp.iter().any(|s| *s > 0), "{knapp:?}");
+    }
+
+    #[test]
+    fn aehnliche_fragen() {
+        let gleich = |a, b| aehnlich(a, b, "Episches Theater");
+        assert!(gleich("Warum erfindet Shen Te den Vetter Shui Ta?", "Warum erfindet Shen Te den Vetter Shui Ta, und was ist das Ergebnis?"));
+        assert!(gleich("Welche Rolle spielt das Publikum im epischen Theater?", "Welche Funktion hat das Publikum im epischen Theater?"));
+        assert!(!gleich("Welche Rolle spielt das Publikum im epischen Theater?", "Welche Rolle spielt die Musik im epischen Theater?"));
+        assert!(!gleich("Was ist die Hauptstadt von Frankreich?", "Was ist die Hauptstadt von Spanien?"));
+        assert!(!gleich("Welche Einheit hat die Kraft?", "Welche Einheit hat die Energie?"));
+        assert!(!gleich("Warum?", "Wann?"));
+    }
+
+    #[test]
+    fn erklaerung_als_text_wird_geteilt() {
+        let i: Inhalt = serde_json::from_str(r#"{"erklaerschritte":"Erstens.\nZweitens.","begriffe":{"Fabel":"Handlung"},"kernpunkte":[1,{"a":"x"}]}"#).unwrap();
+        assert_eq!(i.erklaerschritte, ["Erstens.", "Zweitens."]);
+        assert_eq!(i.begriffe, ["Fabel: Handlung"]);
+        assert_eq!(i.kernpunkte, ["1", "x"]);
+        let lang = "Das ist ein Satz mit etwas Inhalt. ".repeat(20);
+        assert!(absaetze(&lang).len() > 2);
+    }
+
+    #[test]
+    fn unbrauchbare_fragen() {
+        let f = |a: &str, x: &[&str]| Frage { frage: "?".into(), antwort: a.into(), falsch: x.iter().map(|s| s.to_string()).collect(), ..Default::default() };
+        assert!(f("a", &["b", "c"]).brauchbar());
+        assert!(!f("a", &["A.", "c"]).brauchbar());
+        assert!(!f("a", &["b"]).brauchbar());
+        assert!(!f("a", &["b", "b"]).brauchbar());
+    }
+
+    #[test]
+    fn noten() {
+        assert_eq!(note(20.0, 20.0), Some(1.0));
+        assert_eq!(note(0.0, 20.0), Some(6.0));
+        assert_eq!(note(10.0, 20.0), Some(3.5));
+        assert_eq!(note(1.0, 0.0), None);
+        assert_eq!(note_text(2.25), "2,2");
+    }
+}

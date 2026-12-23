@@ -1,0 +1,87 @@
+//! Anfragen an den Server, Laden und Anzeigen.
+use gloo_net::http::{Method, RequestBuilder};
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use serde::{Serialize, de::DeserializeOwned};
+
+pub type E<T> = Result<T, String>;
+
+pub const KEIN_NETZ: &str = "Keine Verbindung. Prüfe dein Internet und versuche es noch einmal.";
+
+
+async fn lies<T: DeserializeOwned>(r: Result<gloo_net::http::Response, gloo_net::Error>) -> E<T> {
+    let r = r.map_err(|_| KEIN_NETZ.to_string())?;
+    if !r.ok() {
+        let f = r.json::<serde_json::Value>().await.ok().and_then(|v| v["fehler"].as_str().map(String::from));
+        return Err(f.unwrap_or_else(|| "Das hat nicht geklappt. Versuche es noch einmal.".into()));
+    }
+    let text = r.text().await.map_err(|_| "Die Verbindung wurde unterbrochen.".to_string())?;
+    serde_json::from_str(if text.is_empty() { "null" } else { &text }).map_err(|_| "Unerwartete Antwort. Lade die Seite neu.".into())
+}
+
+pub async fn hole<T: DeserializeOwned>(pfad: &str) -> E<T> {
+    lies(gloo_net::http::Request::get(pfad).send().await).await
+}
+
+pub async fn sende<T: DeserializeOwned>(art: &str, pfad: &str, daten: &impl Serialize) -> E<T> {
+    let m = match art { "PUT" => Method::PUT, "DELETE" => Method::DELETE, _ => Method::POST };
+    let r = RequestBuilder::new(pfad).method(m).json(daten).map_err(|_| "Eingabe ungültig.".to_string())?;
+    lies(r.send().await).await
+}
+
+pub async fn sende_bild<T: DeserializeOwned>(pfad: &str, bild: &web_sys::Blob) -> E<T> {
+    let r = RequestBuilder::new(pfad).method(Method::POST).header("Content-Type", "image/jpeg").body(bild.clone()).map_err(|_| "Foto ungültig.".to_string())?;
+    lies(r.send().await).await
+}
+
+/// Geladener Wert; `neu` lädt noch einmal, ohne den alten vorher wegzunehmen.
+pub struct Geladen<T: Send + Sync + 'static> {
+    pub wert: RwSignal<Option<E<T>>>,
+    pfad: StoredValue<String>,
+}
+impl<T: Send + Sync + 'static> Clone for Geladen<T> { fn clone(&self) -> Self { *self } }
+impl<T: Send + Sync + 'static> Copy for Geladen<T> {}
+
+impl<T: DeserializeOwned + Clone + Send + Sync + 'static> Geladen<T> {
+    pub fn neu(self) {
+        let Some(pfad) = self.pfad.try_get_value() else { return };
+        spawn_local(async move {
+            let r = hole::<T>(&pfad).await;
+            // Kurze Funklöcher beim Nachladen sollen Gezeigtes nicht verdrängen.
+            if r.is_err() && self.wert.try_with_untracked(|w| matches!(w, Some(Ok(_)))) == Some(true) { return; }
+            let _ = self.wert.try_set(Some(r));
+        });
+    }
+    pub fn zeige<V: IntoView + 'static>(self, f: impl Fn(T) -> V + Send + 'static) -> impl IntoView {
+        move || match self.wert.get() {
+            None => view! { <p class="leise" role="status">"Lädt …"</p> }.into_any(),
+            Some(Err(e)) => view! { <div class="zettel"><p class="fehler">{e}</p><button class="alt" on:click=move |_| self.neu()>"Noch einmal versuchen"</button></div> }.into_any(),
+            Some(Ok(t)) => f(t).into_any(),
+        }
+    }
+}
+
+pub fn lade<T: DeserializeOwned + Clone + Send + Sync + 'static>(pfad: impl Into<String>) -> Geladen<T> {
+    let g = Geladen { wert: RwSignal::new(None), pfad: StoredValue::new(pfad.into()) };
+    g.neu();
+    g
+}
+
+pub fn gehe(ziel: &str) { let _ = window().location().set_hash(ziel); }
+
+pub fn datum(sekunden: i64) -> String {
+    let d = js_sys::Date::new(&((sekunden as f64) * 1000.0).into());
+    format!("{}.{}.{}", d.get_date(), d.get_month() + 1, d.get_full_year())
+}
+
+pub fn heute() -> chrono::NaiveDate {
+    let d = js_sys::Date::new_0();
+    chrono::NaiveDate::from_ymd_opt(d.get_full_year() as i32, d.get_month() + 1, d.get_date()).unwrap_or_default()
+}
+
+pub fn mische<T>(v: &mut [T]) {
+    for i in (1..v.len()).rev() { v.swap(i, (js_sys::Math::random() * (i + 1) as f64) as usize); }
+}
+
+pub fn merke(name: &str, wert: &str) { if let Ok(Some(s)) = window().local_storage() { let _ = s.set_item(name, wert); } }
+pub fn gemerkt(name: &str) -> Option<String> { window().local_storage().ok()??.get_item(name).ok()? }

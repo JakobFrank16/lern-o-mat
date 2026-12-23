@@ -1,0 +1,104 @@
+//! Lern-O-Mat im Browser.
+mod abfrage;
+mod bild;
+mod chat;
+mod erstellen;
+mod glas;
+mod konto;
+mod lesen;
+mod netz;
+mod pfad;
+mod probe;
+mod zettel;
+
+use gemeinsam::Ich;
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use glas::{Einstellungen, Stil, Symbol, TabLeiste};
+use netz::*;
+use wasm_bindgen::{JsCast, closure::Closure};
+
+#[derive(Clone, Copy)]
+pub struct Wer(pub RwSignal<Option<Ich>>);
+
+fn weg() -> Vec<String> {
+    let h = window().location().hash().unwrap_or_default();
+    h.trim_start_matches('#').split('/').filter(|t| !t.is_empty()).map(String::from).collect()
+}
+
+#[component]
+fn App() -> impl IntoView {
+    let ich = RwSignal::new(None::<Ich>);
+    let bereit = RwSignal::new(false);
+    provide_context(Wer(ich));
+    let stil = Stil::neu();
+    provide_context(stil);
+    let pfad = RwSignal::new(weg());
+    let zuhoeren = Closure::<dyn FnMut()>::new(move || { pfad.set(weg()); window().scroll_to_with_x_and_y(0.0, 0.0); });
+    window().set_onhashchange(Some(zuhoeren.as_ref().unchecked_ref()));
+    zuhoeren.forget();
+    let ohne_netz = RwSignal::new(false);
+    let wer_bin_ich = move || spawn_local(async move {
+        let r = hole::<Ich>("/api/ich").await;
+        ohne_netz.set(r.as_ref().is_err_and(|e| e == KEIN_NETZ));
+        ich.set(r.ok());
+        bereit.set(true);
+    });
+    wer_bin_ich();
+
+    let admin = Memo::new(move |_| ich.with(|i| i.as_ref().map(|i| i.admin)));
+    let seite = move || {
+        let p = pfad.get();
+        let t = |n: usize| p.get(n).cloned().unwrap_or_default();
+        let id = t(1).parse::<i64>().unwrap_or(0);
+        if t(0) == "link" { return view! { <konto::Link token=t(1)/> }.into_any(); }
+        if !bereit.get() { return view! { <p class="leise">"Lädt …"</p> }.into_any(); }
+        if ohne_netz.get() { return view! { <div class="zettel"><h1>"Keine Verbindung"</h1><p>"Zum Lernen braucht die App Internet."</p><button on:click=move |_| wer_bin_ich()>"Noch einmal versuchen"</button></div> }.into_any(); }
+        let Some(admin) = admin.get() else { return view! { <konto::Anmelden/> }.into_any() };
+        match (t(0).as_str(), admin) {
+            ("zettel", _) if id > 0 => view! { <zettel::Eins id/> }.into_any(),
+            ("zettel", _) => view! { <zettel::Liste/> }.into_any(),
+            ("quiz", _) => view! { <abfrage::Seite id quiz=true/> }.into_any(),
+            ("karten", _) if id > 0 => view! { <abfrage::Seite id quiz=false/> }.into_any(),
+            ("karten", _) => view! { <lesen::KartenWahl/> }.into_any(),
+            ("lesen", _) => view! { <lesen::Seite id/> }.into_any(),
+            ("fortschritt", _) => view! { <lesen::Fortschritt/> }.into_any(),
+            ("probe", _) => view! { <probe::Seite id/> }.into_any(),
+            ("chat", _) if id > 0 => view! { <chat::Seite id/> }.into_any(),
+            ("chat", _) => view! { <chat::Liste/> }.into_any(),
+            ("neuer-pfad", _) => view! { <pfad::Neu admin/> }.into_any(),
+            ("pfad", _) => view! { <pfad::Seite id/> }.into_any(),
+            ("neu", true) => view! { <erstellen::Neu/> }.into_any(),
+            ("vorhaben", true) => view! { <erstellen::Seite id/> }.into_any(),
+            ("aufschriebe", true) => view! { <erstellen::Aufschriebe/> }.into_any(),
+            ("konto" | "profil", _) => view! { <konto::Verwaltung admin/> }.into_any(),
+            _ => view! { <pfad::Uebersicht admin/> }.into_any(),
+        }
+    };
+    let da = move || admin.get().is_some() && pfad.with(|p| p.first().is_none_or(|t| t != "link"));
+    // Beim Lesen, Üben und Chatten macht die Tab-Leiste Platz für das Werkzeug.
+    let vertieft = Memo::new(move |_| pfad.with(|p| matches!(p.first().map_or("", String::as_str), "lesen" | "quiz" | "probe") || (p.len() > 1 && matches!(p[0].as_str(), "karten" | "chat"))));
+    let wurzel = Memo::new(move |_| pfad.with(|p| p.is_empty() || (p.len() == 1 && matches!(p[0].as_str(), "karten" | "chat" | "fortschritt" | "profil"))));
+    let zurueck = move |_| { let h = window().history().ok(); if h.as_ref().and_then(|h| h.length().ok()).unwrap_or(0) > 1 { let _ = h.map(|h| h.back()); } else { gehe("/") } };
+    view! {
+        <main>
+            <Show when=da>
+                <div class="oben">
+                    {move || if wurzel.get() { view! { <span class="marke glas">"Lern-O-Mat"</span> }.into_any() } else { view! { <button type="button" class="glas rund" aria-label="Zurück" on:click=zurueck><Symbol name="zurueck"/></button> }.into_any() }}
+                    <div class="glas gruppe">
+                        <Show when=move || admin.get() == Some(true) && wurzel.get()><a class="rund" href="#/neu" aria-label="Lernzettel erstellen"><Symbol name="plus"/></a></Show>
+                        <button type="button" class="rund" aria-label="Einstellungen" on:click=move |_| stil.blatt.set(true)><Symbol name="regler"/></button>
+                    </div>
+                </div>
+            </Show>
+            {seite}
+        </main>
+        <Show when=move || da() && !vertieft.get()><TabLeiste pfad/></Show>
+        <Einstellungen/>
+    }
+}
+
+fn main() {
+    console_error_panic_hook::set_once();
+    mount_to_body(App);
+}

@@ -1,0 +1,204 @@
+//! Lern-O-Mat: Server mit eingebettetem Frontend.
+mod api;
+mod auth;
+mod chat;
+mod db;
+mod export;
+mod internet;
+mod ki;
+mod pruefung;
+#[cfg(test)]
+mod tests;
+
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post, put};
+use axum::{Json, Router};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+pub struct Innen {
+    pub db: db::Db,
+    pub ki: ki::Ki,
+    pub pruefer: pruefung::Pruefer,
+    pub daten: PathBuf,
+    /// Weckt die KI-Aufträge.
+    pub neues: tokio::sync::Notify,
+    /// Weckt den Chat.
+    pub chat: tokio::sync::Notify,
+    pub bremse: auth::Bremse,
+    pub rechnen: tokio::sync::Semaphore,
+    pub leerer_hash: String,
+    /// Cookies nur über HTTPS.
+    pub sicher: bool,
+    /// Sekunden bis zum nächsten Versuch, wenn die KI nicht da ist.
+    pub pause: u64,
+}
+
+pub type Mitte = Arc<Innen>;
+
+impl Innen {
+    pub fn fotos(&self) -> PathBuf { self.daten.join("fotos") }
+}
+
+#[derive(Debug)]
+pub struct Fehler(pub StatusCode, pub String);
+pub type R<T> = Result<T, Fehler>;
+
+impl Fehler {
+    pub fn eingabe(s: &str) -> Self { Self(StatusCode::BAD_REQUEST, s.into()) }
+    pub fn fehlt() -> Self { Self(StatusCode::NOT_FOUND, "Das gibt es nicht (mehr).".into()) }
+    pub fn anmelden() -> Self { Self(StatusCode::UNAUTHORIZED, "Bitte melde dich an.".into()) }
+    pub fn intern(was: &str) -> Self { Self(StatusCode::INTERNAL_SERVER_ERROR, format!("Interner Fehler: {was}")) }
+}
+
+impl From<rusqlite::Error> for Fehler {
+    fn from(f: rusqlite::Error) -> Self { eprintln!("Datenbank: {f}"); Self::intern("Datenbank") }
+}
+
+impl IntoResponse for Fehler {
+    fn into_response(self) -> Response { (self.0, Json(serde_json::json!({"fehler": self.1}))).into_response() }
+}
+
+#[derive(rust_embed::RustEmbed)]
+#[folder = "../frontend/dist"]
+struct Seiten;
+
+async fn seite(uri: Uri) -> Response {
+    let pfad = uri.path().trim_start_matches('/');
+    let (name, datei) = match Seiten::get(pfad).filter(|_| !pfad.is_empty()) {
+        Some(d) => (pfad, d),
+        None if pfad.contains('.') => return StatusCode::NOT_FOUND.into_response(),
+        None => match Seiten::get("index.html") { Some(d) => ("index.html", d), None => return (StatusCode::NOT_FOUND, "Frontend fehlt: make frontend").into_response() },
+    };
+    // Dateien mit Prüfsumme im Namen ändern sich nie, alles andere wird jedes Mal geprüft.
+    let fest = name.starts_with("frontend-") || name.starts_with("stil-");
+    let puffer = if fest { "public, max-age=31536000, immutable" } else { "no-cache" };
+    ([(header::CONTENT_TYPE, datei.metadata.mimetype().to_string()), (header::CACHE_CONTROL, puffer.to_string())], datei.data).into_response()
+}
+
+/// Ändernde Anfragen nur von der eigenen Seite; dazu Schutz-Kopfzeilen.
+async fn schutz(anfrage: Request, weiter: Next) -> Response {
+    let fremd = !matches!(*anfrage.method(), Method::GET | Method::HEAD)
+        && anfrage.headers().get("sec-fetch-site").is_some_and(|v| v != "same-origin" && v != "none");
+    if fremd { return Fehler(StatusCode::FORBIDDEN, "Anfrage von fremder Seite.".into()).into_response(); }
+    let api = anfrage.uri().path().starts_with("/api/");
+    let mut r = weiter.run(anfrage).await;
+    let h = r.headers_mut();
+    h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    h.insert("content-security-policy", HeaderValue::from_static("default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"));
+    if api { h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store")); }
+    r
+}
+
+pub fn wege(m: Mitte) -> Router {
+    Router::new()
+        .route("/api/gesund", get(|| async { "ok" }))
+        .route("/api/ich", get(auth::ich))
+        .route("/api/anmelden", post(auth::anmelden))
+        .route("/api/abmelden", post(auth::abmelden))
+        .route("/api/link", post(auth::link_nutzen))
+        .route("/api/link/{token}", get(auth::link_info).post(auth::link_dazu))
+        .route("/api/einladungen", get(auth::einladungen).post(auth::einladen))
+        .route("/api/einladungen/{id}", delete(auth::einladung_sperren).put(auth::einladung_zettel))
+        .route("/api/konten", get(auth::konten))
+        .route("/api/konten/{id}", delete(auth::konto_loeschen))
+        .route("/api/konten/{id}/passwort", post(auth::passwort_link))
+        .route("/api/ki", get(api::ki_status))
+        .route("/api/vorhaben", get(api::vorhaben_liste).post(api::vorhaben_neu))
+        .route("/api/vorhaben/{id}", get(api::vorhaben_eins).delete(api::vorhaben_weg))
+        .route("/api/vorhaben/{id}/foto", post(api::foto))
+        .route("/api/vorhaben/{id}/hochgeladen", post(api::hochgeladen))
+        .route("/api/vorhaben/{id}/geprueft", post(api::geprueft))
+        .route("/api/vorhaben/{id}/themen", post(api::themen_fertig))
+        .route("/api/vorhaben/{id}/nochmal", post(api::nochmal))
+        .route("/api/themenliste", post(api::themenliste))
+        .route("/api/themenliste/{id}", get(api::themenliste_stand))
+        .route("/api/seiten", get(api::seiten))
+        .route("/api/seiten/{id}", put(api::seite_aendern).delete(api::seite_weg))
+        .route("/api/stimmt", post(api::stimmt))
+        .route("/api/werk", get(api::werk).put(api::werk_setzen))
+        .route("/api/zettel", get(api::zettel_liste))
+        .route("/api/zettel/{id}", get(api::zettel_eins).delete(api::zettel_weg))
+        .route("/api/kapitel/{id}/{art}/{schritt}", delete(api::zusatz_weg))
+        .route("/api/zettel/{id}/titel", put(api::umbenennen))
+        .route("/api/zettel/{id}/freigabe", put(api::freigeben))
+        .route("/api/zettel/{id}/export", get(api::export))
+        .route("/api/zettel/{id}/quiz", post(api::quiz))
+        .route("/api/zettel/{id}/probearbeit", post(api::probearbeit_neu))
+        .route("/api/fortschritt", get(api::fortschritt))
+        .route("/api/antwort", post(api::antwort))
+        .route("/api/probearbeiten/{id}/start", post(api::probearbeit_start))
+        .route("/api/bearbeitungen/{id}", get(api::bearbeitung_eins))
+        .route("/api/bearbeitungen/{id}/antworten", put(api::antworten))
+        .route("/api/bearbeitungen/{id}/abgeben", post(api::abgeben))
+        .route("/api/bearbeitungen/{id}/korrektur", post(api::korrektur))
+        .route("/api/bearbeitungen/{id}/punkte", put(api::punkte))
+        .route("/api/pfade", get(api::pfade).post(api::pfad_neu))
+        .route("/api/pfade/{id}", get(api::pfad_eins).delete(api::pfad_weg))
+        .route("/api/pfade/{id}/probe", post(api::pfad_probe))
+        .route("/api/pfade/{id}/station", post(api::station))
+        .route("/api/chats", get(chat::liste).post(chat::neu))
+        .route("/api/chats/{id}", get(chat::eins).post(chat::sende).delete(chat::weg))
+        .route("/api/chats/{id}/letzte", get(chat::letzte))
+        .route("/api/chats/{id}/bild", post(chat::bild))
+        .route("/api/chatbild/{id}", get(chat::bild_zeigen))
+        .route("/api/{*rest}", get(|State(_): State<Mitte>| async { Fehler::fehlt() }))
+        .fallback(get(seite))
+        .layer(DefaultBodyLimit::max(6_000_000))
+        .layer(middleware::from_fn(schutz))
+        .layer(tower_http::compression::CompressionLayer::new())
+        .with_state(m)
+}
+
+fn umgebung(name: &str, sonst: &str) -> String { std::env::var(name).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| sonst.into()) }
+
+/// Geheimnisse dürfen auch in einer Datei stehen (NAME_DATEI).
+fn geheim(name: &str) -> String {
+    let datei = umgebung(&format!("{name}_DATEI"), "");
+    if datei.is_empty() { return umgebung(name, ""); }
+    std::fs::read_to_string(&datei).map(|s| s.trim().to_string()).unwrap_or_else(|e| { eprintln!("{datei}: {e}"); String::new() })
+}
+
+#[tokio::main]
+async fn main() {
+    let daten = PathBuf::from(umgebung("DATEN_DIR", "daten"));
+    std::fs::create_dir_all(daten.join("fotos")).expect("Datenordner anlegen");
+    let m: Mitte = Arc::new(Innen {
+        db: db::Db::oeffne(&daten.join("lern-o-mat.db")).expect("Datenbank öffnen"),
+        ki: ki::Ki {
+            client: reqwest::Client::builder().connect_timeout(std::time::Duration::from_secs(10)).timeout(std::time::Duration::from_secs(900)).build().unwrap(),
+            url: umgebung("KI_URL", "").trim_end_matches('/').to_string(),
+            token: geheim("KI_TOKEN"),
+            geraet: geheim("KI_GERAETE_TOKEN"),
+            modell: umgebung("KI_MODELL", "ollama/lern-o-mat-vl:8b"),
+            vorrang: Default::default(),
+            benutzt: Default::default(),
+        },
+        pruefer: pruefung::Pruefer::lade(&PathBuf::from(umgebung("WOERTERBUCH_DIR", "woerterbuch"))),
+        daten,
+        neues: tokio::sync::Notify::new(),
+        chat: tokio::sync::Notify::new(),
+        bremse: Default::default(),
+        rechnen: tokio::sync::Semaphore::new(2),
+        leerer_hash: "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
+        sicher: umgebung("COOKIE_SICHER", "0") == "1",
+        pause: umgebung("KI_PAUSE", "20").parse().unwrap_or(20),
+    });
+    let adresse = format!("{}:{}", umgebung("HOST", "127.0.0.1"), umgebung("PORT", "3005"));
+    if let Ok(Some(l)) = auth::einrichtungslink(&m) {
+        println!("Noch kein Admin. Konto anlegen (24 Stunden gültig): {}/#/link/{l}", umgebung("BASIS_URL", &format!("http://{adresse}")));
+    }
+    tokio::spawn(ki::arbeite(m.clone()));
+    tokio::spawn(chat::arbeite(m.clone()));
+    let horcher = tokio::net::TcpListener::bind(&adresse).await.expect("Adresse belegt");
+    println!("Lern-O-Mat läuft auf http://{adresse}");
+    let ende = async {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
+        tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term.recv() => {} }
+    };
+    axum::serve(horcher, wege(m)).with_graceful_shutdown(ende).await.unwrap();
+}

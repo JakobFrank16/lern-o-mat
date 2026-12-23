@@ -1,0 +1,10 @@
+/handschrift-test/fotos
+/handschrift-test/ergebnisse/
+.venv/
+/handschrift-test/woerterbuch/
+/target/
+/frontend/dist/
+/dist/
+/daten/
+/woerterbuch/
+__pycache__/

@@ -1,0 +1,13 @@
+[build]
+target = "index.html"
+dist = "dist"
+cargo_profile = "wasm"
+
+[tools]
+wasm_bindgen = "0.2.130"
+
+[serve]
+port = 5175
+
+[[proxy]]
+backend = "http://127.0.0.1:3005/api/"

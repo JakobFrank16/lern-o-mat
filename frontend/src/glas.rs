@@ -1,0 +1,177 @@
+//! Steuerungsebene: Symbole, Tab-Leiste, Lesewerkzeug und Einstellungen. Nur hier gibt es Liquid Glass.
+use crate::netz::*;
+use leptos::prelude::*;
+use wasm_bindgen::{JsCast, prelude::wasm_bindgen};
+
+#[wasm_bindgen]
+extern "C" {
+    /// Liest den Lesetext vor, nur mit Stimmen auf dem Gerät. Falsch, wenn es keine gibt. Siehe start.js.
+    #[wasm_bindgen(js_name = lomLies)]
+    fn lies_vor() -> bool;
+    #[wasm_bindgen(js_name = lomStill)]
+    pub fn still();
+    #[wasm_bindgen(js_name = lomSpricht)]
+    fn spricht() -> bool;
+}
+
+/// Eigene Linien-Symbole; SF Symbols darf man im Web nicht verwenden.
+#[component]
+pub fn Symbol(name: &'static str) -> impl IntoView {
+    let d = match name {
+        "lernen" => "M12 6.5C10 5 7 4.5 4 5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5zM12 6.5v13",
+        "karten" => "M7.5 4.5h9M5.5 8h13M5.5 11.5h13A1.5 1.5 0 0 1 20 13v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18v-5a1.5 1.5 0 0 1 1.5-1.5z",
+        "chat" => "M12 4.5c-4.7 0-8.5 3-8.5 6.8 0 2.2 1.3 4.1 3.2 5.3L6 20l4-2c.7.1 1.3.2 2 .2 4.7 0 8.5-3 8.5-6.9S16.7 4.5 12 4.5z",
+        "fortschritt" => "M5 19v-6M12 19V5M19 19v-9",
+        "profil" => "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20c.8-3.6 3.8-5.5 7.5-5.5s6.7 1.9 7.5 5.5",
+        "zurueck" => "M15 5l-7 7 7 7",
+        "vor" => "M9 5l7 7-7 7",
+        "zeichen" => "M7 4h10v16l-5-4-5 4z",
+        "ton" => "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11",
+        "stopp" => "M7 7h10v10H7z",
+        "zu" => "M6 6l12 12M18 6L6 18",
+        "plus" => "M12 5v14M5 12h14",
+        "suche" => "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5L20 20",
+        _ => "M4 7h9M17 7h3M4 17h3M11 17h9M15 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM9 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
+    };
+    view! { <svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d=d/></svg> }
+}
+
+// ── Aussehen ──────────────────────────────────────────────────────────────
+
+#[derive(Clone, Copy)]
+pub struct Stil {
+    /// 0 automatisch, 1 hell, 2 dunkel
+    modus: RwSignal<usize>,
+    /// 0 klar, 1 normal, 2 getönt
+    glas: RwSignal<usize>,
+    /// Größe des Lesetexts, 1 = normal
+    lese: RwSignal<f64>,
+    gross: RwSignal<bool>,
+    pub blatt: RwSignal<bool>,
+}
+
+const KLEINSTE: f64 = 0.8;
+const GROESSTE: f64 = 2.0;
+
+impl Stil {
+    /// Liest die Einstellungen dieses Geräts und hält die Seite danach auf dem Stand.
+    pub fn neu() -> Self {
+        let zahl = |n: &str, sonst: f64| gemerkt(n).and_then(|w| w.parse().ok()).unwrap_or(sonst);
+        let s = Self {
+            modus: RwSignal::new((zahl("modus", 0.0) as usize).min(2)), glas: RwSignal::new((zahl("glas", 1.0) as usize).min(2)),
+            lese: RwSignal::new(zahl("lese", 1.0).clamp(KLEINSTE, GROESSTE)), gross: RwSignal::new(zahl("gross", 0.0) > 0.0), blatt: RwSignal::new(false),
+        };
+        Effect::new(move |_| {
+            let (modus, glas, lese, gross) = (s.modus.get(), s.glas.get(), s.lese.get(), s.gross.get());
+            for (n, w) in [("modus", modus.to_string()), ("glas", glas.to_string()), ("lese", lese.to_string()), ("gross", u8::from(gross).to_string())] { merke(n, &w); }
+            let Some(h) = document().document_element().and_then(|h| h.dyn_into::<web_sys::HtmlElement>().ok()) else { return };
+            for (n, w) in [("data-modus", ["auto", "hell", "dunkel"][modus]), ("data-glas", ["klar", "normal", "getoent"][glas]), ("data-gross", if gross { "ja" } else { "nein" })] { let _ = h.set_attribute(n, w); }
+            let _ = h.style().set_property("--lese", &lese.to_string());
+            for (wahl, farbe) in [("light", ["#f2f2f7", "#f2f2f7", "#000000"]), ("dark", ["#000000", "#f2f2f7", "#000000"])] {
+                if let Ok(Some(m)) = document().query_selector(&format!("meta[name=theme-color][media*={wahl}]")) { let _ = m.set_attribute("content", farbe[modus]); }
+            }
+        });
+        s
+    }
+    fn groesser(self, um: f64) { self.lese.update(|l| *l = ((*l + um) * 100.0).round().clamp(KLEINSTE * 100.0, GROESSTE * 100.0) / 100.0); }
+}
+
+/// A−, Schieber und A+ für den Lesetext.
+#[component]
+fn SchriftRegler() -> impl IntoView {
+    let s = expect_context::<Stil>();
+    view! { <div class="schrift">
+        <button type="button" class="rund" aria-label="Lesetext kleiner" disabled={move || s.lese.get() <= KLEINSTE} on:click=move |_| s.groesser(-0.1)><span class="a-klein">"A−"</span></button>
+        <input type="range" aria-label="Größe des Lesetexts" min=KLEINSTE max=GROESSTE step="0.05" prop:value=move || s.lese.get().to_string()
+            aria-valuetext=move || format!("{:.0} Prozent", s.lese.get() * 100.0) style=move || format!("--voll:{}%", (s.lese.get() - KLEINSTE) / (GROESSTE - KLEINSTE) * 100.0)
+            on:input=move |ev| if let Ok(w) = event_target_value(&ev).parse() { s.lese.set(w) }/>
+        <button type="button" class="rund" aria-label="Lesetext größer" disabled={move || s.lese.get() >= GROESSTE} on:click=move |_| s.groesser(0.1)><span class="a-gross">"A+"</span></button>
+    </div> }
+}
+
+/// Einstellungen als Blatt von unten: hochziehen für ganz, herunterziehen zum Schließen.
+#[component]
+pub fn Einstellungen() -> impl IntoView {
+    use crate::erstellen::Regler;
+    let s = expect_context::<Stil>();
+    let blatt = NodeRef::<leptos::html::Dialog>::new();
+    let (voll, zug, start) = (RwSignal::new(false), RwSignal::new(None::<f64>), StoredValue::new(None::<i32>));
+    Effect::new(move |_| {
+        let (Some(b), auf) = (blatt.get(), s.blatt.get()) else { return };
+        if auf && !b.open() { voll.set(false); let _ = b.show_modal(); } else if !auf && b.open() { b.close(); }
+    });
+    let ende = move |y: i32| {
+        let Some(von) = start.get_value() else { return };
+        start.set_value(None);
+        zug.set(None);
+        match (y - von, voll.get_untracked()) { (d, false) if d < -50 => voll.set(true), (d, true) if d > 60 => voll.set(false), (d, false) if d > 80 => s.blatt.set(false), _ => {} }
+    };
+    view! { <dialog class="blatt glas" class:voll=voll class:zieht=move || zug.get().is_some() node_ref=blatt aria-labelledby="einst" style=move || zug.get().map(|z| format!("translate:0 {z}px"))
+        on:close=move |_| s.blatt.set(false)
+        on:click=move |ev| if ev.target() == blatt.get_untracked().map(|b| b.unchecked_into()) { s.blatt.set(false) }>
+        <div class="blatt-innen">
+            <div class="griff" on:pointerdown=move |ev| { start.set_value(Some(ev.client_y())); if let Some(e) = ev.current_target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) { let _ = e.set_pointer_capture(ev.pointer_id()); } }
+                on:pointermove=move |ev| if let Some(v) = start.get_value() { let d = f64::from(ev.client_y() - v); zug.set(Some(if d < 0.0 { d / 4.0 } else { d })) }
+                on:pointerup=move |ev| ende(ev.client_y()) on:pointercancel=move |_| { start.set_value(None); zug.set(None) }><i></i></div>
+            <div class="blatt-kopf"><h2 id="einst">"Einstellungen"</h2><button type="button" class="rund" aria-label="Schließen" on:click=move |_| s.blatt.set(false)><Symbol name="zu"/></button></div>
+            <p><strong>"Aussehen"</strong></p>
+            <Regler stellung=s.modus stufen=&["Auto", "Hell", "Dunkel"] name="Aussehen"/>
+            <p><strong>"Glas"</strong></p>
+            <Regler stellung=s.glas stufen=&["Klar", "Normal", "Getönt"] name="Durchsichtigkeit der Bedienelemente"/>
+            <p><strong>"Größe des Lesetexts"</strong></p>
+            <SchriftRegler/>
+            <p class="probe-text lesetext">"So groß ist dein Lerntext."</p>
+            <label class="wahl"><input type="checkbox" class="schalter" role="switch" bind:checked=s.gross/><span>"Extra große Knöpfe"</span></label>
+            <p class="leise">"Gilt nur auf diesem Gerät. Weniger Bewegung, weniger Durchsichtigkeit und mehr Kontrast übernimmt die App aus den Einstellungen deines Geräts."</p>
+        </div>
+    </dialog> }
+}
+
+// ── Leisten ───────────────────────────────────────────────────────────────
+
+const TABS: [(&str, &str, &str, &[&str]); 5] = [
+    ("#/", "Lernen", "lernen", &["", "pfad", "neuer-pfad", "zettel", "neu", "vorhaben", "aufschriebe"]), ("#/karten", "Karten", "karten", &["karten"]), ("#/chat", "Chat", "chat", &["chat"]),
+    ("#/fortschritt", "Fortschritt", "fortschritt", &["fortschritt", "probe"]), ("#/profil", "Profil", "profil", &["profil", "konto"]),
+];
+
+#[component]
+pub fn TabLeiste(pfad: RwSignal<Vec<String>>) -> impl IntoView {
+    let hier = Memo::new(move |_| pfad.with(|p| { let t = p.first().map_or("", String::as_str); TABS.iter().position(|x| x.3.contains(&t)).unwrap_or(0) }));
+    view! { <nav class="tabs glas" aria-label="Hauptmenü" style=("--n", TABS.len().to_string()) style=("--i", move || hier.get().to_string())>
+        <i aria-hidden="true"></i>
+        {TABS.iter().enumerate().map(|(i, (ziel, text, symbol, _))| view! { <a href=*ziel aria-current=move || (hier.get() == i).then_some("page")><Symbol name=symbol/><span>{*text}</span></a> }).collect_view()}
+    </nav> }
+}
+
+/// Schwebendes Werkzeug beim Lesen. Der Schriftregler wächst aus derselben Glasfläche heraus.
+/// `blaettern`: (zurück, vor); `zeichen`: Lesezeichen der gezeigten Seite.
+#[component]
+pub fn Lesewerkzeug(
+    #[prop(optional)] blaettern: Option<Callback<bool>>,
+    #[prop(optional, into)] erste: Signal<bool>,
+    #[prop(optional)] zeichen: Option<(Signal<bool>, Callback<()>)>,
+) -> impl IntoView {
+    let (auf, laut, info) = (RwSignal::new(false), RwSignal::new(false), RwSignal::new(""));
+    on_cleanup(still);
+    let vorlesen = move |_| {
+        if laut.get_untracked() { still(); laut.set(false); return; }
+        if !lies_vor() { info.set("Auf diesem Gerät fehlt eine deutsche Stimme, die ohne Internet vorliest."); return; }
+        info.set("");
+        laut.set(true);
+        leptos::task::spawn_local(async move { loop {
+            gloo_timers::future::TimeoutFuture::new(400).await;
+            if !spricht() { let _ = laut.try_set(false); return; }
+        } });
+    };
+    view! { <div class="werkzeug glas" class:auf=auf role="toolbar" aria-label="Lesen">
+        <div class="ausklapp" inert=move || !auf.get()><div><SchriftRegler/></div></div>
+        {move || (!info.get().is_empty()).then(|| view! { <p class="leise" role="status">{info}</p> })}
+        <div class="reihe">
+            {blaettern.map(|b| view! { <button type="button" class="rund" aria-label="Zurück" disabled=erste on:click=move |_| b.run(false)><Symbol name="zurueck"/></button> })}
+            {zeichen.map(|(an, tu)| view! { <button type="button" class="rund" class:an=an aria-label="Lesezeichen" aria-pressed=move || an.get().to_string() on:click=move |_| tu.run(())><Symbol name="zeichen"/></button> })}
+            <button type="button" class="rund" class:an=laut aria-label=move || if laut.get() { "Vorlesen beenden" } else { "Vorlesen" } on:click=vorlesen>{move || if laut.get() { view! { <Symbol name="stopp"/> } } else { view! { <Symbol name="ton"/> } }}</button>
+            <button type="button" class="rund" class:an=auf aria-label="Schriftgröße" aria-expanded=move || auf.get().to_string() on:click=move |_| auf.update(|a| *a = !*a)><span class="a-gross">"Aa"</span></button>
+            {blaettern.map(|b| view! { <button type="button" class="rund haupt" aria-label="Weiter" on:click=move |_| b.run(true)><Symbol name="vor"/></button> })}
+        </div>
+    </div> }
+}
