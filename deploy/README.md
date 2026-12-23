@@ -32,12 +32,12 @@ Nach dem ersten Start steht der Link für das Admin-Konto im Protokoll (`make de
 
 ## KI anschließen
 
-`/etc/lern-o-mat/ki.env` anlegen (Rechte 600) und `make deploy-restart`:
-
-```sh
-KI_URL=…
-KI_TOKEN=…
-KI_GERAETE_TOKEN=…
+```
+Lern-O-Mat → ai-connector-Server (vServer, 127.0.0.1:3009) ← Worker → Ollama (Windows-PC)
 ```
 
-Ohne diese Datei läuft alles außer Erstellen, Chat und Rückmeldung zur Probearbeit.
+`make ki-server-deploy` baut den ai-connector aus `../ai-connector`, richtet ihn ein und schreibt `/etc/lern-o-mat/ki.env`.
+Passwort und Tokens entstehen auf dem Server und bleiben dort. Außen ist `https://ki.apps.diefranks.eu` erreichbar
+(Konsole und Verbindung des Workers), die KI-Schnittstelle selbst nicht.
+
+Den Windows-PC verbindet `ki/verbinden.ps1`. Anleitung, Zugänge und Fehlersuche: [docs/ki-verbindung.md](../docs/ki-verbindung.md).

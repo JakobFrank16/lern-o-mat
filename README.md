@@ -36,6 +36,8 @@ Nötig: Rust mit Ziel `wasm32-unknown-unknown`, `trunk`, ein C-Compiler.
 
 `make deploy`, Näheres in [deploy/README.md](deploy/README.md).
 
+Die KI rechnet auch dann auf dem eigenen PC. Verbinden mit `make ki-verbinden`, siehe [docs/ki-verbindung.md](docs/ki-verbindung.md).
+
 ## Einstellungen (Umgebungsvariablen)
 
 | Name | Vorgabe | Bedeutung |

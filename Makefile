@@ -1,5 +1,6 @@
 .PHONY: hilfe dev frontend binary-local starten test pruefen woerterbuch ki-start ki-stop ki-status sauber \
-        binary deploy deploy-init deploy-upload deploy-check deploy-rollback deploy-status deploy-logs deploy-restart
+        binary deploy deploy-init deploy-upload deploy-check deploy-rollback deploy-status deploy-logs deploy-restart \
+        ki-server-binary ki-server-deploy ki-server-status ki-server-logs ki-verbinden
 
 # rustup aus Homebrew liegt nicht im PATH, die eigene Rust-Fassung von Homebrew kann kein WebAssembly.
 export PATH := $(HOME)/.local/bin:$(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:$(PATH)
@@ -22,6 +23,8 @@ hilfe:
 	@echo "  make binary-local  dist/lern-o-mat, ein Programm mit Frontend"
 	@echo "  make binary        dist/lern-o-mat-linux-x64 für den vServer"
 	@echo "  make deploy        auf den vServer bringen (siehe deploy/README.md)"
+	@echo "  make ki-verbinden  Windows-PC mit der KI auf dem vServer verbinden (in WSL)"
+	@echo "  make ki-server-deploy  ai-connector auf den vServer bringen"
 	@echo "  make woerterbuch   Wörterbücher für die Textprüfung laden"
 
 frontend:
@@ -126,3 +129,39 @@ deploy-logs:
 deploy-restart:
 	ssh $(DEPLOY_HOST) 'systemctl restart lern-o-mat'
 	@$(MAKE) --no-print-directory deploy-check
+
+# ai-connector auf dem vServer: vermittelt zum KI-Rechner zu Hause.
+AIC_DIR  ?= ../ai-connector
+AIC_DIST := $(CURDIR)/dist/ai-connector
+AIC_ZIEL := /opt/ai-connector
+AIC_URL  := https://ki.apps.diefranks.eu
+
+ki-server-binary:
+	$(MAKE) -C $(AIC_DIR) web console
+	mkdir -p $(AIC_DIST)
+	cd $(AIC_DIR) && v=$$(git describe --always --dirty) && export CGO_ENABLED=0 GOARCH=amd64 && \
+		GOOS=linux go build -trimpath -ldflags "-s -w -X main.version=$$v" -o $(AIC_DIST)/ai-connector-server ./cmd/ai-connector-server && \
+		GOOS=windows go build -trimpath -ldflags "-s -w -X main.version=$$v" -o $(AIC_DIST)/windows-amd64 ./cmd/ai-connector
+
+ki-server-deploy: ki-server-binary
+	ssh $(DEPLOY_HOST) 'set -e; id ai-connector >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin ai-connector; \
+		mkdir -p $(AIC_ZIEL)/tools/mlxlab; install -d -m 700 /etc/ai-connector'
+	scp -q $(AIC_DIST)/ai-connector-server $(DEPLOY_HOST):$(AIC_ZIEL)/ai-connector-server.new
+	scp -q $(AIC_DIST)/windows-amd64 $(DEPLOY_HOST):$(AIC_ZIEL)/tools/mlxlab/windows-amd64
+	scp -q deploy/ai-connector/ai-connector.service $(DEPLOY_HOST):/etc/systemd/system/ai-connector.service
+	ssh $(DEPLOY_HOST) 'set -e; cd $(AIC_ZIEL); chmod 755 ai-connector-server.new; chmod 644 tools/mlxlab/*; mv ai-connector-server.new ai-connector-server'
+	ssh $(DEPLOY_HOST) 'bash -s' < deploy/ai-connector/einrichten.sh
+	scp -q deploy/ai-connector/traefik-ai-connector.yml $(DEPLOY_HOST):$(TRAEFIK_DIR)/dynamic/ai-connector.yml
+	@for i in $$(seq 1 20); do curl -sf -o /dev/null $(AIC_URL)/healthz && exit 0; sleep 1; done; echo "$(AIC_URL) antwortet nicht"; exit 1
+	@$(MAKE) --no-print-directory deploy-check
+
+ki-server-status:
+	ssh $(DEPLOY_HOST) 'systemctl status ai-connector --no-pager -n 5'
+
+ki-server-logs:
+	ssh -t $(DEPLOY_HOST) 'journalctl -u ai-connector -f -n 100'
+
+# Auf dem Windows-PC, aus WSL. ARGS=-Status, -Neu oder -Trennen; siehe docs/ki-verbindung.md.
+ki-verbinden:
+	@command -v powershell.exe >/dev/null || { echo "Nur auf dem Windows-PC (WSL). Ohne WSL: docs/ki-verbindung.md"; exit 1; }
+	@skript="$$(wslpath -w ki/verbinden.ps1)"; cd /mnt/c && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$$skript" $(ARGS)

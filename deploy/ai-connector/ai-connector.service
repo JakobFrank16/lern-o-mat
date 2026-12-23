@@ -1,0 +1,50 @@
+# ai-connector-Server: vermittelt zwischen dem Lern-O-Mat und dem KI-Rechner zu Hause.
+# `make ki-server-deploy` legt die Datei nach /etc/systemd/system/ai-connector.service.
+
+[Unit]
+Description=ai-connector (Vermittler zum KI-Rechner)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=ai-connector
+Group=ai-connector
+ExecStart=/opt/ai-connector/ai-connector-server
+WorkingDirectory=/var/lib/ai-connector
+StateDirectory=ai-connector
+StateDirectoryMode=0700
+UMask=0077
+Environment=MLXLAB_ADDR=127.0.0.1:3009
+Environment=MLXLAB_DATA=/var/lib/ai-connector
+Environment=MLXLAB_TOOLS=/opt/ai-connector/tools
+Environment=MLXLAB_MDNS=0
+Environment=MLXLAB_PUBLIC_URL=https://ki.apps.diefranks.eu
+Environment=MLXLAB_CONSOLE_HOSTS=ki.apps.diefranks.eu
+Environment=GOMEMLIMIT=150MiB
+# MLXLAB_PASSWORD, erzeugt von einrichten.sh
+EnvironmentFile=/etc/ai-connector/ai-connector.env
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+MemoryMax=200M
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

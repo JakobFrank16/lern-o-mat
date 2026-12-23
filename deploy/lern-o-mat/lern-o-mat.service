@@ -20,7 +20,7 @@ StateDirectoryMode=0700
 UMask=0077
 # Nur für Traefik auf demselben Rechner erreichbar.
 # Belegt: 3001 Ausgebremst, 3002 Molthar, 3003 Doppelkopf, 3004 Spielothek,
-# 3005 VOKABOX, 3006 QUITT, 3007 vboard.
+# 3005 VOKABOX, 3006 QUITT, 3007 vboard, 3009 ai-connector.
 Environment=HOST=127.0.0.1
 Environment=PORT=3008
 Environment=BASIS_URL=https://lern-o-mat.apps.diefranks.eu
