@@ -82,9 +82,9 @@ fn SchriftRegler() -> impl IntoView {
     let s = expect_context::<Stil>();
     view! { <div class="schrift">
         <button type="button" class="rund" aria-label="Lesetext kleiner" disabled={move || s.lese.get() <= KLEINSTE} on:click=move |_| s.groesser(-0.1)><span class="a-klein">"A−"</span></button>
-        <input type="range" aria-label="Größe des Lesetexts" min=KLEINSTE max=GROESSTE step="0.05" prop:value=move || s.lese.get().to_string()
-            aria-valuetext=move || format!("{:.0} Prozent", s.lese.get() * 100.0) style=move || format!("--voll:{}%", (s.lese.get() - KLEINSTE) / (GROESSTE - KLEINSTE) * 100.0)
-            on:input=move |ev| if let Ok(w) = event_target_value(&ev).parse() { s.lese.set(w) }/>
+        <span class="schieber" style=("--w", move || ((s.lese.get() - KLEINSTE) / (GROESSTE - KLEINSTE)).to_string())><input type="range" aria-label="Größe des Lesetexts" min=KLEINSTE max=GROESSTE step="0.05" prop:value=move || s.lese.get().to_string()
+            aria-valuetext=move || format!("{:.0} Prozent", s.lese.get() * 100.0)
+            on:input=move |ev| if let Ok(w) = event_target_value(&ev).parse() { s.lese.set(w) }/><i class="tropfen" aria-hidden="true"></i></span>
         <button type="button" class="rund" aria-label="Lesetext größer" disabled={move || s.lese.get() >= GROESSTE} on:click=move |_| s.groesser(0.1)><span class="a-gross">"A+"</span></button>
     </div> }
 }
@@ -138,8 +138,8 @@ const TABS: [(&str, &str, &str, &[&str]); 5] = [
 pub fn TabLeiste(pfad: RwSignal<Vec<String>>) -> impl IntoView {
     let hier = Memo::new(move |_| pfad.with(|p| { let t = p.first().map_or("", String::as_str); TABS.iter().position(|x| x.3.contains(&t)).unwrap_or(0) }));
     view! { <nav class="tabs glas" aria-label="Hauptmenü" style=("--n", TABS.len().to_string()) style=("--i", move || hier.get().to_string())>
-        <i aria-hidden="true"></i>
-        {TABS.iter().enumerate().map(|(i, (ziel, text, symbol, _))| view! { <a href=*ziel aria-current=move || (hier.get() == i).then_some("page")><Symbol name=symbol/><span>{*text}</span></a> }).collect_view()}
+        <i class="tropfen" aria-hidden="true"></i>
+        {TABS.iter().enumerate().map(|(i, (ziel, text, symbol, _))| view! { <a href=*ziel draggable="false" aria-current=move || (hier.get() == i).then_some("page")><Symbol name=symbol/><span>{*text}</span></a> }).collect_view()}
     </nav> }
 }
 

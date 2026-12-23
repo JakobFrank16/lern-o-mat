@@ -29,7 +29,7 @@ pub fn Regler(stellung: RwSignal<usize>, stufen: &'static [&'static str], name: 
             ev.prevent_default();
             stellung.set(neu);
         }>
-        <i style=move || format!("transform:translateX({}%)", lage() * 100.0)></i>
+        <i class="tropfen" style=("transform", move || format!("translateX({}%)", lage() * 100.0))></i>
         {stufen.iter().enumerate().map(|(i, s)| view! { <span class:an=move || lage().round() as usize == i>{*s}</span> }).collect_view()}
     </div> }
 }

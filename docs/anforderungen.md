@@ -66,7 +66,7 @@ Eindeutige Fälle werden berichtigt und sichtbar gekennzeichnet, unklare dem Adm
 
 ## Oberfläche
 
-- Stil „Liquid Glass“ nach den Richtlinien von Apple. Glas haben nur schwebende Bedienelemente (Tab-Leiste, Werkzeuge, Einstellungen, Suche, Bewertungsknöpfe), nie Karten oder Lesetext. Glas liegt nie in Glas. Hinter den Karten liegt weiche, ruhende Farbe, sonst wäre das Glas nicht zu sehen. Lesetext steht auf einer deckenden Fläche.
+- Stil „Liquid Glass“ nach den Richtlinien von Apple. Glas haben nur schwebende Bedienelemente (Tab-Leiste, Werkzeuge, Einstellungen, Suche, Bewertungsknöpfe), nie Karten oder Lesetext. Glas liegt nie in Glas. Vorbild sind Apples Bilder in den Human Interface Guidelines (Materials): haarfeine Lichtkante, Biegung erst ganz außen. Griffe von Reglern und Tab-Leiste werden nur beim Ziehen zur Linse. Über die Tab-Leiste kann man streichen. Hinter den Karten liegt weiche, ruhende Farbe, sonst wäre das Glas nicht zu sehen. Lesetext steht auf einer deckenden Fläche.
 - Tabs: Lernen (Lernpfade und Lernzettel), Karten, Chat, Fortschritt, Profil.
 - Lernzettel lassen sich Seite für Seite lesen: Fortschrittsbalken, Lesezeichen, Vorlesen, Schriftgröße. Lesezeichen und Lesestand bleiben auf dem Gerät.
 - Vorgelesen wird nur mit Stimmen auf dem Gerät. Andere Stimmen schicken den Text an ihren Hersteller.
