@@ -1,6 +1,9 @@
-.PHONY: hilfe dev frontend binary-local starten test pruefen woerterbuch ki-start ki-stop ki-status sauber
+.PHONY: hilfe dev frontend binary-local starten test pruefen woerterbuch ki-start ki-stop ki-status sauber \
+        binary deploy deploy-init deploy-upload deploy-check deploy-rollback deploy-status deploy-logs deploy-restart \
+        ki-server-binary ki-server-deploy ki-server-status ki-server-logs ki-verbinden
 
-export PATH := $(HOME)/.local/bin:$(HOME)/.cargo/bin:$(PATH)
+# rustup aus Homebrew liegt nicht im PATH, die eigene Rust-Fassung von Homebrew kann kein WebAssembly.
+export PATH := $(HOME)/.local/bin:$(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:$(PATH)
 KI := $(HOME)/.local/state/lern-o-mat/ki
 
 # Lokale KI (ki/lokal.sh); die Tokens stehen in Dateien außerhalb des Repos.
@@ -18,6 +21,10 @@ hilfe:
 	@echo "  make test          alle Tests"
 	@echo "  make pruefen       clippy für alles"
 	@echo "  make binary-local  dist/lern-o-mat, ein Programm mit Frontend"
+	@echo "  make binary        dist/lern-o-mat-linux-x64 für den vServer"
+	@echo "  make deploy        auf den vServer bringen (siehe deploy/README.md)"
+	@echo "  make ki-verbinden  Windows-PC mit der KI auf dem vServer verbinden (in WSL)"
+	@echo "  make ki-server-deploy  ai-connector auf den vServer bringen"
 	@echo "  make woerterbuch   Wörterbücher für die Textprüfung laden"
 
 frontend:
@@ -68,3 +75,93 @@ ki-status:
 
 sauber:
 	rm -rf target frontend/dist dist
+
+# vServer: ein Programm unter systemd hinter Traefik, siehe deploy/README.md.
+# Der Port muss zu lern-o-mat.service und traefik-lern-o-mat.yml passen.
+DEPLOY_HOST  ?= vServer
+DEPLOY_DIR   := /opt/lern-o-mat
+TRAEFIK_DIR  := /etc/traefik
+SERVICE_PORT := 3008
+APP_URL      := https://lern-o-mat.apps.diefranks.eu
+LINUX        := x86_64-unknown-linux-gnu
+
+# Die Zahl ist die älteste glibc, mit der das Programm läuft.
+binary: frontend
+	cargo zigbuild --release -p lern-o-mat --target $(LINUX).2.39
+	mkdir -p dist && cp target/$(LINUX)/release/lern-o-mat dist/lern-o-mat-linux-x64
+
+deploy-init:
+	ssh $(DEPLOY_HOST) 'set -e; systemctl is-active --quiet traefik; test -d $(TRAEFIK_DIR)/dynamic; \
+		id lern-o-mat >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin lern-o-mat; \
+		mkdir -p $(DEPLOY_DIR)/woerterbuch; install -d -m 700 /etc/lern-o-mat'
+
+deploy: binary woerterbuch
+	@$(MAKE) --no-print-directory deploy-upload
+
+deploy-upload:
+	scp -q dist/lern-o-mat-linux-x64 $(DEPLOY_HOST):$(DEPLOY_DIR)/lern-o-mat.new
+	scp -q woerterbuch/*.aff woerterbuch/*.dic $(DEPLOY_HOST):$(DEPLOY_DIR)/woerterbuch/
+	scp -q deploy/lern-o-mat/lern-o-mat.service $(DEPLOY_HOST):/etc/systemd/system/lern-o-mat.service
+	ssh $(DEPLOY_HOST) 'set -e; cd $(DEPLOY_DIR); chmod 755 lern-o-mat.new; chmod 644 woerterbuch/*; \
+		if [ -f lern-o-mat ]; then mv -f lern-o-mat lern-o-mat.prev; fi; mv lern-o-mat.new lern-o-mat; \
+		systemctl daemon-reload; systemctl enable --quiet lern-o-mat; systemctl restart lern-o-mat'
+	scp -q deploy/lern-o-mat/traefik-lern-o-mat.yml $(DEPLOY_HOST):$(TRAEFIK_DIR)/dynamic/lern-o-mat.yml
+	@$(MAKE) --no-print-directory deploy-check
+
+deploy-check:
+	@ssh $(DEPLOY_HOST) 'for i in $$(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:$(SERVICE_PORT)/api/gesund && exit 0; sleep 0.5; done; exit 1' \
+		|| { echo "Der Dienst antwortet nicht, siehe make deploy-logs"; exit 1; }
+	@for i in $$(seq 1 20); do curl -sf -o /dev/null $(APP_URL)/manifest.webmanifest && exit 0; sleep 1; done; \
+		echo "$(APP_URL) antwortet nicht über Traefik"; exit 1
+	@echo "läuft: $(APP_URL)"
+
+deploy-rollback:
+	ssh $(DEPLOY_HOST) 'set -e; cd $(DEPLOY_DIR); test -f lern-o-mat.prev || { echo "Es gibt keine vorige Fassung"; exit 1; }; \
+		mv lern-o-mat lern-o-mat.tmp; mv lern-o-mat.prev lern-o-mat; mv lern-o-mat.tmp lern-o-mat.prev; systemctl restart lern-o-mat'
+	@$(MAKE) --no-print-directory deploy-check
+
+deploy-status:
+	ssh $(DEPLOY_HOST) 'systemctl status lern-o-mat --no-pager -n 0; free -m; df -h /'
+
+deploy-logs:
+	ssh -t $(DEPLOY_HOST) 'journalctl -u lern-o-mat -f -n 100'
+
+deploy-restart:
+	ssh $(DEPLOY_HOST) 'systemctl restart lern-o-mat'
+	@$(MAKE) --no-print-directory deploy-check
+
+# ai-connector auf dem vServer: vermittelt zum KI-Rechner zu Hause.
+AIC_DIR  ?= ../ai-connector
+AIC_DIST := $(CURDIR)/dist/ai-connector
+AIC_ZIEL := /opt/ai-connector
+AIC_URL  := https://ki.apps.diefranks.eu
+
+ki-server-binary:
+	$(MAKE) -C $(AIC_DIR) web console
+	mkdir -p $(AIC_DIST)
+	cd $(AIC_DIR) && v=$$(git describe --always --dirty) && export CGO_ENABLED=0 GOARCH=amd64 && \
+		GOOS=linux go build -trimpath -ldflags "-s -w -X main.version=$$v" -o $(AIC_DIST)/ai-connector-server ./cmd/ai-connector-server && \
+		GOOS=windows go build -trimpath -ldflags "-s -w -X main.version=$$v" -o $(AIC_DIST)/windows-amd64 ./cmd/ai-connector
+
+ki-server-deploy: ki-server-binary
+	ssh $(DEPLOY_HOST) 'set -e; id ai-connector >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin ai-connector; \
+		mkdir -p $(AIC_ZIEL)/tools/mlxlab; install -d -m 700 /etc/ai-connector'
+	scp -q $(AIC_DIST)/ai-connector-server $(DEPLOY_HOST):$(AIC_ZIEL)/ai-connector-server.new
+	scp -q $(AIC_DIST)/windows-amd64 $(DEPLOY_HOST):$(AIC_ZIEL)/tools/mlxlab/windows-amd64
+	scp -q deploy/ai-connector/ai-connector.service $(DEPLOY_HOST):/etc/systemd/system/ai-connector.service
+	ssh $(DEPLOY_HOST) 'set -e; cd $(AIC_ZIEL); chmod 755 ai-connector-server.new; chmod 644 tools/mlxlab/*; mv ai-connector-server.new ai-connector-server'
+	ssh $(DEPLOY_HOST) 'bash -s' < deploy/ai-connector/einrichten.sh
+	scp -q deploy/ai-connector/traefik-ai-connector.yml $(DEPLOY_HOST):$(TRAEFIK_DIR)/dynamic/ai-connector.yml
+	@for i in $$(seq 1 20); do curl -sf -o /dev/null $(AIC_URL)/healthz && exit 0; sleep 1; done; echo "$(AIC_URL) antwortet nicht"; exit 1
+	@$(MAKE) --no-print-directory deploy-check
+
+ki-server-status:
+	ssh $(DEPLOY_HOST) 'systemctl status ai-connector --no-pager -n 5'
+
+ki-server-logs:
+	ssh -t $(DEPLOY_HOST) 'journalctl -u ai-connector -f -n 100'
+
+# Auf dem Windows-PC, aus WSL. ARGS=-Status, -Neu oder -Trennen; siehe docs/ki-verbindung.md.
+ki-verbinden:
+	@command -v powershell.exe >/dev/null || { echo "Nur auf dem Windows-PC (WSL). Ohne WSL: docs/ki-verbindung.md"; exit 1; }
+	@skript="$$(wslpath -w ki/verbinden.ps1)"; cd /mnt/c && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$$skript" $(ARGS)

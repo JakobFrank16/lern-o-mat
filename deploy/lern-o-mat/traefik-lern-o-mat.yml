@@ -1,0 +1,23 @@
+# Traefik-Route für den Lern-O-Mat (File-Provider).
+# `make deploy` legt die Datei nach /etc/traefik/dynamic/lern-o-mat.yml,
+# Traefik übernimmt sie ohne Neustart. Zertifikat: das vorhandene *.apps.diefranks.eu.
+#
+# Absichtlich ohne spielothek-auth@file: Mitschüler haben kein Konto im
+# AppLauncher. Der Lern-O-Mat hat eine eigene Anmeldung (docs/anforderungen.md).
+http:
+  routers:
+    lern-o-mat:
+      rule: "Host(`lern-o-mat.apps.diefranks.eu`)"
+      entryPoints:
+        - websecure
+      service: lern-o-mat
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: "*.apps.diefranks.eu"
+
+  services:
+    lern-o-mat:
+      loadBalancer:
+        servers:
+          - url: "http://127.0.0.1:3008"
