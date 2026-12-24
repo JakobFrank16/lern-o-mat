@@ -1,5 +1,7 @@
 //! Lern-O-Mat im Browser.
 mod abfrage;
+mod admin;
+mod bearbeiten;
 mod bild;
 mod chat;
 mod erstellen;
@@ -54,7 +56,7 @@ fn App() -> impl IntoView {
         if t(0) == "link" { return view! { <konto::Link token=t(1)/> }.into_any(); }
         if !bereit.get() { return view! { <p class="leise">"Lädt …"</p> }.into_any(); }
         if ohne_netz.get() { return view! { <div class="zettel"><h1>"Keine Verbindung"</h1><p>"Zum Lernen braucht die App Internet."</p><button on:click=move |_| wer_bin_ich()>"Noch einmal versuchen"</button></div> }.into_any(); }
-        let Some(admin) = admin.get() else { return view! { <konto::Anmelden/> }.into_any() };
+        let Some(admin) = admin.get() else { if t(0) == "registrieren" { return view! { <konto::Registrieren/> }.into_any(); } return view! { <konto::Anmelden/> }.into_any() };
         match (t(0).as_str(), admin) {
             ("zettel", _) if id > 0 => view! { <zettel::Eins id/> }.into_any(),
             ("zettel", _) => view! { <zettel::Liste/> }.into_any(),
@@ -71,6 +73,9 @@ fn App() -> impl IntoView {
             ("neu", true) => view! { <erstellen::Neu/> }.into_any(),
             ("vorhaben", true) => view! { <erstellen::Seite id/> }.into_any(),
             ("aufschriebe", true) => view! { <erstellen::Aufschriebe/> }.into_any(),
+            ("admin", true) => view! { <admin::Seite bereich=t(1)/> }.into_any(),
+            ("bearbeiten", true) => view! { <bearbeiten::Seite id/> }.into_any(),
+            ("probe-bearbeiten", true) => view! { <bearbeiten::Probe id/> }.into_any(),
             ("konto" | "profil", _) => view! { <konto::Verwaltung admin/> }.into_any(),
             _ => view! { <pfad::Uebersicht admin/> }.into_any(),
         }

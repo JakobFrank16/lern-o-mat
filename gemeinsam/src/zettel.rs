@@ -212,12 +212,43 @@ pub struct Inhalt {
     #[serde(deserialize_with = "text")]
     pub hinweis: String,
     pub fragen: Vec<Frage>,
-    /// Artikel aus dem Internet, auf denen das Kapitel beruht.
+    /// Seiten aus dem Internet, auf denen das Kapitel beruht oder mit denen es verglichen wurde.
     pub quellen: Vec<Quelle>,
+    /// Was beim Vergleich mit den Quellen auffiel oder sich nicht prüfen ließ.
+    #[serde(deserialize_with = "texte")]
+    pub pruefung: Vec<String>,
+    /// Laut Bildungsplan wichtig, steht aber nicht in den Aufschrieben. Gehört nicht zum eigentlichen Zettel.
+    #[serde(deserialize_with = "texte")]
+    pub empfehlungen: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Quelle { pub titel: String, pub url: String }
+#[serde(default)]
+pub struct Quelle {
+    pub titel: String,
+    pub url: String,
+    /// Institution oder Website. Leer bei älteren Zetteln, die nur Wikipedia kannten.
+    pub herausgeber: String,
+    /// Veröffentlicht oder zuletzt geändert, wie es die Seite angibt; leer, wenn sie nichts angibt.
+    pub datum: String,
+    pub abgerufen: String,
+    /// Nur Bildungsplan: die benutzte Fassung.
+    pub fassung: String,
+}
+
+impl Quelle {
+    pub fn wikipedia(&self) -> bool { self.url.starts_with("https://de.wikipedia.org/") }
+
+    /// Alles außer Titel und Adresse, für das Quellenverzeichnis.
+    pub fn angaben(&self) -> String {
+        let mut t = vec![];
+        if self.wikipedia() { t.push("Wikipedia, CC BY-SA 4.0, gekürzt und umformuliert, keine geprüfte Fachquelle".to_string()) } else if !self.herausgeber.is_empty() { t.push(self.herausgeber.clone()) }
+        if !self.fassung.is_empty() { t.push(self.fassung.clone()) }
+        if !self.datum.is_empty() { t.push(format!("Stand: {}", self.datum)) }
+        if !self.abgerufen.is_empty() { t.push(format!("abgerufen am {}", self.abgerufen)) }
+        t.join(" · ")
+    }
+}
 
 
 impl Inhalt {
@@ -285,6 +316,11 @@ pub fn stufen_fuer(thema: usize, themen: usize) -> &'static [u8] {
         (_, 1) => &[2],
         _ => &[3],
     }
+}
+
+/// Für die schwere Arbeit: kein reines Wiedergeben, mehr Übertragen und Begründen.
+pub fn schwere_stufen(thema: usize, themen: usize) -> &'static [u8] {
+    match themen { 0 | 1 => &[2, 2, 3, 3, 3], 2 | 3 => &[2, 3, 3], 4 | 5 => &[2, 3], _ => if thema.is_multiple_of(2) { &[3] } else { &[2] } }
 }
 
 /// Setzt aus den Probearbeiten mehrerer Lernzettel eine zusammen. Leichtes steht vorn.

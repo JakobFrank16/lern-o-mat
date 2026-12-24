@@ -13,8 +13,10 @@ pub fn Seite(id: i64) -> impl IntoView {
             <h1>{format!("{}Probearbeit: {}", if b.schwer { "Schwere " } else { "" }, b.thema)}</h1>
         };
         let zettel = b.zettel;
+        let fehler = RwSignal::new(String::new());
+        let hilfe = if b.abgegeben { "Besprich die Arbeit mit der KI" } else { "Tipp von der KI holen" };
         let innen = if b.abgegeben { view! { <Bewerten b g/> }.into_any() } else { view! { <Schreiben b g/> }.into_any() };
-        view! { <div class="zettel">{kopf}{innen}<a class="knopf alt" href=format!("#/zettel/{zettel}")>"Zurück zum Zettel"</a></div> }
+        view! { <div class="zettel">{kopf}{innen}<button class="alt" on:click=move |_| crate::chat::beginne(None, Some(id), fehler)>{hilfe}</button><p class="fehler" role="alert">{fehler}</p><a class="knopf alt" href=format!("#/zettel/{zettel}")>"Zurück zum Zettel"</a></div> }
     })
 }
 

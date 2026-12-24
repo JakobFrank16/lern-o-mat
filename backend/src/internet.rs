@@ -1,6 +1,6 @@
-//! Lernstoff aus Wikipedia. Ins Internet gehen nur Suchbegriffe zum Thema, nie Aufschriebe.
+//! Wikipedia: Namen zu einer Lektüre und Notbehelf, wenn es keine geprüfte Fachquelle gibt (siehe `quellen.rs`). Ins Internet gehen nur Suchbegriffe zum Thema, nie Aufschriebe.
 use crate::Mitte;
-use crate::ki::KiFehler::{self, *};
+use crate::anbieter::KiFehler::{self, *};
 use gemeinsam::Quelle;
 use serde_json::Value;
 use std::time::Duration;
@@ -34,7 +34,7 @@ pub async fn artikel(m: &Mitte, titel: &str) -> Result<Vec<Abschnitt>, KiFehler>
 pub fn quelle(titel: &str) -> Quelle {
     let mut u = reqwest::Url::parse("https://de.wikipedia.org/wiki/").expect("feste Adresse");
     u.path_segments_mut().expect("feste Adresse").pop_if_empty().push(&titel.replace(' ', "_"));
-    Quelle { titel: titel.into(), url: u.into() }
+    Quelle { titel: titel.into(), url: u.into(), abgerufen: crate::db::heute().format("%d.%m.%Y").to_string(), ..Default::default() }
 }
 
 fn ohne_tags(s: &str) -> String {

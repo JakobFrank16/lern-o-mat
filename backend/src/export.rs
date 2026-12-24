@@ -26,9 +26,11 @@ fn kapitel(k: &Kapitel) -> String {
         format!("<li>{}{bild}{beispiel}</li>", e(s))
     }).collect::<String>();
     let fragen = i.fragen.iter().map(|f| format!("<details><summary>{}</summary><p>{}</p></details>", e(&f.frage), e(&f.antwort))).collect::<String>();
-    let quellen = if i.quellen.is_empty() { String::new() } else { format!("<p class=\"leise\">Quellen: {} (Wikipedia, CC BY-SA 4.0, gekürzt und umformuliert)</p>", i.quellen.iter().map(|q| format!("<a href=\"{}\">{}</a>", e(&q.url), e(&q.titel))).collect::<Vec<_>>().join(", ")) };
-    format!("<section class=\"zettel\"><h2>{}</h2>{warnung}<p>{}</p>{}{}{}<h3>Schritt für Schritt erklärt</h3><ol>{schritte}</ol><h3>Abfrage: erst überlegen, dann antippen</h3>{fragen}{hinweis}{quellen}</section>",
-        e(&k.thema), e(&i.ueberblick), liste("Das Wichtigste", &i.kernpunkte), liste("Begriffe", &i.begriffe), if i.abbildungen.is_empty() { grafik(&i.grafik) } else { String::new() })
+    let fragen = if fragen.is_empty() { fragen } else { format!("<h3>Abfrage: erst überlegen, dann antippen</h3>{fragen}") };
+    let mehr = if i.empfehlungen.is_empty() { String::new() } else { format!("{}<p class=\"leise\">Steht nicht in den Aufschrieben. Frag nach, ob es drankommt.</p>", liste("Laut Bildungsplan auch wichtig", &i.empfehlungen)) };
+    let quellen = if i.quellen.is_empty() { String::new() } else { format!("<h3>Quellen</h3><ul>{}</ul>", i.quellen.iter().map(|q| format!("<li><a href=\"{}\">{}</a><br><small>{}</small></li>", e(&q.url), e(&q.titel), e(&q.angaben()))).collect::<String>()) };
+    format!("<section class=\"zettel\"><h2>{}</h2>{warnung}<p>{}</p>{}{}{}<h3>Schritt für Schritt erklärt</h3><ol>{schritte}</ol>{fragen}{hinweis}{}{mehr}{quellen}</section>",
+        e(&k.thema), e(&i.ueberblick), liste("Das Wichtigste", &i.kernpunkte), liste("Begriffe", &i.begriffe), if i.abbildungen.is_empty() { grafik(&i.grafik) } else { String::new() }, liste("Geprüft", &i.pruefung))
 }
 
 pub fn html(z: &ZettelKurz, alle: &[Kapitel]) -> String {
@@ -42,11 +44,11 @@ mod tests {
     use super::*;
     #[test]
     fn maskiert_html() {
-        let z = ZettelKurz { id: 1, titel: "<script>x</script>".into(), fach: "A&B".into(), klasse: 10, freigegeben: false, kapitel: vec![], fragen: 0, erstellt: 0 };
+        let z = ZettelKurz { id: 1, titel: "<script>x</script>".into(), fach: "A&B".into(), klasse: 10, freigegeben: false, kapitel: vec![], fragen: 0, erstellt: 0, lesen: true, quiz: true };
         let g = Grafik { typ: GrafikTyp::Ablauf, punkte: vec!["<svg onload=x>".into(), "b".into()], ..Default::default() };
         let i = Inhalt { ueberblick: "<img src=x>".into(), erklaerschritte: vec!["s".into()], abbildungen: vec![Abbildung { schritt: 0, grafik: g }], beispiele: vec![Beispiel { schritt: 0, text: "<b>".into() }], ..Default::default() };
         let h = html(&z, &[Kapitel { id: 1, thema: "T".into(), aus_aufschrieben: false, inhalt: i.clone() }]);
-        let q = html(&z, &[Kapitel { id: 1, thema: "T".into(), aus_aufschrieben: false, inhalt: Inhalt { quellen: vec![Quelle { titel: "<i>".into(), url: "https://de.wikipedia.org/wiki/X".into() }], ..i } }]);
+        let q = html(&z, &[Kapitel { id: 1, thema: "T".into(), aus_aufschrieben: false, inhalt: Inhalt { quellen: vec![Quelle { titel: "<i>".into(), url: "https://de.wikipedia.org/wiki/X".into(), ..Default::default() }], ..i } }]);
         assert!(!q.contains("<i>") && q.contains("Aus dem Internet") && q.contains("href=\"https://de.wikipedia.org/wiki/X\""));
         assert!(!h.contains("<script>") && !h.contains("<img") && !h.contains("<svg onload") && !h.contains("<b>") && h.contains("A&amp;B") && h.contains("Nicht aus dem Unterricht") && h.contains("<figure><svg"));
     }

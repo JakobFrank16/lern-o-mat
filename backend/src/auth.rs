@@ -45,7 +45,7 @@ impl Bremse {
     }
 }
 
-async fn passwort_hash(m: &Mitte, p: String) -> R<String> {
+pub async fn passwort_hash(m: &Mitte, p: String) -> R<String> {
     // Argon2 braucht 19 MB je Lauf; höchstens zwei zugleich, der Server ist klein.
     let _platz = m.rechnen.acquire().await.unwrap();
     tokio::task::spawn_blocking(move || {
@@ -75,7 +75,7 @@ impl FromRequestParts<Mitte> for Nutzer {
     type Rejection = Fehler;
     async fn from_request_parts(p: &mut Parts, m: &Mitte) -> Result<Self, Fehler> {
         let hash = sitzung_aus(&p.headers).ok_or_else(Fehler::anmelden)?;
-        m.db.eins("SELECT n.id, n.name, n.admin FROM sitzungen s JOIN nutzer n ON n.id = s.nutzer WHERE s.hash = ? AND s.bis > ?", params![hash, jetzt()],
+        m.db.eins("SELECT n.id, n.name, n.admin FROM sitzungen s JOIN nutzer n ON n.id = s.nutzer WHERE s.hash = ? AND s.bis > ? AND n.status = 'aktiv'", params![hash, jetzt()],
             |r| Ok(Ich { id: r.get(0)?, name: r.get(1)?, admin: r.get(2)? }))?.map(Nutzer).ok_or_else(Fehler::anmelden)
     }
 }
@@ -104,16 +104,22 @@ pub async fn anmelden(State(m): State<Mitte>, Json(a): Json<Anmeldung>) -> R<imp
     if !m.bremse.erlaubt(&name) {
         return Err(Fehler(StatusCode::TOO_MANY_REQUESTS, "Zu viele Versuche. Warte 5 Minuten.".into()));
     }
-    let gefunden = m.db.eins("SELECT id, name, admin, passwort FROM nutzer WHERE name = ?", [a.name.trim()],
-        |r| Ok((Ich { id: r.get(0)?, name: r.get(1)?, admin: r.get(2)? }, r.get::<_, String>(3)?)))?;
+    let gefunden = m.db.eins("SELECT id, name, admin, passwort, status FROM nutzer WHERE name = ?1 OR email = ?1 COLLATE NOCASE ORDER BY name = ?1 DESC LIMIT 1", [a.name.trim()],
+        |r| Ok(((Ich { id: r.get(0)?, name: r.get(1)?, admin: r.get(2)? }, r.get::<_, String>(4)?), r.get::<_, String>(3)?)))?;
     // Auch bei unbekanntem Namen rechnen, damit die Dauer nichts verrät.
     let (ich, hash) = gefunden.map_or_else(|| (None, m.leerer_hash.clone()), |(i, h)| (Some(i), h));
     let stimmt = passwort_stimmt(&m, a.passwort, hash).await;
-    let Some(ich) = ich.filter(|_| stimmt) else {
+    let Some((ich, status)) = ich.filter(|_| stimmt) else {
         m.bremse.fehlversuch(&name);
         return Err(Fehler(StatusCode::UNAUTHORIZED, "Name oder Passwort stimmt nicht.".into()));
     };
     m.bremse.gut(&name);
+    // Erst mit richtigem Passwort: So verrät die Meldung niemandem etwas über fremde Konten.
+    match status.as_str() {
+        "wartet" => return Err(Fehler(StatusCode::FORBIDDEN, "Deine Anfrage ist noch offen. Der Admin muss dich erst freischalten.".into())),
+        "gesperrt" => return Err(Fehler(StatusCode::FORBIDDEN, "Dein Zugang ist gesperrt. Frag den Admin.".into())),
+        _ => {}
+    }
     let t = beginne(&m, ich.id)?;
     Ok((cookie(&m, &t, SITZUNG), Json(ich)))
 }
@@ -173,15 +179,21 @@ pub async fn link_dazu(State(m): State<Mitte>, n: Nutzer, Path(token): Path<Stri
     Ok(StatusCode::NO_CONTENT)
 }
 
+pub fn passwort_pruefen(p: &str) -> R<()> {
+    if p.chars().count() < 8 || p.len() > 200 { Err(Fehler::eingabe("Das Passwort braucht mindestens 8 Zeichen.")) } else { Ok(()) }
+}
+
+/// Ein Name darf nicht wie eine E-Mail-Adresse aussehen, denn anmelden kann man sich mit beidem.
+pub fn name_pruefen(name: &str) -> R<String> {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.contains('@') { return Err(Fehler::eingabe("Der Name darf kein @ enthalten.")); }
+    if (2..=30).contains(&name.chars().count()) { Ok(name) } else { Err(Fehler::eingabe("Der Name braucht 2 bis 30 Zeichen.")) }
+}
+
 pub async fn link_nutzen(State(m): State<Mitte>, Json(a): Json<MitLink>) -> R<impl IntoResponse> {
     let l = suche_link(&m, &a.link)?;
-    if a.passwort.chars().count() < 8 || a.passwort.len() > 200 {
-        return Err(Fehler::eingabe("Das Passwort braucht mindestens 8 Zeichen."));
-    }
-    let name = a.name.split_whitespace().collect::<Vec<_>>().join(" ");
-    if l.art != LinkArt::Passwort && !(2..=30).contains(&name.chars().count()) {
-        return Err(Fehler::eingabe("Der Name braucht 2 bis 30 Zeichen."));
-    }
+    passwort_pruefen(&a.passwort)?;
+    let name = if l.art == LinkArt::Passwort { String::new() } else { name_pruefen(&a.name)? };
     let hash = passwort_hash(&m, a.passwort).await?;
     let id = {
         let mut c = m.db.sperre();
@@ -192,6 +204,7 @@ pub async fn link_nutzen(State(m): State<Mitte>, Json(a): Json<MitLink>) -> R<im
         }
         let id = match (l.art, l.nutzer) {
             (LinkArt::Passwort, Some(n)) => {
+                if t.query_row("SELECT status FROM nutzer WHERE id = ?", [n], |r| r.get::<_, String>(0))? != "aktiv" { return Err(Fehler(StatusCode::FORBIDDEN, "Dieses Konto ist nicht freigeschaltet.".into())); }
                 t.execute("UPDATE nutzer SET passwort = ? WHERE id = ?", params![hash, n])?;
                 t.execute("DELETE FROM sitzungen WHERE nutzer = ?", [n])?;
                 n
@@ -252,7 +265,10 @@ pub async fn einladung_sperren(State(m): State<Mitte>, _: Admin, Path(id): Path<
 }
 
 pub async fn konten(State(m): State<Mitte>, _: Admin) -> R<Json<Vec<Konto>>> {
-    Ok(Json(m.db.alle("SELECT id, name, admin, seit FROM nutzer ORDER BY admin DESC, name", [], |r| Ok(Konto { id: r.get(0)?, name: r.get(1)?, admin: r.get(2)?, seit: r.get(3)? }))?))
+    Ok(Json(m.db.alle("SELECT id, name, admin, seit, status, coalesce(email, ''), nachricht FROM nutzer ORDER BY status = 'wartet' DESC, admin DESC, name", [], |r| Ok(Konto {
+        id: r.get(0)?, name: r.get(1)?, admin: r.get(2)?, seit: r.get(3)?, email: r.get(5)?, nachricht: r.get(6)?,
+        stand: match r.get::<_, String>(4)?.as_str() { "aktiv" => KontoStand::Aktiv, "wartet" => KontoStand::Wartet, _ => KontoStand::Gesperrt },
+    }))?))
 }
 
 pub async fn konto_loeschen(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> R<StatusCode> {

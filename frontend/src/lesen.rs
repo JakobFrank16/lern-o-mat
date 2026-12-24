@@ -25,6 +25,7 @@ pub fn Seite(id: i64) -> impl IntoView {
         });
         let titel = z.kurz.titel.clone();
         let namen = { let (k, s) = (z.kapitel.iter().map(|k| k.thema.clone()).collect::<Vec<_>>(), seiten.clone()); move |i: usize| s.get(i).map(|(a, b)| if *b == 0 { format!("{}: Überblick", k[*a]) } else { format!("{}: Schritt {b}", k[*a]) }).unwrap_or_default() };
+        let quiz = z.kurz.fragen > 0;
         let kapitel = z.kapitel;
         view! {
             <div class="lesekopf">
@@ -35,7 +36,7 @@ pub fn Seite(id: i64) -> impl IntoView {
             <For each=move || [nr.get()] key=|i| *i children=move |i| {
                 let Some((k, s)) = seiten.get(i).copied() else {
                     return view! { <div class="zettel"><Konfetti/><h1>"Durchgelesen ✓"</h1><p>"Prüfe jetzt, was hängen geblieben ist."</p>
-                        <a class="knopf" href=format!("#/karten/{id}")>"Karteikarten"</a><a class="knopf alt" href=format!("#/quiz/{id}")>"Quiz starten"</a>
+                        {quiz.then(|| view! { <a class="knopf" href=format!("#/karten/{id}")>"Karteikarten"</a><a class="knopf alt" href=format!("#/quiz/{id}")>"Quiz starten"</a> })}
                         <button class="alt" on:click=move |_| springe(0)>"Von vorne lesen"</button></div> }.into_any();
                 };
                 let (thema, x) = (kapitel[k].thema.clone(), &kapitel[k].inhalt);
@@ -60,12 +61,12 @@ fn stand_balken(s: &ZettelStand) -> impl IntoView + use<> {
 #[component]
 pub fn KartenWahl() -> impl IntoView {
     view! { <h1>"Karteikarten"</h1>
-        {lade::<Vec<ZettelStand>>("/api/fortschritt").zeige(|l| if l.is_empty() { view! { <div class="zettel"><p>"Sobald du einen Lernzettel hast, findest du hier die Karteikarten dazu."</p></div> }.into_any() } else {
+        {lade::<Vec<ZettelStand>>("/api/fortschritt").zeige(|mut l| { l.retain(|s| s.fragen > 0); if l.is_empty() { view! { <div class="zettel"><p>"Sobald du einen Lernzettel hast, findest du hier die Karteikarten dazu."</p></div> }.into_any() } else {
             view! { <div class="raster">{l.into_iter().map(|s| view! { <a class="zettel" href=format!("#/karten/{}", s.id)>
                 <p class="leise">{s.fach.clone()}</p><h2>{s.titel.clone()}</h2>{stand_balken(&s)}
                 <p class="leise">{match s.faellig { _ if s.gewusst + s.faellig == 0 => format!("{} neue Karten", s.fragen), 0 => "Heute nichts zu wiederholen ✓".into(), 1 => "1 Karte wiederholen".into(), n => format!("{n} Karten wiederholen") }}</p>
             </a> }).collect_view()}</div> }.into_any()
-        })}
+        } })}
     }
 }
 
@@ -74,11 +75,11 @@ pub fn Fortschritt() -> impl IntoView {
     view! { <h1>"Fortschritt"</h1>
         {lade::<Vec<PfadKurz>>("/api/pfade").zeige(|l| (!l.is_empty()).then(|| view! { <div class="zettel"><h2>"Lernpfade"</h2>{l.into_iter().map(|p| view! { <a class="zeile" href=format!("#/pfad/{}", p.id)>
             <span class="breit"><strong>{p.titel}</strong><span class="balken"><i style=format!("width:{}%", p.fortschritt)></i></span><span class="leise">{format!("{} % · ", p.fortschritt)}<span class="stern">"★"</span>{format!(" {} von {}", p.sterne, p.sterne_moeglich)}</span></span></a> }).collect_view()}</div> }))}
-        {lade::<Vec<ZettelStand>>("/api/fortschritt").zeige(|l| if l.is_empty() { view! { <div class="zettel"><p>"Hier siehst du, wie viel du schon kannst, sobald du lernst."</p></div> }.into_any() } else {
+        {lade::<Vec<ZettelStand>>("/api/fortschritt").zeige(|mut l| { l.retain(|s| s.fragen > 0 || !s.noten.is_empty()); if l.is_empty() { view! { <div class="zettel"><p>"Hier siehst du, wie viel du schon kannst, sobald du lernst."</p></div> }.into_any() } else {
             view! { <div class="raster">{l.into_iter().map(|s| view! { <div class="zettel"><p class="leise">{s.fach.clone()}</p><h2>{s.titel.clone()}</h2>{stand_balken(&s)}
                 <p>{format!("{} von {} Fragen gewusst, davon {} sicher.", s.gewusst, s.fragen, s.sicher)}</p>
                 {s.noten.into_iter().map(|b| view! { <a class="zeile" href=format!("#/probe/{}", b.id)><span>{format!("Probearbeit vom {}", datum(b.am))}</span><span class="schild">{note_schild(b.note)}</span></a> }).collect_view()}</div> }).collect_view()}</div>
                 <p class="leise">"Das siehst nur du."</p> }.into_any()
-        })}
+        } })}
     }
 }

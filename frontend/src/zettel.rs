@@ -22,7 +22,7 @@ pub fn Liste() -> impl IntoView {
         faecher.into_iter().map(|f| {
             let zeilen = alle.iter().filter(|z| z.fach == f).map(|z| view! {
                 <a class="zeile" href=format!("#/zettel/{}", z.id)>
-                    <span><strong>{z.titel.clone()}</strong><br/><span class="leise">{format!("Klasse {} · {} · {}", z.klasse, if z.kapitel.len() == 1 { "1 Thema".into() } else { format!("{} Themen", z.kapitel.len()) }, if z.fragen == 1 { "1 Frage".into() } else { format!("{} Fragen", z.fragen) })}</span></span>
+                    <span><strong>{z.titel.clone()}</strong><br/><span class="leise">{format!("Klasse {} · {} · {}", z.klasse, if z.kapitel.len() == 1 { "1 Thema".into() } else { format!("{} Themen", z.kapitel.len()) }, if !z.quiz { "ohne Quiz".into() } else if z.fragen == 1 { "1 Frage".into() } else { format!("{} Fragen", z.fragen) })}</span></span>
                     {admin().then(|| if z.freigegeben { view! { <span class="schild gut">"für alle"</span> }.into_any() } else { ().into_any() })}
                 </a>
             }).collect_view();
@@ -66,7 +66,7 @@ fn kapitel(k: Kapitel, mehrere: bool, weg: Option<Callback<(i64, &'static str, u
     let schritte = (0..i.erklaerschritte.len()).map(|n| view! { <li>{schritt(&i, n, weg)}</li> }).collect_view();
     view! { <section id=format!("k{}", k.id)>
         {mehrere.then(|| view! { <h2>{k.thema}</h2> })}
-        {(!i.quellen.is_empty()).then(|| view! { <p class="warnung">{if k.aus_aufschrieben { "Aus deinen Aufschrieben, ergänzt mit Informationen aus dem Internet." } else { "Aus dem Internet, nicht aus deinem Unterricht." }}</p> })}
+        {(!i.quellen.is_empty()).then(|| view! { <p class="warnung">{if k.aus_aufschrieben { "Aus Aufschrieben, mit Quellen aus dem Internet verglichen oder ergänzt." } else { "Aus dem Internet, nicht aus deinem Unterricht." }}</p> })}
         {(!k.aus_aufschrieben && i.quellen.is_empty()).then(|| view! { <p class="warnung">"Nicht aus deinem Unterricht: Zu diesem Thema gab es keine Aufschriebe. Der Abschnitt beruht auf allgemeinem Wissen der KI."</p> })}
         <p>{i.ueberblick}</p>
         {punkte("Das Wichtigste", i.kernpunkte)}
@@ -78,7 +78,9 @@ fn kapitel(k: Kapitel, mehrere: bool, weg: Option<Callback<(i64, &'static str, u
         <h3>"Schritt für Schritt erklärt"</h3>
         <ol>{schritte}</ol>
         {(!i.hinweis.is_empty()).then(|| view! { <p class="leise">"Hinweis: "{i.hinweis}</p> })}
-        {(!i.quellen.is_empty()).then(|| view! { <p class="leise">"Quellen: "{i.quellen.into_iter().enumerate().map(|(n, q)| view! { {(n > 0).then_some(", ")}<a href=q.url target="_blank" rel="noreferrer">{q.titel}</a> }).collect_view()}" (Wikipedia, CC BY-SA 4.0, gekürzt und umformuliert)"</p> })}
+        {(!i.pruefung.is_empty()).then(|| view! { <div class="box"><strong>"Geprüft"</strong><ul>{i.pruefung.into_iter().map(|x| view! { <li>{x}</li> }).collect_view()}</ul></div> })}
+        {(!i.empfehlungen.is_empty()).then(|| view! { <div class="box"><strong>"Empfehlung: Laut Bildungsplan auch wichtig"</strong><p class="leise">"Das steht nicht in diesem Lernzettel. Frag nach, ob es drankommt."</p><ul>{i.empfehlungen.into_iter().map(|x| view! { <li>{x}</li> }).collect_view()}</ul></div> })}
+        {(!i.quellen.is_empty()).then(|| view! { <h3>"Quellen"</h3><ol class="quellen">{i.quellen.into_iter().map(|q| { let angaben = q.angaben(); view! { <li><a href=q.url target="_blank" rel="noreferrer">{q.titel}</a><br/><span class="leise">{angaben}</span></li> } }).collect_view()}</ol> })}
     </section> }
 }
 
@@ -108,11 +110,12 @@ pub fn Eins(id: i64) -> impl IntoView {
             match sende::<()>("DELETE", &format!("/api/kapitel/{k}/{art}/{n}"), &()).await { Ok(()) => g.neu(), Err(e) => fehler.set(e) }
         })));
         let hat_arbeit = z.probearbeiten.iter().any(|p| !p.alt);
-        let zahl = z.probearbeiten.iter().filter(|p| !p.alt).count();
-        let arbeiten = z.probearbeiten.into_iter().enumerate().map(|(i, p)| {
+        let nummern: Vec<usize> = z.probearbeiten.iter().enumerate().map(|(i, p)| z.probearbeiten[i..].iter().filter(|x| !x.alt && x.schwer == p.schwer).count()).collect();
+        let schwer_da = z.probearbeiten.iter().any(|p| !p.alt && p.schwer);
+        let arbeiten = z.probearbeiten.into_iter().zip(nummern).map(|(p, nr)| {
             let pid = p.id;
             let offen = p.bearbeitungen.iter().any(|b| !b.abgegeben);
-            let name = if p.alt { format!("Frühere Probearbeit „{}“", p.titel) } else if zahl > 1 { format!("Probearbeit {}", zahl - i) } else { "Probearbeit".into() };
+            let name = if p.alt { format!("Frühere Probearbeit „{}“", p.titel) } else { format!("{}{}", if p.schwer { "Schwere Probearbeit" } else { "Probearbeit" }, if nr > 1 { format!(" {nr}") } else { String::new() }) };
             view! {
                 <button class="alt" on:click=move |_| probe(pid)>{format!("{name}{}", if offen { " fortsetzen" } else { "" })}</button>
                 {p.bearbeitungen.into_iter().filter(|b| b.abgegeben).map(|b| view! { <a class="zeile" href=format!("#/probe/{}", b.id)><span>{format!("Abgegeben am {}", datum(b.am))}</span><span class="schild">{note_schild(b.note)}</span></a> }).collect_view()}
@@ -122,49 +125,50 @@ pub fn Eins(id: i64) -> impl IntoView {
             <article class="zettel lesetext">
                 <p class="leise">{format!("{}, Klasse {}", k.fach, k.klasse)}</p>
                 <h1>{k.titel}</h1>
-                <a class="knopf" href=format!("#/lesen/{id}")>"Seite für Seite lesen"</a>
-                {mehrere.then(|| view! { <div class="inhalt"><strong>"Inhalt"</strong><ol>{z.kapitel.iter().map(|k| {
+                {k.lesen.then(|| view! { <a class="knopf" href=format!("#/lesen/{id}")>"Seite für Seite lesen"</a> })}
+                {(!k.lesen).then(|| view! { <p>"Für dich ist hier nur das Üben freigegeben."</p> })}
+                {(mehrere && k.lesen).then(|| view! { <div class="inhalt"><strong>"Inhalt"</strong><ol>{z.kapitel.iter().map(|k| {
                     let ziel = format!("k{}", k.id);
                     view! { <li><button class="verweis" on:click=move |_| if let Some(e) = document().get_element_by_id(&ziel) { e.scroll_into_view() }>{k.thema.clone()}</button></li> }
                 }).collect_view()}</ol></div> })}
-                {z.kapitel.into_iter().map(|k| kapitel(k, mehrere, weg)).collect_view()}
+                {k.lesen.then(|| z.kapitel.into_iter().map(|k| kapitel(k, mehrere, weg)).collect_view())}
                 <p class="leise">"Von einer KI erstellt. Vergleiche Wichtiges mit deinem Heft."</p>
             </article>
             <div class="zettel">
                 <h2>"Üben"</h2>
                 <p class="fehler" role="alert">{fehler}</p>
                 {(!z.schwierig.is_empty()).then(|| view! { <p>{format!("{} schwierige Fragen kommen zuerst dran.", z.schwierig.len())}</p> })}
-                <a class="knopf alt" href=format!("#/karten/{id}")>"Karteikarten"</a>
-                <a class="knopf alt" href=format!("#/quiz/{id}")>"Quiz starten"</a>
-                <button class="alt" on:click=move |_| crate::chat::beginne(Some(id), fehler)>"Frag die KI dazu"</button>
+                {(k.fragen > 0).then(|| view! { <a class="knopf alt" href=format!("#/karten/{id}")>"Karteikarten"</a><a class="knopf alt" href=format!("#/quiz/{id}")>"Quiz starten"</a> })}
+                <button class="alt" on:click=move |_| crate::chat::beginne(Some(id), None, fehler)>"Frag die KI dazu"</button>
                 {z.quiz.into_iter().map(|q| view! { <p class="leise">{format!("Quiz am {}: {} von {} richtig", datum(q.am), q.richtig, q.gesamt)}</p> }).collect_view()}
                 {arbeiten}
-                {hat_arbeit.then(|| view! { <p class="leise">"Die Probearbeit geht über alle Themen und hat leichte, mittlere und schwere Aufgaben."</p> })}
+                {hat_arbeit.then(|| view! { <p class="leise">{if schwer_da { "Die Probearbeiten gehen über alle Themen. Die normale hat leichte, mittlere und schwere Aufgaben, die schwere nur mittlere und schwere." } else { "Die Probearbeit geht über alle Themen und hat leichte, mittlere und schwere Aufgaben." }}</p> })}
                 {(z.in_arbeit > 0).then(|| view! { <p class="leise" role="status">{"Die KI erstellt noch Grafiken, Beispiele oder Probearbeiten …"}</p> })}
             </div>
-            <div class="zettel">
-                <a class="knopf alt" href=format!("/api/zettel/{id}/export") download="">"Als HTML-Datei speichern"</a>
+            {(k.lesen || admin).then(|| view! { <div class="zettel">
+                {k.lesen.then(|| view! { <a class="knopf alt" href=format!("/api/zettel/{id}/export") download="">"Als HTML-Datei speichern"</a> })}
                 {admin.then(|| view! {
                     <button class="alt" on:click=move |_| spawn_local(async move {
                         if let Err(e) = sende::<()>("PUT", &format!("/api/zettel/{id}/freigabe"), &serde_json::json!({"freigegeben": !frei})).await { fehler.set(e) }
                         g.neu();
                     })>{if frei { "Nicht mehr für alle freigeben" } else { "Für alle Konten freigeben" }}</button>
-                    <p class="leise">"Nur für bestimmte Leute? Erstelle unter " <a href="#/profil">"Profil"</a> " einen Link und wähle dort die Zettel aus."</p>
+                    <a class="knopf alt" href="#/admin/freigaben">"Einzeln für Gruppen freigeben"</a>
+                    <a class="knopf alt" href=format!("#/bearbeiten/{id}")>"Inhalt bearbeiten"</a>
                     <details><summary>"Titel ändern"</summary>
                         <input aria-label="Titel" maxlength="120" bind:value=titel/>
                         <button class="alt klein" on:click=move |_| spawn_local(async move {
                             match sende::<()>("PUT", &format!("/api/zettel/{id}/titel"), &serde_json::json!({"titel": titel.get_untracked()})).await { Ok(()) => g.neu(), Err(e) => fehler.set(e) }
                         })>"Speichern"</button>
                     </details>
-                    <button class="alt" on:click=move |_| spawn_local(async move {
-                        if let Err(e) = sende::<()>("POST", &format!("/api/zettel/{id}/probearbeit"), &()).await { fehler.set(e) }
+                    {[(false, "Neue Probearbeit schreiben lassen"), (true, "Neue schwere Probearbeit schreiben lassen")].map(|(schwer, text)| view! { <button class="alt" on:click=move |_| spawn_local(async move {
+                        if let Err(e) = sende::<()>("POST", &format!("/api/zettel/{id}/probearbeit?schwer={schwer}"), &()).await { fehler.set(e) }
                         g.neu();
-                    })>"Neue Probearbeit schreiben lassen"</button>
+                    })>{text}</button> }).collect_view()}
                     <Sicher text="Zettel löschen" frage="Wirklich löschen? Auch Ergebnisse gehen verloren." klasse="alt weg" tu=move |()| spawn_local(async move {
                         match sende::<()>("DELETE", &format!("/api/zettel/{id}"), &()).await { Ok(()) => gehe("/zettel"), Err(e) => fehler.set(e) }
                     })/>
                 })}
-            </div>
+            </div> })}
         }
     })
 }

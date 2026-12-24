@@ -1,5 +1,5 @@
 //! Startseite mit den Lernpfaden, neuer Pfad und der geführte Weg durch einen Pfad.
-use crate::{glas::{Lesewerkzeug, Symbol}, abfrage::{Abfrage, Konfetti, finde}, erstellen::{FAECHER, Regler, UmfangRegler, themen_aus, umfang_aus}, konto::Sicher, netz::*, zettel::{note_schild, schritt}};
+use crate::{glas::{Lesewerkzeug, Symbol}, abfrage::{Abfrage, Konfetti, finde}, erstellen::{FAECHER, Regler, UmfangRegler, themen_aus, umfang_aus}, konto::{SchulFelder, Sicher}, netz::*, zettel::{note_schild, schritt}};
 use chrono::{Datelike, NaiveDate};
 use gemeinsam::lernpfad::{FrageRef, SchrittRef};
 use gemeinsam::*;
@@ -69,13 +69,15 @@ pub fn Neu(admin: bool) -> impl IntoView {
     let (fach, klasse, themen) = (RwSignal::new(gemerkt("fach").unwrap_or_else(|| "Deutsch".into())), RwSignal::new(gemerkt("klasse").unwrap_or_else(|| "10".into())), RwSignal::new(String::new()));
     let (titel, datum, ziel, auswahl) = (RwSignal::new(String::new()), RwSignal::new(String::new()), RwSignal::new("2".to_string()), RwSignal::new(Vec::<i64>::new()));
     let (fehler, laeuft) = (RwSignal::new(String::new()), RwSignal::new(false));
+    let schule = SchulFelder::gemerkt();
     let los = move |ev: web_sys::SubmitEvent| {
         ev.prevent_default();
         let Ok(d) = datum.get_untracked().parse::<NaiveDate>() else { fehler.set("Wähle das Datum der Arbeit.".into()); return };
         if internet.get_untracked() {
+            let (land, schulart) = schule.schule();
             let a = NeuesVorhaben {
                 fach: fach.get_untracked(), klasse: klasse.get_untracked().parse().unwrap_or(10), werk: String::new(), umfang: umfang_aus(umfang.get_untracked()), themen: themen_aus(&themen.get_untracked()),
-                automatisch: true, seiten: vec![], internet: true, pfad: Some(PfadWunsch { titel: titel.get_untracked(), datum: d, ziel: ziel.get_untracked().parse().unwrap_or(2) }),
+                automatisch: true, seiten: vec![], internet: true, recherche: true, land, schulart, pfad: Some(PfadWunsch { titel: titel.get_untracked(), datum: d, ziel: ziel.get_untracked().parse().unwrap_or(2) }),
             };
             if a.themen.is_empty() { fehler.set("Gib mindestens ein Thema an. Dann weiß die App, wonach sie suchen soll.".into()); return; }
             laeuft.set(true);
@@ -108,7 +110,8 @@ pub fn Neu(admin: bool) -> impl IntoView {
             <h3>"Womit lernst du?"</h3>
             {admin.then(|| view! { <Regler stellung=quelle stufen=&["Meine Lernzettel", "Internet"] name="Womit du lernst"/> })}
             <Show when=move || internet.get()>
-                <p class="leise">"Die App sucht zu deinen Themen bei Wikipedia, schreibt einen Lernzettel und macht daraus deinen Lernpfad. Das dauert je Thema etwa 5 Minuten und läuft im Hintergrund weiter."</p>
+                <p class="leise">"Die App sucht zu deinen Themen im Bildungsplan und auf Fachseiten, schreibt einen Lernzettel und macht daraus deinen Lernpfad. Das dauert je Thema etwa 5 Minuten und läuft im Hintergrund weiter."</p>
+                {schule.ohne_klasse()}
                 <label for="pfach">"Fach"</label>
                 <select id="pfach" on:change=move |ev| fach.set(event_target_value(&ev))>{FAECHER.iter().map(|f| view! { <option selected=fach.with_untracked(|x| x == f)>{*f}</option> }).collect_view()}</select>
                 <label for="pklasse">"Klasse"</label>
@@ -118,10 +121,10 @@ pub fn Neu(admin: bool) -> impl IntoView {
                 <UmfangRegler stellung=umfang/>
             </Show>
             <div hidden=internet>
-            {zettel.zeige(move |l| if l.is_empty() { view! { <p>"Es gibt noch keine Lernzettel."</p> }.into_any() } else { l.into_iter().map(|z| {
+            {zettel.zeige(move |mut l| { l.retain(|z| z.lesen && z.quiz); if l.is_empty() { view! { <p>"Es gibt noch keine Lernzettel mit Quiz."</p> }.into_any() } else { l.into_iter().map(|z| {
                 let id = z.id;
                 view! { <label class="wahl"><input type="checkbox" on:change=move |ev| { let an = event_target_checked(&ev); auswahl.update(|a| { a.retain(|x| *x != id); if an { a.push(id) } }) }/><span>{format!("{}: {}", z.fach, z.titel)}</span></label> }
-            }).collect_view().into_any() })}
+            }).collect_view().into_any() } })}
             </div>
             <p class="fehler" role="alert">{fehler}</p>
             <button disabled=laeuft>"Lernpfad erstellen"</button>
@@ -182,7 +185,7 @@ pub fn Seite(id: i64) -> impl IntoView {
                     <div class="erklaerung lesetext">{text}</div>
                     <p class="fehler" role="alert">{fehler}</p>
                     <button on:click=weiter>{match n { 0 => "Verstanden".to_string(), 1 => "Verstanden, 1 Frage dazu".into(), n => format!("Verstanden, {n} Fragen dazu") }}</button>
-                    <button class="alt" on:click=move |_| crate::chat::beginne(Some(zettel), fehler)>"Ich verstehe das nicht: KI fragen"</button>
+                    <button class="alt" on:click=move |_| crate::chat::beginne(Some(zettel), None, fehler)>"Ich verstehe das nicht: KI fragen"</button>
                     <button class="alt klein" on:click=move |_| { nochmal.set(None); zeige(Ansicht::Weg) }>"Zurück zum Weg"</button>
                 </div><Lesewerkzeug/> }.into_any();
             }

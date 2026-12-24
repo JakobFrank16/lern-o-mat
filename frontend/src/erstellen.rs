@@ -1,5 +1,5 @@
 //! Lernzettel erstellen: Angaben, Fotos, Text prüfen, Themen prüfen, Fortschritt. Dazu die Aufschriebe.
-use crate::{bild, konto::Sicher, netz::*};
+use crate::{bild, konto::{SchulFelder, Sicher}, netz::*};
 use gemeinsam::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -56,10 +56,12 @@ pub fn Neu() -> impl IntoView {
     let quelle = RwSignal::new(0usize);
     let internet = Memo::new(move |_| quelle.get() == 1);
     let laufend = lade::<Vec<Vorhaben>>("/api/vorhaben");
+    let ki = lade::<KiStatus>("/api/ki");
     let seiten = lade::<Vec<Seite_>>("/api/seiten");
     let fach = RwSignal::new(gemerkt("fach").unwrap_or_else(|| "Deutsch".into()));
     let klasse = RwSignal::new(gemerkt("klasse").unwrap_or_else(|| "10".into()));
     let (werk, themen, umfang, automatisch) = (RwSignal::new(String::new()), RwSignal::new(String::new()), RwSignal::new(1usize), RwSignal::new(false));
+    let (schule, recherche) = (SchulFelder::gemerkt(), RwSignal::new(true));
     let (auswahl, fehler, laeuft, info) = (RwSignal::new(HashSet::<i64>::new()), RwSignal::new(String::new()), RwSignal::new(false), RwSignal::new(String::new()));
 
     let liste_foto = move |ev: web_sys::Event| {
@@ -86,13 +88,14 @@ pub fn Neu() -> impl IntoView {
         fehler.set(String::new());
         merke("fach", &fach.get_untracked());
         merke("klasse", &klasse.get_untracked());
+        let (land, schulart) = schule.schule();
         spawn_local(async move {
             let a = NeuesVorhaben {
                 fach: fach.get_untracked(), klasse: klasse.get_untracked().parse().unwrap_or(10), werk: werk.get_untracked(),
                 umfang: umfang_aus(umfang.get_untracked()),
                 themen: themen_aus(&themen.get_untracked()),
                 automatisch: automatisch.get_untracked(), seiten: auswahl.get_untracked().into_iter().collect(),
-                internet: internet.get_untracked(), pfad: None,
+                internet: internet.get_untracked(), recherche: recherche.get_untracked(), land, schulart, pfad: None,
             };
             if a.internet && a.themen.is_empty() { fehler.set("Gib mindestens ein Thema an. Dann weiß die App, wonach sie suchen soll.".into()); laeuft.set(false); return; }
             match sende::<Vorhaben>("POST", "/api/vorhaben", &a).await { Ok(v) => gehe(&format!("/vorhaben/{}", v.id)), Err(e) => { fehler.set(e); laeuft.set(false); } }
@@ -106,12 +109,19 @@ pub fn Neu() -> impl IntoView {
             <h1>"Lernzettel erstellen"</h1>
             <p><strong>"Woraus soll der Lernzettel entstehen?"</strong></p>
             <Regler stellung=quelle stufen=&["Meine Aufschriebe", "Internet"] name="Woraus der Lernzettel entsteht"/>
-            <p class="leise">{move || if internet.get() { "Die App sucht zu deinen Themen bei Wikipedia. Fotos brauchst du nicht. Ins Internet gehen nur Suchwörter zum Thema, nie deine Aufschriebe. Je Thema dauert es etwa 5 Minuten." } else { "Nur was in deinen Aufschrieben steht, kommt in den Lernzettel." }}</p>
+            <p class="leise">{move || if internet.get() { "Die App sucht zu deinen Themen im Bildungsplan und auf geprüften Fachseiten. Findet sie dort nichts, nimmt sie Wikipedia und schreibt das dazu. Fotos brauchst du nicht. Ins Internet gehen nur Suchwörter zum Thema, nie deine Aufschriebe." } else { "Nur was in deinen Aufschrieben steht, kommt in den Lernzettel." }}</p>
+            {move || (!internet.get()).then(|| ki.wert.get().and_then(Result::ok)).flatten().map(|k| {
+                let eigener = k.anbieter.iter().any(|a| a.name == "Eigener KI-Rechner");
+                if k.hefte_cloud { view! { <p class="warnung">"Deine Fotos und abgelesenen Seiten gehen zum Lesen an den Cloud-Dienst."</p> }.into_any() }
+                else if !eigener { view! { <p class="warnung">"Fotos lassen sich gerade nicht ablesen: Der eigene KI-Rechner ist nicht eingerichtet."</p> }.into_any() }
+                else { view! { <p class="leise">"Fotos und abgelesene Seiten bleiben auf dem eigenen KI-Rechner. Er muss dafür an sein."</p> }.into_any() }
+            })}
+            {schule.ohne_klasse()}
             <label for="fach">"Fach"</label>
             <select id="fach" on:change=move |ev| { fach.set(event_target_value(&ev)); auswahl.set(HashSet::new()); }>
                 {FAECHER.iter().map(|f| view! { <option selected=fach.with_untracked(|x| x == f)>{*f}</option> }).collect_view()}
             </select>
-            <label for="klasse">"Klasse (Gymnasium Baden-Württemberg)"</label>
+            <label for="klasse">"Klasse"</label>
             <select id="klasse" on:change=move |ev| klasse.set(event_target_value(&ev))>
                 {(5..=13).map(|k| view! { <option value=k.to_string() selected=klasse.with_untracked(|x| *x == k.to_string())>{format!("Klasse {k}")}</option> }).collect_view()}
             </select>
@@ -134,6 +144,7 @@ pub fn Neu() -> impl IntoView {
                         <span>{format!("Seite {} ({}): {}", s.nummer, datum(s.erstellt), anfang(&s.text.unwrap_or_default()))}</span></label> } }).collect_view()}
                 </details> }
             })}
+            <Show when=move || !internet.get()><label class="wahl"><input type="checkbox" bind:checked=recherche/><span>"Mit Bildungsplan und Fachquellen vergleichen"<br/><span class="leise">"Zeigt Widersprüche und was laut Bildungsplan fehlt. Am Inhalt ändert das nichts."</span></span></label></Show>
             <label class="wahl"><input type="checkbox" bind:checked=automatisch/><span>"Ohne Nachfragen durchlaufen lassen"</span></label>
             <p class="fehler" role="alert">{fehler}</p>
             <button disabled=laeuft>{move || if laeuft.get() { "Einen Moment …" } else if internet.get() { "Lernzettel erstellen" } else { "Weiter zu den Fotos" }}</button>
@@ -227,7 +238,7 @@ fn Hochladen(v: Vorhaben, g: Geladen<Vorhaben>, fehler: RwSignal<String>) -> imp
     view! {
         <div class="zettel">
             <h1>"Fotos deiner Aufschriebe"</h1>
-            <p class="leise">"So viele du willst. Die Fotos gehen verschlüsselt an deinen Server und an deinen eigenen KI-Rechner, sonst nirgendwohin. Nach dem Ablesen werden sie gelöscht."</p>
+            <p class="leise">"So viele du willst. Die Fotos gehen verschlüsselt an deinen Server. Wer sie abliest, steht auf der Seite davor. Nach dem Ablesen werden sie gelöscht."</p>
             <label for="fotos">"Fotos aufnehmen oder auswählen"</label>
             <input id="fotos" type="file" accept="image/*" multiple disabled=laeuft on:change=move |ev| lade_hoch(bild::dateien(&ev))/>
             <p role="status">{move || if laeuft.get() { format!("Lade hoch: {} von {}", da.get(), gesamt.get()) } else { format!("{} Seiten dabei", da.get()) }}</p>

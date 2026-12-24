@@ -1,19 +1,24 @@
-# Lern-O-Mat: Anforderungen für Version 1
+# Lern-O-Mat: Anforderungen
 
-Stand: 23.12.2026, mit dem Auftraggeber abgestimmt.
+Stand: 24.12.2026. Version 1 ist mit dem Auftraggeber abgestimmt, die Erweiterung (Gruppen, Anfragen, Mistral, Recherche) folgt seinem Auftrag vom 24.12.2026.
 
 ## Personen und Zugang
 
 - Ein Admin erstellt als Einziger Lernzettel, am PC oder iPhone 16.
 - Mitschüler lernen mit freigegebenen Zetteln. Anmeldung über einen Einladungslink (7 Tage gültig, höchstens 35 Personen, sperrbar) mit Name oder Spitzname und Passwort, ohne E-Mail.
+- Ohne Link fragt man selbst Zugang an: Name, E-Mail, Passwort, Schule. Bis der Admin zustimmt, geht nichts. Eine Ablehnung löscht die Angaben. Ob eine E-Mail-Adresse schon bekannt ist, verrät die App nicht.
+- Der Admin kann Konten sperren. Das wirkt sofort, auch auf laufende Anmeldungen.
+- **Gruppen:** Der Admin gibt Lernzettel, Quiz und jede Probearbeit einzeln je Gruppe frei und nimmt sie einzeln zurück. Beides gilt sofort. Es gibt nur ein Original, keine Kopien. Eine Übersicht zeigt je Freigabe Material, Gruppe, Personen und Datum.
+- Wer nur Teile sieht, bekommt auch über die Schnittstelle, im Chat und in der Datei nur diese. Der Lernpfad braucht Lernzettel und Quiz.
+- E-Mails (neue Anfrage, freigeschaltet) verschickt die App nur, wenn ein Postausgang eingerichtet ist.
 - Beim Link wählt der Admin, welche Lernzettel er freigibt. Die Auswahl lässt sich später ändern und gilt sofort für alle, die den Link benutzt haben. Wer schon ein Konto hat, schaltet mit dem Link weitere Zettel frei. Ein gesperrter Link nimmt niemanden mehr auf, bestehende Freigaben bleiben.
 - Zusätzlich kann der Admin einen Zettel für alle Konten freigeben.
 - Passwort vergessen: Der Admin erzeugt einen einmaligen Link.
 
 ## Lernzettel erstellen
 
-- Eingaben: **Klassenstufe**, **Fach**, Themen (getippt oder als Foto einer Themenliste), Umfang, Fotos der Aufschriebe.
-- Schulart ist fest: allgemeinbildendes Gymnasium in Baden-Württemberg. Maßstab ist der Bildungsplan.
+- Eingaben: Bundesland, Schulart, **Klassenstufe**, **Fach**, Themen (getippt oder als Foto einer Themenliste), Umfang, Fotos der Aufschriebe.
+- Maßstab ist der Bildungsplan. Selbst lesen kann die App nur den für Baden-Württemberg; für andere Länder sagt sie das und nutzt nur Fachquellen.
 - Themen, zwei Wege:
   - **Vorgegeben** (z. B. Liste der Lehrkraft, getippt oder fotografiert): Die KI erfindet keine eigenen Themen und benennt sie nicht um. Sie ordnet jedem Thema die passenden Seiten zu und fasst sie zusammen. Eine Seite kann zu mehreren Themen gehören.
   - **Nicht vorgegeben:** Die KI schlägt Themen vor, der Admin ändert oder bestätigt sie.
@@ -22,8 +27,14 @@ Stand: 23.12.2026, mit dem Auftraggeber abgestimmt.
 - Umfang (kurz, mittel, ausführlich) und Grundlage stellt man mit Reglern ein, durch Ziehen mit Finger oder Maus, Antippen oder Pfeiltasten.
 - Der Regler für die Grundlage:
   - **Meine Aufschriebe:** Nur was im Heft steht. Ohne Fotos oder abgelesene Seiten geht es nicht weiter, Themen ohne passende Aufschriebe fehlen im Zettel und werden gemeldet.
-  - **Internet:** Themen sind Pflicht, Fotos nicht nötig. Zu jedem Thema sucht die App Artikel bei Wikipedia, die lokale KI wählt Artikel und Abschnitte aus und schreibt daraus. Abgelesene Seiten lassen sich dazunehmen und gehen dann vor. Findet sich nichts Passendes, wird das Thema gemeldet statt erfunden.
+  - **Internet:** Themen sind Pflicht, Fotos nicht nötig. Zu jedem Thema sucht die App im Bildungsplan und auf festgelegten Fachseiten, die KI wählt aus und schreibt daraus. Wikipedia nimmt sie nur, wenn sich dort nichts findet, und kennzeichnet das. Abgelesene Seiten lassen sich dazunehmen und gehen dann vor. Findet sich nichts Passendes, wird das Thema gemeldet statt erfunden.
   - Ins Internet gehen nur Suchbegriffe aus Thema, Fach, Klasse und Werk, nie Aufschriebe. Kapitel aus dem Internet tragen einen Hinweis und ihre Quellen (CC BY-SA verlangt das).
+- **Recherche** ist ein eigener Schritt vor dem Schreiben, auf Wunsch auch bei eigenen Aufschrieben:
+  - Die gültige Fassung des Bildungsplans für Klasse und Schuljahr liest die App aus der Tabelle des Ministeriums. Steht ein Fach dort nicht, sagt sie „Fassung nicht geprüft“.
+  - Der Text aus dem Heft bleibt Grundlage. Widersprüche zu Fachquellen werden nur gezeigt, was laut Bildungsplan fehlt, erscheint als Empfehlung im Wortlaut des Plans.
+  - Quellen stehen mit Titel, Herausgeber, Adresse, Datum (wenn angegeben), Abrufdatum und Fassung am Kapitel.
+  - Webseiten gelten als fremder Text: nur erlaubte Adressen, keine Anweisungen daraus.
+- Der Admin kann Lernzettel, Quizfragen und Probearbeiten ändern. Das gilt sofort für alle. Je Kapitel bleiben die letzten 20 Fassungen. Hat jemand eine Probearbeit begonnen, bleiben Zahl und Punkte der Aufgaben fest.
 - Der abgelesene Text ist vor dem Erstellen prüfbar, der Schritt ist überspringbar.
 - Aufträge laufen im Hintergrund und warten, wenn der KI-Rechner aus ist.
 - Pro Fach gibt es einen Ordner mit Lernzetteln und abgelesenem Text. Fotos werden nach dem Ablesen gelöscht, auf dem KI-Rechner samt Verlauf nach spätestens 24 Stunden.
@@ -46,8 +57,10 @@ Eindeutige Fälle werden berichtigt und sichtbar gekennzeichnet, unklare dem Adm
 - Grafiken und Beispiele stehen direkt beim Erklärschritt, aber nur, wo sie das Verstehen erleichtern (je Thema höchstens 2 Grafiken und 3 Beispiele). Möglich sind Beziehungen, Ablauf, Kreislauf, Zeitstrahl, Mindmap, Vergleich, Säulen, Linien, Schaubild einer Funktion und Kräfte. Die KI liefert nur Daten, die App zeichnet. Aussagen und Zahlen werden mit dem Text verglichen, Unbelegtes fällt weg: Ein Pfeil bleibt nur, wenn beide Seiten in einem Satz vorkommen. Beispiele zur Lektüre dürfen keine Figuren nennen, weil das Modell sonst Szenen erfindet. Der Admin kann einzelne Grafiken und Beispiele entfernen.
 - Je Zettel: Überblick, Erklärschritte, Begriffe, Quiz, Karteikarten, Probearbeiten mit Musterlösung.
 - Zettel sind privat, bis der Admin sie freigibt, und lassen sich als HTML-Datei weitergeben.
-- Eine Probearbeit umfasst alle Themen und enthält leichte, mittlere und schwere Aufgaben, das Leichte zuerst. Im Lernpfad mit mehreren Zetteln wird sie ohne KI aus deren Arbeiten zusammengesetzt. Ältere Arbeiten (ein Thema, eine Schwierigkeit) sieht nur noch, wer sie schon bearbeitet hat.
-- Nach dem Abgeben erscheinen Musterlösung und Rückmeldung: Die lokale KI schlägt Punkte vor und sagt je Aufgabe, was gut ist und was fehlt. Oben stehen die grobe Note, was schon passt (ab 75 % der Punkte eines Themas) und was noch zu lernen ist. Die Person kann die Punkte ändern; selbst eingetragene überschreibt die KI nicht.
+- Mit dem Lernzettel entstehen zwei Probearbeiten: eine normale und eine schwere (nur mittlere und schwere Aufgaben).
+- Im Quiz gibt es Tipps, einen nach dem anderen, und nach der Antwort eine Erklärung.
+- Eine normale Probearbeit umfasst alle Themen und enthält leichte, mittlere und schwere Aufgaben, das Leichte zuerst. Im Lernpfad mit mehreren Zetteln wird sie ohne KI aus deren Arbeiten zusammengesetzt. Ältere Arbeiten (ein Thema, eine Schwierigkeit) sieht nur noch, wer sie schon bearbeitet hat.
+- Nach dem Abgeben erscheinen Musterlösung und Rückmeldung: Die KI schlägt Punkte vor und sagt je Aufgabe, was gut ist und was fehlt. Oben stehen die grobe Note, was schon passt (ab 75 % der Punkte eines Themas) und was noch zu lernen ist. Die Person kann die Punkte ändern; selbst eingetragene überschreibt die KI nicht.
 - Der Lernpfad führt Schritt für Schritt durch Stationen: Erklärung lesen, dann die Fragen dazu. Die nächste Station öffnet sich erst, wenn mindestens zwei Drittel beim ersten Versuch richtig waren und der Rest danach richtig beantwortet ist; sonst kommt die Erklärung noch einmal. Fällige Wiederholungen kommen vor allem Neuen. Der Server prüft die Sperre. Die Probearbeit öffnet sich nach der letzten Station, spätestens am Tag vor der Arbeit.
 - Der Admin kann einen Lernpfad auch ohne Lernzettel beginnen (Regler „Internet“ mit Themen): Der Lernzettel entsteht ohne Nachfragen, danach legt die App den Pfad an.
 - Lernpfad: Aus Datum der Klassenarbeit, Zielnote und Zetteln entsteht ein Plan mit Tagesetappen, der den Stoff erklärt und abfragt. Er passt sich ohne KI an Ergebnisse und verpasste Tage an und zeigt „Heute dran“.
@@ -58,9 +71,10 @@ Eindeutige Fälle werden berichtigt und sichtbar gekennzeichnet, unklare dem Adm
 
 ## Chat
 
-- Alle mit Konto können der KI Fragen stellen, frei oder zu einem sichtbaren Lernzettel. Bilder lassen sich aufnehmen, auswählen oder einfügen (höchstens 4 je Nachricht).
+- Alle mit Konto können der KI Fragen stellen, frei, zu einem sichtbaren Lernzettel oder zur eigenen Probearbeit. Vor der Abgabe kennt die KI die Musterlösung nicht.
+- Die KI kennt Bundesland, Schulart, Klasse und Thema aus dem Profil, nie Name oder E-Mail. Die Chatseite sagt, welcher Dienst antwortet. Bilder lassen sich aufnehmen, auswählen oder einfügen (höchstens 4 je Nachricht).
 - Gespräche sieht nur die Person selbst, auch der Admin nicht. Bilder werden nach 24 Stunden gelöscht.
-- Mitschüler: höchstens 40 Fragen in 24 Stunden. Ist der KI-Rechner aus, wartet die Frage.
+- Mitschüler: höchstens 6 Fragen in der Minute und 40 in 24 Stunden. Ist der KI-Rechner aus, wartet die Frage.
 - Der Chat geht vor: Lange Aufträge brechen ihre laufende KI-Anfrage ab, pausieren bis 20 Sekunden nach der letzten Antwort und machen dann weiter. Die Antwort erscheint schon, während sie entsteht.
 - Auf Wunsch zeichnet der Chat eine Grafik (dieselben Arten wie im Lernzettel). Das Modell liefert nur Daten, das Programm zeichnet. Zahlen müssen im Gespräch oder Zettel stehen. Klappt es nicht, sagt der Chat das.
 
@@ -80,6 +94,7 @@ Eindeutige Fälle werden berichtigt und sichtbar gekennzeichnet, unklare dem Adm
 
 - Backend: Rust mit Axum und SQLite. Frontend: Rust mit Leptos (WebAssembly), Aussehen siehe „Oberfläche“.
 - Ein Binary mit eingebetteter PWA, Makefile, systemd und Traefik auf dem vServer, nach dem Muster von `../doppelkopf`, mit eigenem Login statt Spielothek-Anmeldung.
+- Zwei KI-Anbieter hinter einer Schnittstelle (`anbieter.rs`): eigener KI-Rechner und, nur mit Schlüssel, Mistral. Wer was bekommt: [ki-verbindung.md](ki-verbindung.md). Heftseiten gehen nur mit `MISTRAL_HEFTE=1` in die Cloud. Protokolliert werden Mengen, nie Inhalte oder Personen.
 - Lokale KI über `../ai-connector`: Server auf dem vServer (freien Speicher vorher messen), Worker und Ollama auf dem PC des Admins. `claude-code/*`-Modelle werden nicht benutzt.
 - Grenzen von `ai-connector`: höchstens 8 Bilder je Anfrage und 5 MB je Bild, `response_format` wird ignoriert (JSON selbst prüfen und neu anfordern), Bilder nicht in privaten Jobs.
 - Der Worker läuft als Windows-Programm, weil WSL Ollama auf 127.0.0.1 nicht erreicht. Lokal starten: `ki/lokal.sh start`.

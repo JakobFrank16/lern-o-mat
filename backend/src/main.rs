@@ -1,14 +1,19 @@
 //! Lern-O-Mat: Server mit eingebettetem Frontend.
+mod anbieter;
 mod api;
 mod auth;
+mod bearbeiten;
 mod chat;
 mod db;
 mod export;
 mod internet;
 mod ki;
+mod post;
 mod pruefung;
+mod quellen;
 #[cfg(test)]
 mod tests;
+mod verwaltung;
 
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
@@ -20,8 +25,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 pub struct Innen {
-    pub db: db::Db,
-    pub ki: ki::Ki,
+    pub db: Arc<db::Db>,
+    pub ki: anbieter::Ki,
+    pub netz: quellen::Netz,
+    /// None: E-Mails sind nicht eingerichtet.
+    pub post: Option<post::Post>,
     pub pruefer: pruefung::Pruefer,
     pub daten: PathBuf,
     /// Weckt die KI-Aufträge.
@@ -107,7 +115,18 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/konten", get(auth::konten))
         .route("/api/konten/{id}", delete(auth::konto_loeschen))
         .route("/api/konten/{id}/passwort", post(auth::passwort_link))
+        .route("/api/konten/{id}/anfrage", post(verwaltung::entscheide))
+        .route("/api/konten/{id}/gesperrt", put(verwaltung::sperre))
+        .route("/api/registrieren", post(verwaltung::registrieren))
+        .route("/api/profil", get(verwaltung::profil).put(verwaltung::profil_setzen))
+        .route("/api/gruppen", get(verwaltung::gruppen).post(verwaltung::gruppe_neu))
+        .route("/api/gruppen/{id}", put(verwaltung::gruppe_umbenennen).delete(verwaltung::gruppe_weg))
+        .route("/api/gruppen/{id}/nutzer", put(verwaltung::gruppe_nutzer))
+        .route("/api/freigaben", get(verwaltung::freigaben).post(verwaltung::freigabe_neu))
+        .route("/api/freigaben/{id}", delete(verwaltung::freigabe_zurueck))
+        .route("/api/einladungen/{id}/zettel/{zettel}", delete(verwaltung::link_zettel_weg))
         .route("/api/ki", get(api::ki_status))
+        .route("/api/ki/hinweis", get(api::ki_hinweis))
         .route("/api/vorhaben", get(api::vorhaben_liste).post(api::vorhaben_neu))
         .route("/api/vorhaben/{id}", get(api::vorhaben_eins).delete(api::vorhaben_weg))
         .route("/api/vorhaben/{id}/foto", post(api::foto))
@@ -124,6 +143,10 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/zettel", get(api::zettel_liste))
         .route("/api/zettel/{id}", get(api::zettel_eins).delete(api::zettel_weg))
         .route("/api/kapitel/{id}/{art}/{schritt}", delete(api::zusatz_weg))
+        .route("/api/kapitel/{id}", put(bearbeiten::kapitel))
+        .route("/api/kapitel/{id}/versionen", get(bearbeiten::versionen))
+        .route("/api/kapitel/{id}/versionen/{version}", post(bearbeiten::zurueckholen))
+        .route("/api/hilfe/{id}/{frage}", get(bearbeiten::hilfe))
         .route("/api/zettel/{id}/titel", put(api::umbenennen))
         .route("/api/zettel/{id}/freigabe", put(api::freigeben))
         .route("/api/zettel/{id}/export", get(api::export))
@@ -131,6 +154,7 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/zettel/{id}/probearbeit", post(api::probearbeit_neu))
         .route("/api/fortschritt", get(api::fortschritt))
         .route("/api/antwort", post(api::antwort))
+        .route("/api/probearbeiten/{id}", get(bearbeiten::probe).put(bearbeiten::probe_aendern).delete(bearbeiten::probe_weg))
         .route("/api/probearbeiten/{id}/start", post(api::probearbeit_start))
         .route("/api/bearbeitungen/{id}", get(api::bearbeitung_eins))
         .route("/api/bearbeitungen/{id}/antworten", put(api::antworten))
@@ -154,10 +178,10 @@ pub fn wege(m: Mitte) -> Router {
         .with_state(m)
 }
 
-fn umgebung(name: &str, sonst: &str) -> String { std::env::var(name).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| sonst.into()) }
+pub fn umgebung(name: &str, sonst: &str) -> String { std::env::var(name).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| sonst.into()) }
 
 /// Geheimnisse dürfen auch in einer Datei stehen (NAME_DATEI).
-fn geheim(name: &str) -> String {
+pub fn geheim(name: &str) -> String {
     let datei = umgebung(&format!("{name}_DATEI"), "");
     if datei.is_empty() { return umgebung(name, ""); }
     std::fs::read_to_string(&datei).map(|s| s.trim().to_string()).unwrap_or_else(|e| { eprintln!("{datei}: {e}"); String::new() })
@@ -167,17 +191,26 @@ fn geheim(name: &str) -> String {
 async fn main() {
     let daten = PathBuf::from(umgebung("DATEN_DIR", "daten"));
     std::fs::create_dir_all(daten.join("fotos")).expect("Datenordner anlegen");
+    let db = Arc::new(db::Db::oeffne(&daten.join("lern-o-mat.db")).expect("Datenbank öffnen"));
+    let adresse_von = |name: &str, sonst: &str| umgebung(name, sonst).trim_end_matches('/').to_string();
+    let lokal = Some(anbieter::Anbieter { art: anbieter::Art::Connector, url: adresse_von("KI_URL", ""), token: geheim("KI_TOKEN"), geraet: geheim("KI_GERAETE_TOKEN"), modell: umgebung("KI_MODELL", "ollama/lern-o-mat-vl:8b") }).filter(|a| !a.url.is_empty());
+    // Ohne Schlüssel geht nichts in die Cloud.
+    let cloud = Some(anbieter::Anbieter { art: anbieter::Art::Mistral, url: adresse_von("MISTRAL_URL", "https://api.mistral.ai"), token: geheim("MISTRAL_API_KEY"), geraet: String::new(), modell: umgebung("MISTRAL_MODELL", "mistral-small-latest") }).filter(|a| !a.token.is_empty());
     let m: Mitte = Arc::new(Innen {
-        db: db::Db::oeffne(&daten.join("lern-o-mat.db")).expect("Datenbank öffnen"),
-        ki: ki::Ki {
+        ki: anbieter::Ki {
             client: reqwest::Client::builder().connect_timeout(std::time::Duration::from_secs(10)).timeout(std::time::Duration::from_secs(900)).build().unwrap(),
-            url: umgebung("KI_URL", "").trim_end_matches('/').to_string(),
-            token: geheim("KI_TOKEN"),
-            geraet: geheim("KI_GERAETE_TOKEN"),
-            modell: umgebung("KI_MODELL", "ollama/lern-o-mat-vl:8b"),
+            lokal,
+            cloud,
+            hefte_in_cloud: umgebung("MISTRAL_HEFTE", "0") == "1",
+            tagesgrenze: umgebung("MISTRAL_TOKEN_JE_TAG", "1000000").parse().expect("MISTRAL_TOKEN_JE_TAG ist keine Zahl"),
+            plaetze: tokio::sync::Semaphore::new(anbieter::ZUGLEICH),
+            db: db.clone(),
             vorrang: Default::default(),
             benutzt: Default::default(),
         },
+        db,
+        netz: quellen::Netz::neu(None),
+        post: post::Post::aus_umgebung(),
         pruefer: pruefung::Pruefer::lade(&PathBuf::from(umgebung("WOERTERBUCH_DIR", "woerterbuch"))),
         daten,
         neues: tokio::sync::Notify::new(),

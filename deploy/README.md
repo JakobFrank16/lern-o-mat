@@ -8,6 +8,7 @@ Ein Programm unter systemd, davor der gemeinsame Traefik, wie bei den anderen Ap
 | Wörterbücher | `/opt/lern-o-mat/woerterbuch/` |
 | Datenbank und wartende Fotos | `/var/lib/lern-o-mat/` |
 | Zugang zur KI (nur root, nicht im Repo) | `/etc/lern-o-mat/ki.env` |
+| Mistral und E-Mail, freiwillig (nur root, nicht im Repo) | `/etc/lern-o-mat/cloud.env` |
 | Dienst | `/etc/systemd/system/lern-o-mat.service` |
 | Deploy-Skript | `/usr/local/sbin/lern-o-mat-deploy` |
 | Route | `/etc/traefik/dynamic/lern-o-mat.yml` |
@@ -28,6 +29,9 @@ make deploy            # bauen, hochladen, neu starten, prüfen
 make deploy-rollback   # vorige Fassung; die Datenbank bleibt, wie sie ist
 make deploy-status     # auch: deploy-logs, deploy-restart
 ```
+
+**Zurück vor Fassung 4 der Datenbank** (Gruppen und Anfragen) nur mit der Kopie `/var/lib/lern-o-mat/lern-o-mat.vor-fassung-4.db`.
+Das ältere Programm kennt weder offene Anfragen noch Sperren und ließe diese Konten hinein.
 
 Nach dem ersten Start steht der Link für das Admin-Konto im Protokoll (`make deploy-logs`, 24 Stunden gültig).
 
@@ -57,3 +61,24 @@ Passwort und Tokens entstehen auf dem Server und bleiben dort. Außen ist `https
 (Konsole und Verbindung des Workers), die KI-Schnittstelle selbst nicht.
 
 Den Windows-PC verbindet `ki/verbinden.ps1`. Anleitung, Zugänge und Fehlersuche: [docs/ki-verbindung.md](../docs/ki-verbindung.md).
+
+## Mistral und E-Mail anschließen (freiwillig)
+
+Ohne diese Datei geht nichts in die Cloud. Zu Kosten und Datenschutz erst [docs/ki-verbindung.md](../docs/ki-verbindung.md) lesen.
+
+```sh
+ssh -t vServer 'install -m 600 /dev/null /etc/lern-o-mat/cloud.env && nano /etc/lern-o-mat/cloud.env'
+```
+
+```ini
+MISTRAL_API_KEY=…
+# Nur für Nachrichten über Anfragen und Freischaltung:
+SMTP_HOST=…
+SMTP_NUTZER=…
+SMTP_PASSWORT=…
+MAIL_VON=…
+MAIL_ADMIN=…
+```
+
+Das Anlegen braucht einen vollen Zugang, ebenso einmalig `make deploy-dienst`, damit der Dienst die Datei liest.
+Danach `make deploy-restart`. Unter „Verwaltung“ → „KI“ steht, ob die Verbindung klappt und wie viel verbraucht wurde.

@@ -92,9 +92,9 @@ fn vorhaben_ganz(m: &Mitte, id: i64) -> R<Vorhaben> {
         }
         _ => meldung,
     };
-    let fehler = m.db.alle("SELECT art, ziel, coalesce(fehler, '') FROM auftraege WHERE vorhaben = ? AND status = 'fehler' AND art NOT IN ('lesen', 'bebildern') ORDER BY id", [id], |r| {
+    let fehler = m.db.alle("SELECT art, ziel, coalesce(fehler, '') FROM auftraege WHERE vorhaben = ? AND status = 'fehler' AND art NOT IN ('lesen', 'bebildern', 'hilfen') ORDER BY id", [id], |r| {
         let (art, ziel, f): (String, i64, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
-        let was = match art.as_str() { "zettel" => themen.get(ziel as usize).map_or("Lernzettel".into(), |t| format!("„{}“", t.titel)), "zuordnen" => "Themen".into(), _ => "Probearbeit".into() };
+        let was = match art.as_str() { "zettel" | "recherche" => themen.get(ziel as usize).map_or("Lernzettel".into(), |t| format!("„{}“", t.titel)), "zuordnen" => "Themen".into(), _ => "Probearbeit".into() };
         Ok(format!("{was}: {f}"))
     })?;
     let kapitel = m.db.alle("SELECT thema FROM zettel WHERE vorhaben = ? ORDER BY id", [id], |r| r.get(0))?;
@@ -132,6 +132,7 @@ pub async fn vorhaben_neu(State(m): State<Mitte>, _: Admin, Json(mut a): Json<Ne
     a.werk = a.werk.trim().chars().take(120).collect();
     a.themen = a.themen.iter().map(|t| t.trim().chars().take(200).collect::<String>()).filter(|t| !t.is_empty()).collect();
     if a.fach.is_empty() || !(5..=13).contains(&a.klasse) { return Err(Fehler::eingabe("Wähle Fach und Klasse.")); }
+    if !LAENDER.contains(&a.land.as_str()) || !SCHULARTEN.contains(&a.schulart.as_str()) { return Err(Fehler::eingabe("Wähle Bundesland und Schulart.")); }
     if a.internet && a.themen.is_empty() { return Err(Fehler::eingabe("Gib mindestens ein Thema an. Ohne Thema weiß die App nicht, wonach sie suchen soll.")); }
     if let Some(p) = &mut a.pfad { p.titel = pfad_pruefen(&p.titel, p.datum, p.ziel)?; }
     if a.themen.len() > 40 { return Err(Fehler::eingabe("Höchstens 40 Themen auf einmal.")); }
@@ -199,7 +200,7 @@ pub async fn nochmal(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> L
     m.db.tu("UPDATE auftraege SET status = 'wartet', fehler = NULL WHERE vorhaben = ? AND status = 'fehler'", [id])?;
     if phase == Phase::Pruefen && arten.iter().any(|a| a == "lesen") { setze_phase(&m, id, Phase::Lesen)?; }
     if phase == Phase::Themen && arten.iter().any(|a| a == "zuordnen") { setze_phase(&m, id, Phase::Zuordnen)?; }
-    if phase == Phase::Fertig && arten.iter().any(|a| a == "zettel") { setze_phase(&m, id, Phase::Erstellen)?; }
+    if phase == Phase::Fertig && arten.iter().any(|a| a == "zettel" || a == "recherche") { setze_phase(&m, id, Phase::Erstellen)?; }
     m.neues.notify_one();
     OK
 }
@@ -282,23 +283,58 @@ pub async fn werk_setzen(State(m): State<Mitte>, _: Admin, Query(q): Query<Titel
 }
 
 pub async fn ki_status(State(m): State<Mitte>, _: Admin) -> R<Json<KiStatus>> {
-    let da = m.ki.da().await;
+    let mut anbieter = vec![];
+    for a in m.ki.cloud.iter().chain(&m.ki.lokal) { anbieter.push(KiAnbieter { name: a.name().into(), modell: a.modell.clone(), meldung: m.ki.da(a).await.err().unwrap_or_default() }); }
     let wartend = m.db.zahl("SELECT count(*) FROM auftraege WHERE status IN ('wartet', 'laeuft')", [])? as u32;
-    Ok(Json(KiStatus { bereit: da.is_ok(), meldung: da.err().unwrap_or_default(), wartend }))
+    let verbrauch = m.db.alle("SELECT zweck, anbieter, count(*), sum(ergebnis != 'gut'), sum(eingabe), sum(ausgabe) FROM ki_protokoll WHERE am > ? GROUP BY zweck, anbieter ORDER BY sum(eingabe + ausgabe) DESC", [jetzt() - 30 * 86400],
+        |r| Ok(KiVerbrauch { zweck: r.get(0)?, anbieter: r.get(1)?, anfragen: r.get(2)?, fehler: r.get(3)?, eingabe: r.get(4)?, ausgabe: r.get(5)? }))?;
+    Ok(Json(KiStatus { anbieter, wartend, heute: m.ki.heute_verbraucht(), grenze: m.ki.tagesgrenze, hefte_cloud: m.ki.hefte_in_cloud && m.ki.cloud.is_some(), verbrauch }))
 }
+
+/// Alle dürfen wissen, wohin ihre Fragen gehen.
+pub async fn ki_hinweis(State(m): State<Mitte>, _: Nutzer) -> Json<KiHinweis> { Json(KiHinweis { cloud: m.ki.cloud.as_ref().map(|c| c.name().into()) }) }
 
 // ── Zettel ────────────────────────────────────────────────────────────────
 
-/// `z` ist der Lernzettel. Sichtbar: für den Admin alles, sonst Freigegebenes und was ein benutzter Link freigibt.
-const SICHTBAR: &str = "(z.freigegeben OR EXISTS (SELECT 1 FROM nutzer a WHERE a.id = ?1 AND a.admin) OR EXISTS (SELECT 1 FROM link_nutzer n JOIN link_zettel l ON l.link = n.link WHERE n.nutzer = ?1 AND l.zettel = z.id))";
-const KURZ: &str = "z.id, z.titel, z.fach, z.klasse, z.freigegeben, z.erstellt,
-    (SELECT json_group_array(k.thema ORDER BY k.id) FROM zettel k WHERE k.ganz = z.id), (SELECT coalesce(sum(json_array_length(k.inhalt, '$.fragen')), 0) FROM zettel k WHERE k.ganz = z.id)";
-fn kurz_aus(r: &Row) -> rusqlite::Result<ZettelKurz> {
-    Ok(ZettelKurz { id: r.get(0)?, titel: r.get(1)?, fach: r.get(2)?, klasse: r.get(3)?, freigegeben: r.get(4)?, erstellt: r.get(5)?, kapitel: aus_json(&r.get::<_, String>(6)?), fragen: r.get(7)? })
+/// `z` ist der Lernzettel, `?1` die Person. Alles daran sehen der Admin, bei „für alle“ jeder, und wer einen Link dafür benutzt hat.
+macro_rules! voll { () => { "z.freigegeben OR EXISTS (SELECT 1 FROM nutzer a WHERE a.id = ?1 AND a.admin) OR EXISTS (SELECT 1 FROM link_nutzer n JOIN link_zettel l ON l.link = n.link WHERE n.nutzer = ?1 AND l.zettel = z.id)" } }
+/// Gruppen bekommen einzelne Teile. Zurückgenommenes gilt ab der nächsten Anfrage nicht mehr.
+macro_rules! gruppe { () => { "EXISTS (SELECT 1 FROM freigaben f JOIN gruppen_nutzer g ON g.gruppe = f.gruppe WHERE g.nutzer = ?1 AND f.zettel = z.id AND f.zurueck IS NULL" } }
+const VOLL: &str = concat!("(", voll!(), ")");
+/// Mindestens ein Teil ist sichtbar.
+const SICHTBAR: &str = concat!("(", voll!(), " OR ", gruppe!(), "))");
+const LESEN: &str = concat!("(", voll!(), " OR ", gruppe!(), " AND f.art = 'lesen'))");
+const QUIZ: &str = concat!("(", voll!(), " OR ", gruppe!(), " AND f.art = 'quiz'))");
+/// Darf die Person die Probearbeit mit diesem Kürzel in der Abfrage sehen?
+fn probe_sichtbar(p: &str) -> String { format!("({VOLL} OR {} AND f.art = 'probe' AND f.probe = {p}.id))", gruppe!()) }
+/// Dasselbe auch für die zusammengesetzte Arbeit (`p`) eines Lernpfads: Dafür müssen alle ihre Quellen sichtbar sein. Ältere kennen nur den Pfad.
+fn arbeit_sichtbar() -> String {
+    format!("CASE WHEN p.pfad IS NULL THEN {} WHEN p.quellen = '[]' THEN NOT EXISTS (SELECT 1 FROM pfade x, json_each(x.zettel) j JOIN zettel k ON k.id = j.value JOIN lernzettel z ON z.id = k.ganz WHERE x.id = p.pfad AND NOT {VOLL})
+        ELSE NOT EXISTS (SELECT 1 FROM json_each(p.quellen) j LEFT JOIN probearbeiten q ON q.id = j.value LEFT JOIN lernzettel z ON z.id = q.zettel WHERE q.id IS NULL OR NOT {}) END", probe_sichtbar("p"), probe_sichtbar("q"))
 }
 
+fn kurz() -> String {
+    format!("z.id, z.titel, z.fach, z.klasse, z.freigegeben, z.erstellt, (SELECT json_group_array(k.thema ORDER BY k.id) FROM zettel k WHERE k.ganz = z.id),
+        (SELECT coalesce(sum(json_array_length(k.inhalt, '$.fragen')), 0) FROM zettel k WHERE k.ganz = z.id), {LESEN}, {QUIZ}")
+}
+fn kurz_aus(r: &Row) -> rusqlite::Result<ZettelKurz> {
+    let quiz: bool = r.get(9)?;
+    Ok(ZettelKurz { id: r.get(0)?, titel: r.get(1)?, fach: r.get(2)?, klasse: r.get(3)?, freigegeben: r.get(4)?, erstellt: r.get(5)?, kapitel: aus_json(&r.get::<_, String>(6)?), fragen: if quiz { r.get(7)? } else { 0 }, lesen: r.get(8)?, quiz })
+}
+
+/// Der Lernzettel, wenn die Person wenigstens einen Teil davon sehen darf.
 pub fn zettel_kurz(m: &Mitte, n: &Nutzer, id: i64) -> R<ZettelKurz> {
-    m.db.eins(&format!("SELECT {KURZ} FROM lernzettel z WHERE z.id = ?2 AND {SICHTBAR}"), [n.0.id, id], kurz_aus)?.ok_or_else(Fehler::fehlt)
+    m.db.eins(&format!("SELECT {} FROM lernzettel z WHERE z.id = ?2 AND {SICHTBAR}", kurz()), [n.0.id, id], kurz_aus)?.ok_or_else(Fehler::fehlt)
+}
+
+/// Nur die Teile, die für die Person freigegeben sind.
+pub fn kapitel_fuer(m: &Mitte, k: &ZettelKurz) -> R<Vec<Kapitel>> {
+    let mut alle = kapitel(m, k.id)?;
+    for x in &mut alle {
+        if !k.lesen { x.inhalt = Inhalt { fragen: std::mem::take(&mut x.inhalt.fragen), ..Default::default() }; }
+        if !k.quiz { x.inhalt.fragen.clear(); }
+    }
+    Ok(alle)
 }
 
 pub fn kapitel(m: &Mitte, id: i64) -> R<Vec<Kapitel>> {
@@ -307,7 +343,7 @@ pub fn kapitel(m: &Mitte, id: i64) -> R<Vec<Kapitel>> {
 }
 
 pub async fn zettel_liste(State(m): State<Mitte>, n: Nutzer) -> R<Json<Vec<ZettelKurz>>> {
-    Ok(Json(m.db.alle(&format!("SELECT {KURZ} FROM lernzettel z WHERE {SICHTBAR} ORDER BY z.fach, z.id DESC"), [n.0.id], kurz_aus)?))
+    Ok(Json(m.db.alle(&format!("SELECT {} FROM lernzettel z WHERE {SICHTBAR} ORDER BY z.fach, z.id DESC", kurz()), [n.0.id], kurz_aus)?))
 }
 
 fn karten(m: &Mitte, nutzer: i64) -> R<BTreeMap<FrageRef, Kartenstand>> {
@@ -318,7 +354,7 @@ fn karten(m: &Mitte, nutzer: i64) -> R<BTreeMap<FrageRef, Kartenstand>> {
 
 pub async fn zettel_eins(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<Json<Zettel>> {
     let kurz = zettel_kurz(&m, &n, id)?;
-    let kapitel = kapitel(&m, id)?;
+    let kapitel = kapitel_fuer(&m, &kurz)?;
     let k = karten(&m, n.0.id)?;
     let fach = |f: &FrageRef| k.get(f).map(|k| k.fach);
     let mut reihenfolge: Vec<FrageRef> = kapitel.iter().flat_map(|k| k.inhalt.fragen.iter().map(|f| FrageRef { zettel: k.id, frage: f.id })).collect();
@@ -327,14 +363,15 @@ pub async fn zettel_eins(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>)
     reihenfolge.sort_by_key(|f| match fach(f) { Some(0) => 0, None => 1, Some(x) => 1 + x });
     let quiz = m.db.alle("SELECT richtig, gesamt, am FROM quiz WHERE nutzer = ? AND zettel = ? ORDER BY id DESC LIMIT 5", [n.0.id, id], |r| Ok(QuizErgebnis { richtig: r.get(0)?, gesamt: r.get(1)?, am: r.get(2)? }))?;
     let mut probearbeiten = vec![];
-    for (pid, titel, gesamt, aufgaben) in m.db.alle("SELECT id, titel, gesamt, aufgaben FROM probearbeiten WHERE zettel = ? AND pfad IS NULL ORDER BY gesamt DESC, id DESC", [id], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get::<_, bool>(2)?, r.get::<_, String>(3)?)))? {
+    for (pid, titel, gesamt, aufgaben, schwer) in m.db.alle(&format!("SELECT p.id, p.titel, p.gesamt, p.aufgaben, p.schwer FROM probearbeiten p JOIN lernzettel z ON z.id = p.zettel WHERE z.id = ?2 AND p.pfad IS NULL AND {} ORDER BY p.gesamt DESC, p.schwer, p.id DESC", probe_sichtbar("p")), [n.0.id, id],
+        |r| Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get::<_, bool>(2)?, r.get::<_, String>(3)?, r.get::<_, bool>(4)?)))? {
         let aufgaben: Vec<Aufgabe> = aus_json(&aufgaben);
         let b = m.db.alle("SELECT id, abgegeben, punkte, am FROM bearbeitungen WHERE probearbeit = ? AND nutzer = ? ORDER BY id DESC", [pid, n.0.id],
             |r| Ok(BearbeitungKurz { id: r.get(0)?, abgegeben: r.get(1)?, note: note_aus(&aus_json::<Vec<Option<f64>>>(&r.get::<_, String>(2)?), &aufgaben), am: r.get(3)? }))?;
         // Arbeiten der alten Art nur noch für die, die sie schon angefangen haben.
-        if gesamt || !b.is_empty() { probearbeiten.push(ProbearbeitKurz { id: pid, titel, alt: !gesamt, bearbeitungen: b }); }
+        if gesamt || !b.is_empty() { probearbeiten.push(ProbearbeitKurz { id: pid, titel, alt: !gesamt, schwer, bearbeitungen: b }); }
     }
-    let in_arbeit = m.db.zahl("SELECT count(*) FROM auftraege WHERE status IN ('wartet', 'laeuft') AND (art = 'probearbeit' AND ziel = ?1 OR art = 'bebildern' AND ziel IN (SELECT id FROM zettel WHERE ganz = ?1))", [id])? as u32;
+    let in_arbeit = m.db.zahl("SELECT count(*) FROM auftraege WHERE status IN ('wartet', 'laeuft') AND (art = 'probearbeit' AND ziel = ?1 OR art IN ('bebildern', 'hilfen') AND ziel IN (SELECT id FROM zettel WHERE ganz = ?1))", [id])? as u32;
     Ok(Json(Zettel { kurz, kapitel, reihenfolge, schwierig, quiz, probearbeiten, in_arbeit }))
 }
 
@@ -347,7 +384,7 @@ pub async fn zusatz_weg(State(m): State<Mitte>, _: Admin, Path((id, art, schritt
         "uebersicht" => i.grafik = Grafik::default(),
         _ => return Err(Fehler::fehlt()),
     }
-    m.db.tu("UPDATE zettel SET inhalt = ? WHERE id = ?", params![als_json(&i), id])?;
+    crate::bearbeiten::speichere(&m, id, None, &i)?;
     OK
 }
 
@@ -362,31 +399,32 @@ pub async fn umbenennen(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, J
 }
 
 #[derive(Deserialize)]
-pub struct Freigabe { freigegeben: bool }
+pub struct FuerAlle { freigegeben: bool }
 
-pub async fn freigeben(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, Json(f): Json<Freigabe>) -> Leer {
+pub async fn freigeben(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, Json(f): Json<FuerAlle>) -> Leer {
     m.db.tu("UPDATE lernzettel SET freigegeben = ? WHERE id = ?", params![f.freigegeben, id])?;
     OK
 }
 
 pub async fn zettel_weg(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> Leer {
-    m.db.tu("DELETE FROM auftraege WHERE status != 'laeuft' AND (art = 'probearbeit' AND ziel = ?1 OR art = 'bebildern' AND ziel IN (SELECT id FROM zettel WHERE ganz = ?1))", [id])?;
+    m.db.tu("DELETE FROM auftraege WHERE status != 'laeuft' AND (art = 'probearbeit' AND ziel = ?1 OR art IN ('bebildern', 'hilfen') AND ziel IN (SELECT id FROM zettel WHERE ganz = ?1))", [id])?;
     m.db.tu("DELETE FROM lernzettel WHERE id = ?", [id])?;
     OK
 }
 
 pub async fn export(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<impl IntoResponse> {
     let k = zettel_kurz(&m, &n, id)?;
+    if !k.lesen { return Err(Fehler::fehlt()); }
     let ascii: String = k.titel.replace('ä', "ae").replace('ö', "oe").replace('ü', "ue").replace('Ä', "Ae").replace('Ö', "Oe").replace('Ü', "Ue").replace('ß', "ss")
         .chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).take(60).collect();
-    Ok(([(header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"Lernzettel_{ascii}.html\""))], export::html(&k, &kapitel(&m, id)?)))
+    Ok(([(header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"Lernzettel_{ascii}.html\""))], export::html(&k, &kapitel_fuer(&m, &k)?)))
 }
 
 // ── Üben ──────────────────────────────────────────────────────────────────
 
 pub async fn antwort(State(m): State<Mitte>, n: Nutzer, Json(a): Json<Antwort>) -> Leer {
     let (ganz, inhalt) = m.db.eins("SELECT ganz, inhalt FROM zettel WHERE id = ?", [a.frage.zettel], |r| Ok((r.get::<_, i64>(0)?, aus_json::<Inhalt>(&r.get::<_, String>(1)?))))?.ok_or_else(Fehler::fehlt)?;
-    zettel_kurz(&m, &n, ganz)?;
+    if !zettel_kurz(&m, &n, ganz)?.quiz { return Err(Fehler::fehlt()); }
     if !inhalt.fragen.iter().any(|f| f.id == a.frage.frage) { return Err(Fehler::fehlt()); }
     let alt = karten(&m, n.0.id)?.get(&a.frage).copied().unwrap_or_default();
     if a.bewertung.is_some_and(|b| !(1..=4).contains(&b)) { return Err(Fehler::eingabe("Ungültige Bewertung.")); }
@@ -398,11 +436,11 @@ pub async fn antwort(State(m): State<Mitte>, n: Nutzer, Json(a): Json<Antwort>) 
 /// Eigener Stand zu allen sichtbaren Lernzetteln.
 pub async fn fortschritt(State(m): State<Mitte>, n: Nutzer) -> R<Json<Vec<ZettelStand>>> {
     let k = karten(&m, n.0.id)?;
-    let alle = m.db.alle(&format!("SELECT {KURZ} FROM lernzettel z WHERE {SICHTBAR} ORDER BY z.fach, z.id DESC"), [n.0.id], kurz_aus)?;
+    let alle = m.db.alle(&format!("SELECT {} FROM lernzettel z WHERE {SICHTBAR} ORDER BY z.fach, z.id DESC", kurz()), [n.0.id], kurz_aus)?;
     Ok(Json(alle.into_iter().map(|z| {
-        let da: Vec<Kartenstand> = kapitel(&m, z.id)?.iter().flat_map(|c| c.inhalt.fragen.iter().filter_map(|f| k.get(&FrageRef { zettel: c.id, frage: f.id }).copied()).collect::<Vec<_>>()).collect();
+        let da: Vec<Kartenstand> = kapitel_fuer(&m, &z)?.iter().flat_map(|c| c.inhalt.fragen.iter().filter_map(|f| k.get(&FrageRef { zettel: c.id, frage: f.id }).copied()).collect::<Vec<_>>()).collect();
         let zahl = |f: &dyn Fn(&Kartenstand) -> bool| da.iter().filter(|x| f(x)).count() as u32;
-        let noten = m.db.alle("SELECT b.id, b.abgegeben, b.punkte, b.am, p.aufgaben FROM bearbeitungen b JOIN probearbeiten p ON p.id = b.probearbeit WHERE p.zettel = ? AND b.nutzer = ? AND b.abgegeben AND p.pfad IS NULL ORDER BY b.id DESC LIMIT 5", [z.id, n.0.id],
+        let noten = m.db.alle(&format!("SELECT b.id, b.abgegeben, b.punkte, b.am, p.aufgaben FROM bearbeitungen b JOIN probearbeiten p ON p.id = b.probearbeit JOIN lernzettel z ON z.id = p.zettel WHERE z.id = ?2 AND b.nutzer = ?1 AND b.abgegeben AND p.pfad IS NULL AND {} ORDER BY b.id DESC LIMIT 5", probe_sichtbar("p")), [n.0.id, z.id],
             |r| Ok(BearbeitungKurz { id: r.get(0)?, abgegeben: r.get(1)?, note: note_aus(&aus_json::<Vec<Option<f64>>>(&r.get::<_, String>(2)?), &aus_json::<Vec<Aufgabe>>(&r.get::<_, String>(4)?)), am: r.get(3)? }))?;
         Ok(ZettelStand { gewusst: zahl(&|x| x.fach > 0), sicher: zahl(&|x| x.fach >= 3), faellig: zahl(&|x| x.faellig(heute())), id: z.id, titel: z.titel, fach: z.fach, fragen: z.fragen, noten })
     }).collect::<R<_>>()?))
@@ -412,7 +450,7 @@ pub async fn fortschritt(State(m): State<Mitte>, n: Nutzer) -> R<Json<Vec<Zettel
 pub struct Quiz { richtig: u32, gesamt: u32 }
 
 pub async fn quiz(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>, Json(q): Json<Quiz>) -> Leer {
-    zettel_kurz(&m, &n, id)?;
+    if !zettel_kurz(&m, &n, id)?.quiz { return Err(Fehler::fehlt()); }
     if q.gesamt == 0 || q.gesamt > 1000 || q.richtig > q.gesamt { return Err(Fehler::eingabe("Ungültiges Ergebnis.")); }
     m.db.tu("INSERT INTO quiz (nutzer, zettel, richtig, gesamt, am) VALUES (?, ?, ?, ?, ?)", params![n.0.id, id, q.richtig, q.gesamt, jetzt()])?;
     OK
@@ -420,10 +458,13 @@ pub async fn quiz(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>, Json(q
 
 // ── Probearbeiten ─────────────────────────────────────────────────────────
 
-pub async fn probearbeit_neu(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> Leer {
+#[derive(Deserialize)]
+pub struct Schwer { #[serde(default)] schwer: bool }
+
+pub async fn probearbeit_neu(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, Query(s): Query<Schwer>) -> Leer {
     if m.db.zahl("SELECT count(*) FROM lernzettel WHERE id = ?", [id])? == 0 { return Err(Fehler::fehlt()); }
     if m.db.zahl("SELECT count(*) FROM auftraege WHERE art = 'probearbeit' AND ziel = ? AND status IN ('wartet', 'laeuft')", [id])? > 0 { return Err(Fehler::eingabe("Es wird schon eine Probearbeit geschrieben.")); }
-    ki::beauftrage(&m, "probearbeit", None, id)?;
+    ki::beauftrage_probe(&m, None, id, s.schwer)?;
     OK
 }
 
@@ -434,11 +475,10 @@ fn note_aus(punkte: &[Option<f64>], aufgaben: &[Aufgabe]) -> Option<f64> {
     note(hat?, aufgaben.iter().map(|a| f64::from(a.punkte)).sum())
 }
 
-fn bearbeitung(m: &Mitte, n: &Nutzer, id: i64) -> R<Bearbeitung> {
+pub fn bearbeitung(m: &Mitte, n: &Nutzer, id: i64) -> R<Bearbeitung> {
     let mut b = m.db.eins(&format!("SELECT b.id, p.zettel, p.titel, z.klasse, p.schwer, p.minuten, p.aufgaben, b.antworten, b.punkte, b.abgegeben, b.feedback,
         (SELECT status FROM auftraege WHERE art = 'korrektur' AND ziel = b.id ORDER BY id DESC LIMIT 1)
-        FROM bearbeitungen b JOIN probearbeiten p ON p.id = b.probearbeit JOIN lernzettel z ON z.id = p.zettel WHERE b.id = ?2 AND b.nutzer = ?1 AND {SICHTBAR}
-        AND (p.pfad IS NULL OR NOT EXISTS (SELECT 1 FROM pfade f, json_each(f.zettel) j JOIN zettel k ON k.id = j.value JOIN lernzettel z ON z.id = k.ganz WHERE f.id = p.pfad AND NOT {SICHTBAR}))"), [n.0.id, id], |r| {
+        FROM bearbeitungen b JOIN probearbeiten p ON p.id = b.probearbeit JOIN lernzettel z ON z.id = p.zettel WHERE b.id = ?2 AND b.nutzer = ?1 AND {}", arbeit_sichtbar()), [n.0.id, id], |r| {
         Ok(Bearbeitung { id: r.get(0)?, zettel: r.get(1)?, thema: r.get(2)?, klasse: r.get(3)?, schwer: r.get(4)?, minuten: r.get(5)?, aufgaben: aus_json(&r.get::<_, String>(6)?),
             antworten: aus_json(&r.get::<_, String>(7)?), punkte: aus_json(&r.get::<_, String>(8)?), abgegeben: r.get(9)?, note: None,
             korrektur: match (r.get::<_, Option<String>>(10)?, r.get::<_, Option<String>>(11)?.as_deref()) { (Some(_), _) => Korrektur::Fertig, (_, Some("wartet" | "laeuft")) => Korrektur::Wartet, (_, Some("fehler")) => Korrektur::Fehler, _ => Korrektur::Keine },
@@ -453,8 +493,7 @@ fn bearbeitung(m: &Mitte, n: &Nutzer, id: i64) -> R<Bearbeitung> {
 pub async fn probearbeit_start(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<Json<Bearbeitung>> { beginne(&m, &n, id) }
 
 fn beginne(m: &Mitte, n: &Nutzer, id: i64) -> R<Json<Bearbeitung>> {
-    let (zettel, aufgaben) = m.db.eins("SELECT zettel, aufgaben FROM probearbeiten WHERE id = ? AND (pfad IS NULL OR pfad IN (SELECT id FROM pfade WHERE nutzer = ?))", [id, n.0.id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?.ok_or_else(Fehler::fehlt)?;
-    zettel_kurz(m, n, zettel)?;
+    let aufgaben = m.db.eins(&format!("SELECT p.aufgaben FROM probearbeiten p JOIN lernzettel z ON z.id = p.zettel WHERE p.id = ?2 AND (p.pfad IS NULL OR p.pfad IN (SELECT id FROM pfade WHERE nutzer = ?1)) AND {}", arbeit_sichtbar()), [n.0.id, id], |r| r.get::<_, String>(0))?.ok_or_else(Fehler::fehlt)?;
     let b = match m.db.eins("SELECT id FROM bearbeitungen WHERE probearbeit = ? AND nutzer = ? AND NOT abgegeben", [id, n.0.id], |r| r.get(0))? {
         Some(b) => b,
         None => {
@@ -477,7 +516,7 @@ pub async fn antworten(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>, J
 
 pub async fn abgeben(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<Json<Bearbeitung>> {
     bearbeitung(&m, &n, id)?;
-    if m.db.tu("UPDATE bearbeitungen SET abgegeben = 1, am = ? WHERE id = ? AND NOT abgegeben", [jetzt(), id])? > 0 && !m.ki.url.is_empty() { ki::beauftrage(&m, "korrektur", None, id)?; m.chat.notify_one(); }
+    if m.db.tu("UPDATE bearbeitungen SET abgegeben = 1, am = ? WHERE id = ? AND NOT abgegeben", [jetzt(), id])? > 0 && m.ki.eingerichtet() { ki::beauftrage(&m, "korrektur", None, id)?; m.chat.notify_one(); }
     Ok(Json(bearbeitung(&m, &n, id)?))
 }
 
@@ -514,7 +553,7 @@ fn pfad_ganz(m: &Mitte, n: &Nutzer, p: PfadRoh) -> R<Pfad> {
     // Gelöschte oder zurückgezogene Zettel fallen einfach heraus. Gespeichert sind Kapitel.
     let mut zettel = Vec::<ZettelKurz>::new();
     let mut alle = Vec::<(i64, Kapitel)>::new();
-    let ganze = m.db.alle(&format!("SELECT {KURZ} FROM lernzettel z WHERE {SICHTBAR} ORDER BY z.id"), [n.0.id], kurz_aus)?;
+    let ganze = m.db.alle(&format!("SELECT {} FROM lernzettel z WHERE {LESEN} AND {QUIZ} ORDER BY z.id", kurz()), [n.0.id], kurz_aus)?;
     for g in ganze {
         let k: Vec<_> = kapitel(m, g.id)?.into_iter().filter(|k| p.zettel.contains(&k.id)).map(|k| (g.id, k)).collect();
         if !k.is_empty() { alle.extend(k); zettel.push(g); }
@@ -565,7 +604,7 @@ fn pfad_ganz(m: &Mitte, n: &Nutzer, p: PfadRoh) -> R<Pfad> {
     let tage_bis = (p.datum - tag).num_days();
     let durch = wiederholen.is_empty() && stationen.iter().all(|s| s.stand == StationsStand::Geschafft);
     let mut bereit = !zettel.is_empty();
-    for z in &zettel { bereit &= neueste_arbeit(m, z.id)?.is_some(); }
+    for z in &zettel { bereit &= neueste_arbeit(m, n, z.id)?.is_some(); }
     let probe = PfadProbe { bereit, geschrieben, frei: durch || tage_bis <= 1, note: letzte.and_then(|b| bearbeitung(m, n, b).ok()).and_then(|b| b.note) };
     let probe_heute = usize::from(bereit && !geschrieben && !etappe.probearbeiten.is_empty());
     let offen = wiederholen.len() + etappe.lesen.iter().filter(|s| !stand.gelesen.contains(s)).count() + probe_heute;
@@ -597,7 +636,11 @@ pub async fn pfad_neu(State(m): State<Mitte>, n: Nutzer, Json(p): Json<NeuerPfad
     let titel = pfad_pruefen(&p.titel, p.datum, p.ziel)?;
     if p.zettel.is_empty() || p.zettel.len() > 40 { return Err(Fehler::eingabe("Wähle 1 bis 40 Lernzettel aus.")); }
     let mut kapitel_ids = vec![];
-    for z in &p.zettel { zettel_kurz(&m, &n, *z)?; kapitel_ids.extend(kapitel(&m, *z)?.into_iter().map(|k| k.id)); }
+    for z in &p.zettel {
+        let k = zettel_kurz(&m, &n, *z)?;
+        if !k.lesen || !k.quiz { return Err(Fehler::eingabe(&format!("Für einen Lernpfad brauchst du Lernzettel und Quiz. Bei „{}“ ist nicht beides freigegeben.", k.titel))); }
+        kapitel_ids.extend(kapitel(&m, *z)?.into_iter().map(|k| k.id));
+    }
     Ok(Json(m.db.neu("INSERT INTO pfade (nutzer, titel, datum, ziel, zettel, erstellt) VALUES (?, ?, ?, ?, ?, ?)",
         params![n.0.id, titel, p.datum.to_string(), p.ziel, als_json(&kapitel_ids), jetzt()])?))
 }
@@ -612,8 +655,9 @@ pub async fn pfad_weg(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) ->
     OK
 }
 
-fn neueste_arbeit(m: &Mitte, zettel: i64) -> R<Option<i64>> {
-    Ok(m.db.eins("SELECT id FROM probearbeiten WHERE zettel = ? AND gesamt AND pfad IS NULL ORDER BY id DESC LIMIT 1", [zettel], |r| r.get(0))?)
+/// Die normale geht vor; nur wenn es keine gibt, die schwere.
+fn neueste_arbeit(m: &Mitte, n: &Nutzer, zettel: i64) -> R<Option<i64>> {
+    Ok(m.db.eins(&format!("SELECT p.id FROM probearbeiten p JOIN lernzettel z ON z.id = p.zettel WHERE z.id = ?2 AND p.gesamt AND p.pfad IS NULL AND {} ORDER BY p.schwer, p.id DESC LIMIT 1", probe_sichtbar("p")), [n.0.id, zettel], |r| r.get(0))?)
 }
 
 /// Öffnet die Probearbeit des Pfads. Bei mehreren Lernzetteln entsteht sie aus deren Aufgaben, ohne KI.
@@ -622,16 +666,16 @@ pub async fn pfad_probe(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) 
     if !p.probe.bereit { return Err(Fehler(StatusCode::CONFLICT, "Die Probearbeit wird noch geschrieben.".into())); }
     if !p.probe.frei { return Err(Fehler(StatusCode::CONFLICT, "Die Probearbeit ist noch gesperrt.".into())); }
     let mut quellen = vec![];
-    for z in &p.zettel { quellen.extend(neueste_arbeit(&m, z.id)?); }
+    for z in &p.zettel { quellen.extend(neueste_arbeit(&m, &n, z.id)?); }
     if let [eine] = quellen[..] { return beginne(&m, &n, eine); }
-    let da = m.db.eins("SELECT id FROM probearbeiten WHERE pfad = ? ORDER BY id DESC LIMIT 1", [id], |r| r.get(0))?;
+    let da = m.db.eins(&format!("SELECT p.id FROM probearbeiten p JOIN lernzettel z ON z.id = p.zettel WHERE p.pfad = ?2 AND {} ORDER BY p.id DESC LIMIT 1", arbeit_sichtbar()), [n.0.id, id], |r| r.get(0))?;
     let arbeit = match da {
         Some(a) => a,
         None => {
             let mut arbeiten = vec![];
-            for q in quellen { arbeiten.extend(m.db.eins("SELECT aufgaben FROM probearbeiten WHERE id = ?", [q], |r| r.get::<_, String>(0))?.map(|a| aus_json::<Vec<Aufgabe>>(&a))); }
+            for q in &quellen { arbeiten.extend(m.db.eins("SELECT aufgaben FROM probearbeiten WHERE id = ?", [q], |r| r.get::<_, String>(0))?.map(|a| aus_json::<Vec<Aufgabe>>(&a))); }
             let aufgaben = ganze_arbeit(arbeiten);
-            m.db.neu("INSERT INTO probearbeiten (zettel, titel, schwer, minuten, aufgaben, gesamt, pfad) VALUES (?, ?, 0, ?, ?, 1, ?)", params![p.zettel[0].id, p.kurz.titel, minuten(&aufgaben), als_json(&aufgaben), id])?
+            m.db.neu("INSERT INTO probearbeiten (zettel, titel, schwer, minuten, aufgaben, gesamt, pfad, quellen) VALUES (?, ?, 0, ?, ?, 1, ?, ?)", params![p.zettel[0].id, p.kurz.titel, minuten(&aufgaben), als_json(&aufgaben), id, als_json(&quellen)])?
         }
     };
     beginne(&m, &n, arbeit)

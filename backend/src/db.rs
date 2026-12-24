@@ -90,7 +90,7 @@ fn auf_fassung_2(c: &mut Connection) -> rusqlite::Result<()> {
     c.execute_batch("PRAGMA foreign_keys=ON;")
 }
 
-const FASSUNG: i64 = 3;
+const FASSUNG: i64 = 4;
 
 /// Fassung 3: Eine Probearbeit umfasst alle Themen und Stufen, im Lernpfad auch über mehrere Zettel. Grafiken im Chat, Sterne, Rückmeldung der KI.
 /// Ältere Arbeiten bleiben für alle, die sie schon bearbeitet haben.
@@ -104,6 +104,36 @@ DELETE FROM etappen;
 DELETE FROM auftraege WHERE art = 'probearbeit' AND status != 'fertig';
 INSERT INTO auftraege (art, ziel, erstellt) SELECT 'probearbeit', id, unixepoch() FROM lernzettel;
 PRAGMA user_version=3; COMMIT;";
+
+/// Fassung 4: Zugangsanfragen, Gruppen mit einzelnen Freigaben, ältere Fassungen von Kapiteln, Recherche als eigener Schritt, Protokoll der KI.
+/// `freigaben`: Ohne `probe` gilt sie für den Lernzettel (`art` lesen oder quiz), mit `probe` für genau diese Arbeit. Zurückgenommene bleiben mit Zeitpunkt stehen.
+/// `ab`: Vorher nicht noch einmal versuchen. `quellen`: Aus welchen Arbeiten die eines Lernpfads zusammengesetzt ist.
+const FASSUNG_4: &str = "BEGIN;
+ALTER TABLE nutzer ADD COLUMN status TEXT NOT NULL DEFAULT 'aktiv';
+ALTER TABLE nutzer ADD COLUMN email TEXT;
+ALTER TABLE nutzer ADD COLUMN nachricht TEXT NOT NULL DEFAULT '';
+ALTER TABLE nutzer ADD COLUMN profil TEXT NOT NULL DEFAULT '{}';
+CREATE UNIQUE INDEX nutzer_email ON nutzer (email COLLATE NOCASE) WHERE email IS NOT NULL;
+CREATE TABLE gruppen (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, erstellt INTEGER NOT NULL);
+CREATE TABLE gruppen_nutzer (gruppe INTEGER NOT NULL REFERENCES gruppen ON DELETE CASCADE, nutzer INTEGER NOT NULL REFERENCES nutzer ON DELETE CASCADE, PRIMARY KEY (gruppe, nutzer));
+CREATE INDEX gruppen_nutzer_nutzer ON gruppen_nutzer (nutzer);
+CREATE TABLE freigaben (id INTEGER PRIMARY KEY, gruppe INTEGER NOT NULL REFERENCES gruppen ON DELETE CASCADE, art TEXT NOT NULL, zettel INTEGER NOT NULL REFERENCES lernzettel ON DELETE CASCADE,
+  probe INTEGER REFERENCES probearbeiten ON DELETE CASCADE, erstellt INTEGER NOT NULL, zurueck INTEGER);
+CREATE UNIQUE INDEX freigaben_aktiv ON freigaben (gruppe, art, zettel, coalesce(probe, 0)) WHERE zurueck IS NULL;
+CREATE INDEX freigaben_zettel ON freigaben (zettel) WHERE zurueck IS NULL;
+CREATE TABLE versionen (id INTEGER PRIMARY KEY, kapitel INTEGER NOT NULL REFERENCES zettel ON DELETE CASCADE, thema TEXT NOT NULL, inhalt TEXT NOT NULL, am INTEGER NOT NULL);
+CREATE INDEX versionen_kapitel ON versionen (kapitel);
+CREATE TABLE recherchen (vorhaben INTEGER NOT NULL REFERENCES vorhaben ON DELETE CASCADE, thema INTEGER NOT NULL, inhalt TEXT NOT NULL, PRIMARY KEY (vorhaben, thema));
+CREATE TABLE abrufe (schluessel TEXT PRIMARY KEY, inhalt TEXT NOT NULL, am INTEGER NOT NULL);
+CREATE TABLE hilfen (kapitel INTEGER NOT NULL REFERENCES zettel ON DELETE CASCADE, frage INTEGER NOT NULL, inhalt TEXT NOT NULL, PRIMARY KEY (kapitel, frage));
+CREATE TABLE ki_protokoll (id INTEGER PRIMARY KEY, am INTEGER NOT NULL, zweck TEXT NOT NULL, anbieter TEXT NOT NULL, modell TEXT NOT NULL, dauer INTEGER NOT NULL, eingabe INTEGER NOT NULL, ausgabe INTEGER NOT NULL, ergebnis TEXT NOT NULL);
+CREATE INDEX ki_protokoll_am ON ki_protokoll (am);
+ALTER TABLE chats ADD COLUMN probe INTEGER REFERENCES bearbeitungen ON DELETE SET NULL;
+ALTER TABLE probearbeiten ADD COLUMN quellen TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE nachrichten ADD COLUMN ab INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE auftraege ADD COLUMN ab INTEGER NOT NULL DEFAULT 0;
+INSERT INTO auftraege (art, ziel, erstellt) SELECT 'hilfen', id, erstellt FROM zettel WHERE json_array_length(inhalt, '$.fragen') > 0;
+PRAGMA user_version=4; COMMIT;";
 
 impl Db {
     pub fn oeffne(pfad: &Path) -> rusqlite::Result<Self> {
@@ -130,6 +160,7 @@ impl Db {
         }
         if version < 2 { auf_fassung_2(&mut c)?; }
         if version < 3 { c.execute_batch(FASSUNG_3)?; }
+        if version < 4 { c.execute_batch(FASSUNG_4)?; }
         // Beim letzten Beenden unterbrochene Aufträge laufen neu.
         c.execute("UPDATE auftraege SET status='wartet' WHERE status='laeuft'", [])?;
         Ok(Self(Mutex::new(c)))
@@ -207,6 +238,10 @@ mod tests {
         assert_eq!(d.alle("SELECT ganz FROM zettel ORDER BY id", [], |r| r.get::<_, i64>(0)).unwrap(), [1, 1, 2]);
         assert_eq!(d.eins("SELECT p.titel || b.antworten FROM bearbeitungen b JOIN probearbeiten p ON p.id = b.probearbeit WHERE p.zettel = 1", [], |r| r.get::<_, String>(0)).unwrap().unwrap(), "Theater[\"meins\"]");
         for (t, n) in [("karten", 1), ("quiz", 1), ("gelesen", 1), ("pfade", 1), ("auftraege WHERE art = 'bebildern'", 3)] { assert_eq!(d.zahl(&format!("SELECT count(*) FROM {t}"), []).unwrap(), n, "{t}"); }
+        // Fassung 4: Wer schon ein Konto hatte, kommt weiter hinein, und niemand sieht plötzlich mehr als vorher.
+        assert_eq!(d.eins("SELECT status || ifnull(email, '-') || profil FROM nutzer", [], |r| r.get::<_, String>(0)).unwrap().unwrap(), "aktiv-{}");
+        assert_eq!(d.zahl("SELECT count(*) FROM freigaben", []).unwrap(), 0);
+        assert_eq!(d.zahl("PRAGMA user_version", []).unwrap(), FASSUNG);
         // Verweise gelten wieder: Mit dem Lernzettel geht alles, was daran hängt.
         d.tu("DELETE FROM lernzettel WHERE id = 1", []).unwrap();
         assert_eq!(d.zahl("SELECT (SELECT count(*) FROM zettel) * 10 + (SELECT count(*) FROM bearbeitungen)", []).unwrap(), 10);

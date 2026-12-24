@@ -7,11 +7,21 @@ use leptos::task::spawn_local;
 /// Kleiner als bei Heftseiten, damit mehrere Bilder ins Modell passen.
 const KANTE: f64 = 1400.0;
 
-/// Beginnt ein Gespräch, auf Wunsch zu einem Lernzettel, und öffnet es.
-pub fn beginne(zettel: Option<i64>, fehler: RwSignal<String>) {
+/// Beginnt ein Gespräch, auf Wunsch zu einem Lernzettel oder einer eigenen Probearbeit, und öffnet es.
+pub fn beginne(zettel: Option<i64>, probe: Option<i64>, fehler: RwSignal<String>) {
     spawn_local(async move {
-        match sende::<i64>("POST", "/api/chats", &NeuerChat { zettel }).await { Ok(id) => gehe(&format!("/chat/{id}")), Err(e) => { let _ = fehler.try_set(e); } }
+        match sende::<i64>("POST", "/api/chats", &NeuerChat { zettel, probe }).await { Ok(id) => gehe(&format!("/chat/{id}")), Err(e) => { let _ = fehler.try_set(e); } }
     });
+}
+
+/// Sagt ehrlich, wohin die Fragen gehen.
+#[component]
+fn WerAntwortet() -> impl IntoView {
+    let h = lade::<KiHinweis>("/api/ki/hinweis");
+    move || h.wert.get().and_then(Result::ok).map(|h| view! { <p class="leise">{match h.cloud {
+        Some(c) => format!("Deine Fragen beantwortet der KI-Dienst {c}. Dein Name und deine E-Mail-Adresse gehen nicht mit. Schreib nichts Privates hinein, auch nicht über andere."),
+        None => "Deine Fragen beantwortet der eigene KI-Rechner. Sie gehen an keinen anderen Dienst.".into(),
+    }}</p> })
 }
 
 #[component]
@@ -28,8 +38,9 @@ pub fn Liste() -> impl IntoView {
                 {move || zettel.wert.get().and_then(Result::ok).unwrap_or_default().into_iter().map(|z| view! { <option value=z.id.to_string()>{format!("{}: {}", z.fach, z.titel)}</option> }).collect_view()}
             </select>
             <p class="fehler" role="alert">{fehler}</p>
-            <button on:click=move |_| beginne(wahl.get_untracked().parse().ok(), fehler)>"Neues Gespräch"</button>
+            <button on:click=move |_| beginne(wahl.get_untracked().parse().ok(), None, fehler)>"Neues Gespräch"</button>
             <p class="leise">"Deine Gespräche siehst nur du. Bilder werden nach 24 Stunden gelöscht. Die KI kann sich irren."</p>
+            <WerAntwortet/>
         </div>
         {lade::<Vec<ChatKurz>>("/api/chats").zeige(|l| (!l.is_empty()).then(|| view! { <div class="zettel"><h2>"Deine Gespräche"</h2>
             {l.into_iter().map(|c| view! { <a class="zeile" href=format!("#/chat/{}", c.id)><span>{c.titel}<br/><span class="leise">{datum(c.am)}</span></span></a> }).collect_view()}
@@ -119,7 +130,7 @@ pub fn Seite(id: i64) -> impl IntoView {
     view! {
         {g.zeige(move |c| view! {
             <div class="chat">
-                <p class="leise"><a href="#/chat">"Alle Gespräche"</a>{c.zettel.map(|(z, t)| view! { " · Lernzettel: " <a href=format!("#/zettel/{z}")>{t}</a> })}</p>
+                <p class="leise"><a href="#/chat">"Alle Gespräche"</a>{c.zettel.map(|(z, t)| view! { " · Lernzettel: " <a href=format!("#/zettel/{z}")>{t}</a> })}{c.probe.map(|(b, t)| view! { " · Probearbeit: " <a href=format!("#/probe/{b}")>{t}</a> })}</p>
                 {c.nachrichten.is_empty().then(|| view! { <div class="blase ki"><p>"Hallo! Was möchtest du wissen? Du kannst auch ein Foto schicken oder dir eine Grafik wünschen."</p></div> })}
                 {let letzte = c.nachrichten.last().map(|n| n.id); c.nachrichten.into_iter().map(|n| {
                     let zeichnen = n.von_ki && n.stand == AntwortStand::Fertig && n.grafik.is_none() && Some(n.id) == letzte;

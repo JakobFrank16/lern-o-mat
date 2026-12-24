@@ -185,3 +185,6 @@ button.knoten{width:64px;height:64px;min-height:0;flex:none;margin:0;padding:0;b
 @supports(corner-shape:squircle){.glas::before,.glas::after{corner-shape:inherit}}
 .schreiben .leiste button,.schreiben .leiste .knopf{padding:8px 13px;font-size:.9rem;margin:4px 0}.schreiben .leiste button{margin-left:auto}.schreiben .leiste{gap:6px}.schreiben .leiste>*{margin-right:0!important}
 div:has(+.schreiben){scroll-margin-bottom:9rem}
+.eintrag{border-top:1px solid var(--line);padding:10px 0}.eintrag .leiste{gap:8px;justify-content:flex-start}
+.bereiche .knopf{width:auto;margin:0}.feld>span{display:block;margin-bottom:6px}.feld>:not(span){font-weight:400!important}
+details.zettel>summary{font-size:1.1rem}.quellen li{margin:8px 0;overflow-wrap:anywhere}

@@ -1,4 +1,4 @@
-//! Anmelden, Links einlösen, Einladungen und Konten.
+//! Anmelden, Zugang anfragen, Links einlösen und das eigene Profil.
 use crate::{Wer, netz::*};
 use gemeinsam::*;
 use leptos::prelude::*;
@@ -22,15 +22,99 @@ pub fn Anmelden() -> impl IntoView {
     view! {
         <form class="zettel" on:submit=los>
             <h1>"Anmelden"</h1>
-            <label for="name">"Name"</label>
+            <label for="name">"Name oder E-Mail"</label>
             <input id="name" autocomplete="username" autocapitalize="none" required bind:value=name/>
             <label for="passwort">"Passwort"</label>
             <input id="passwort" type="password" autocomplete="current-password" required bind:value=passwort/>
             <p class="fehler" role="alert">{fehler}</p>
             <button disabled=laeuft>"Anmelden"</button>
-            <p class="leise">"Noch kein Konto? Öffne den Einladungslink aus deiner Klasse."</p>
+            <p class="leise">"Noch kein Konto? Öffne den Einladungslink aus deiner Klasse oder frag selbst an."</p>
+            <a class="knopf alt" href="#/registrieren">"Zugang anfragen"</a>
         </form>
     }
+}
+
+fn auswahl(id: &'static str, name: &'static str, werte: Vec<(String, String)>, wert: RwSignal<String>) -> impl IntoView {
+    view! { <label for=id>{name}</label><select id=id on:change=move |ev| wert.set(event_target_value(&ev))>
+        {werte.into_iter().map(|(w, t)| { let da = wert.with_untracked(|x| *x == w); view! { <option value=w selected=da>{t}</option> } }).collect_view()}</select> }
+}
+
+/// Bundesland, Schulart und Klasse: Danach richten sich KI und Bildungsplan.
+#[derive(Clone, Copy)]
+pub struct SchulFelder { land: RwSignal<String>, art: RwSignal<String>, klasse: RwSignal<String> }
+
+impl SchulFelder {
+    pub fn neu(p: &Profil) -> Self { Self { land: RwSignal::new(p.land.clone()), art: RwSignal::new(p.schulart.clone()), klasse: RwSignal::new(p.klasse.map(|k| k.to_string()).unwrap_or_default()) } }
+    /// Wie beim letzten Lernzettel, für die Formulare des Admins.
+    pub fn gemerkt() -> Self {
+        let p = Profil::default();
+        Self::neu(&Profil { land: gemerkt("land").unwrap_or(p.land), schulart: gemerkt("schulart").unwrap_or(p.schulart), ..Default::default() })
+    }
+    pub fn schule(self) -> (String, String) { let s = (self.land.get_untracked(), self.art.get_untracked()); merke("land", &s.0); merke("schulart", &s.1); s }
+    fn profil(self, thema: String) -> Profil { Profil { land: self.land.get_untracked(), schulart: self.art.get_untracked(), klasse: self.klasse.get_untracked().parse().ok(), thema } }
+    pub fn ohne_klasse(self) -> impl IntoView {
+        let l = |w: &[&str]| w.iter().map(|x| (x.to_string(), x.to_string())).collect::<Vec<_>>();
+        view! { {auswahl("land", "Bundesland", l(LAENDER), self.land)}{auswahl("schulart", "Schulart", l(SCHULARTEN), self.art)} }
+    }
+    pub fn mit_klasse(self) -> impl IntoView {
+        let klassen = [(String::new(), "Keine Angabe".to_string())].into_iter().chain((5..=13).map(|k| (k.to_string(), format!("Klasse {k}")))).collect();
+        view! { {self.ohne_klasse()}{auswahl("meineklasse", "Klasse", klassen, self.klasse)} }
+    }
+}
+
+#[component]
+pub fn Registrieren() -> impl IntoView {
+    let leer = || RwSignal::new(String::new());
+    let (name, email, passwort, nachricht, fehler) = (leer(), leer(), leer(), leer(), leer());
+    let (laeuft, gesendet) = (RwSignal::new(false), RwSignal::new(false));
+    let schule = SchulFelder::neu(&Profil::default());
+    let los = move |ev: web_sys::SubmitEvent| {
+        ev.prevent_default();
+        laeuft.set(true);
+        fehler.set(String::new());
+        spawn_local(async move {
+            let r = Registrierung { name: name.get_untracked(), email: email.get_untracked(), passwort: passwort.get_untracked(), nachricht: nachricht.get_untracked(), profil: schule.profil(String::new()) };
+            match sende::<()>("POST", "/api/registrieren", &r).await { Ok(()) => gesendet.set(true), Err(e) => fehler.set(e) }
+            laeuft.set(false);
+        });
+    };
+    move || if gesendet.get() { view! { <div class="zettel"><h1>"Anfrage gesendet ✓"</h1>
+        <p>"Der Admin schaut sie sich an. Danach kannst du dich mit deinem Namen und deinem Passwort anmelden."</p>
+        <p class="leise">"Hast du mit dieser E-Mail-Adresse schon ein Konto, bleibt alles, wie es ist. Passwort vergessen? Frag den Admin nach einem Link."</p>
+        <a class="knopf" href="#/">"Zur Anmeldung"</a></div> }.into_any() } else { view! {
+        <form class="zettel" on:submit=los>
+            <h1>"Zugang anfragen"</h1>
+            <p>"Der Admin prüft deine Anfrage und schaltet dich frei."</p>
+            <label for="rname">"Dein Name oder Spitzname"</label>
+            <input id="rname" autocomplete="username" required minlength="2" maxlength="30" bind:value=name/>
+            <label for="remail">"E-Mail"</label>
+            <input id="remail" type="email" autocomplete="email" required maxlength="200" bind:value=email/>
+            <label for="rpasswort">"Passwort (mindestens 8 Zeichen)"</label>
+            <input id="rpasswort" type="password" autocomplete="new-password" required minlength="8" bind:value=passwort/>
+            {schule.mit_klasse()}
+            <label for="rnachricht">"Nachricht an den Admin (freiwillig)"</label>
+            <input id="rnachricht" maxlength="300" placeholder="Ich bin Kim aus der 10b" bind:value=nachricht/>
+            <p class="leise">"Deine E-Mail-Adresse sieht nur der Admin. Wird die Anfrage abgelehnt, werden deine Angaben gelöscht."</p>
+            <p class="fehler" role="alert">{fehler}</p>
+            <button disabled=laeuft>"Anfrage senden"</button>
+            <a class="knopf alt" href="#/">"Zurück zur Anmeldung"</a>
+        </form> }.into_any() }
+}
+
+#[component]
+fn MeineSchule() -> impl IntoView {
+    lade::<Profil>("/api/profil").zeige(|p| {
+        let (schule, thema, stand) = (SchulFelder::neu(&p), RwSignal::new(p.thema.clone()), RwSignal::new(String::new()));
+        view! { <form class="zettel" on:submit=move |ev| { ev.prevent_default(); let p = schule.profil(thema.get_untracked());
+            spawn_local(async move { let r = sende::<()>("PUT", "/api/profil", &p).await; let _ = stand.try_set(match r { Ok(()) => "Gespeichert ✓".into(), Err(e) => e }); }) }>
+            <h2>"Meine Schule"</h2>
+            <p class="leise">"Damit die KI im Chat passend antwortet."</p>
+            {schule.mit_klasse()}
+            <label for="thema">"Woran arbeitest du gerade? (Fach und Thema)"</label>
+            <input id="thema" maxlength="120" placeholder="Biologie: Zellatmung" bind:value=thema/>
+            <button>"Speichern"</button><span class="leise" role="status">{stand}</span>
+        </form> }
+    })
 }
 
 #[component]
@@ -91,7 +175,7 @@ pub fn Link(token: String) -> impl IntoView {
 fn adresse(token: &str) -> String { format!("{}/#/link/{token}", window().location().origin().unwrap_or_default()) }
 
 #[component]
-fn ZeigeLink(link: String) -> impl IntoView {
+pub fn ZeigeLink(link: String) -> impl IntoView {
     let kopiert = RwSignal::new(false);
     let a = StoredValue::new(adresse(&link));
     view! {
@@ -122,78 +206,7 @@ pub fn Verwaltung(admin: bool) -> impl IntoView {
             <button class="alt" on:click=move |_| stil.blatt.set(true)>"Aussehen und Schriftgröße"</button>
             <button class="alt" on:click=abmelden>"Abmelden"</button>
         </div>
-        {admin.then(|| view! { <Admin/> })}
-    }
-}
-
-/// Lernzettel zum Ankreuzen.
-#[component]
-fn ZettelWahl(zettel: Geladen<Vec<ZettelKurz>>, auswahl: RwSignal<Vec<i64>>) -> impl IntoView {
-    zettel.zeige(move |l| if l.is_empty() { view! { <p class="leise">"Es gibt noch keine Lernzettel."</p> }.into_any() } else { l.into_iter().map(|z| {
-        let id = z.id;
-        view! { <label class="wahl"><input type="checkbox" prop:checked=move || auswahl.with(|a| a.contains(&id)) on:change=move |ev| { let an = event_target_checked(&ev); auswahl.update(|a| { a.retain(|x| *x != id); if an { a.push(id) } }) }/>
-            <span>{format!("{}: {}", z.fach, z.titel)}{z.freigegeben.then_some(" (sehen schon alle)")}</span></label> }
-    }).collect_view().into_any() })
-}
-
-#[component]
-fn Admin() -> impl IntoView {
-    let einladungen = lade::<Vec<Einladung>>("/api/einladungen");
-    let konten = lade::<Vec<Konto>>("/api/konten");
-    let ki = lade::<KiStatus>("/api/ki");
-    let (link, passwort_link, fehler) = (RwSignal::new(None::<String>), RwSignal::new(None::<(String, String)>), RwSignal::new(String::new()));
-    let zettel = lade::<Vec<ZettelKurz>>("/api/zettel");
-    let auswahl = RwSignal::new(Vec::<i64>::new());
-    let einladen = move |_| spawn_local(async move {
-        match sende::<Einladung>("POST", "/api/einladungen", &auswahl.get_untracked()).await { Ok(e) => { link.set(e.link); einladungen.neu(); } Err(e) => fehler.set(e) }
-    });
-    view! {
-        <p class="fehler" role="alert">{fehler}</p>
-        <div class="zettel">
-            <h2>"KI-Rechner"</h2>
-            {ki.zeige(|k| view! {
-                <p>{if k.bereit { "✓ Die KI ist bereit.".to_string() } else { k.meldung }}</p>
-                <p class="leise">{format!("Offene Aufträge: {}", k.wartend)}</p>
-            })}
-        </div>
-        <div class="zettel">
-            <h2>"Link zum Einladen"</h2>
-            <p>"Welche Lernzettel bekommt man mit dem Link?"</p>
-            <ZettelWahl zettel auswahl/>
-            <button on:click=einladen>"Link erstellen"</button>
-            <p class="leise">"Ein Link gilt 7 Tage und für höchstens 35 Personen. Wer schon ein Konto hat, kann ihn auch benutzen."</p>
-            {move || link.get().map(|l| view! { <ZeigeLink link=l/> })}
-            {einladungen.zeige(move |l| l.into_iter().map(|e| {
-                let id = e.id;
-                let wahl = RwSignal::new(e.zettel.clone());
-                let stand = RwSignal::new("");
-                let vorbei = (e.gueltig_bis as f64) * 1000.0 < js_sys::Date::now();
-                let namen = move || { let w = wahl.get(); zettel.wert.with(|z| match z { Some(Ok(z)) => z.iter().filter(|z| w.contains(&z.id)).map(|z| z.titel.clone()).collect::<Vec<_>>().join(", "), _ => String::new() }) };
-                view! { <div class="zeile">
-                    <span>{move || { let n = namen(); if n.is_empty() { "Keine Zettel ausgewählt".into() } else { n } }}<br/><span class="leise">{format!("{} von {} genutzt · {} {}", e.genutzt, e.hoechstens, if vorbei { "abgelaufen am" } else { "gültig bis" }, datum(e.gueltig_bis))}</span>
-                        <details><summary>"Zettel ändern"</summary><ZettelWahl zettel auswahl=wahl/>
-                            <button class="alt klein" on:click=move |_| spawn_local(async move { match sende::<()>("PUT", &format!("/api/einladungen/{id}"), &wahl.get_untracked()).await { Ok(()) => stand.set("Gespeichert ✓"), Err(e) => fehler.set(e) } })>"Speichern"</button>
-                            <span class="leise" role="status">{stand}</span></details></span>
-                    {if e.gesperrt { view! { <span class="schild">"gesperrt"</span> }.into_any() } else if vorbei { ().into_any() } else {
-                        view! { <Sicher text="Sperren" tu=move |()| spawn_local(async move { let _ = sende::<()>("DELETE", &format!("/api/einladungen/{id}"), &()).await; link.set(None); einladungen.neu(); })/> }.into_any() }}
-                </div> }
-            }).collect_view())}
-        </div>
-        <div class="zettel">
-            <h2>"Konten"</h2>
-            {move || passwort_link.get().map(|(n, l)| view! { <p>"Neues Passwort für " <strong>{n}</strong> ", einmalig, 24 Stunden gültig:"</p> <ZeigeLink link=l/> })}
-            {konten.zeige(move |l| l.into_iter().map(|k| {
-                let (id, name) = (k.id, StoredValue::new(k.name.clone()));
-                view! { <div class="zeile">
-                    <span>{k.name}<br/><span class="leise">{format!("seit {}", datum(k.seit))}</span></span>
-                    {if k.admin { view! { <span class="schild">"Admin"</span> }.into_any() } else { view! { <span>
-                        <button class="alt klein" on:click=move |_| spawn_local(async move {
-                            match sende::<NeuerLink>("POST", &format!("/api/konten/{id}/passwort"), &()).await { Ok(l) => passwort_link.set(Some((name.get_value(), l.link))), Err(e) => fehler.set(e) }
-                        })>"Passwort-Link"</button>
-                        <Sicher text="Löschen" tu=move |()| spawn_local(async move { let _ = sende::<()>("DELETE", &format!("/api/konten/{id}"), &()).await; konten.neu(); })/>
-                    </span> }.into_any() }}
-                </div> }
-            }).collect_view())}
-        </div>
+        {admin.then(|| view! { <div class="zettel"><h2>"Verwaltung"</h2><p>"Anfragen, Gruppen, Freigaben, Links und KI."</p><a class="knopf" href="#/admin">"Verwaltung öffnen"</a></div> })}
+        <MeineSchule/>
     }
 }

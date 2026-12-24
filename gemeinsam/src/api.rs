@@ -1,6 +1,6 @@
 //! Anfragen und Antworten der Schnittstelle zwischen Frontend und Backend.
 use crate::lernpfad::{FrageRef, SchrittRef};
-use crate::zettel::{Aufgabe, Grafik, Inhalt};
+use crate::zettel::{Aufgabe, Frage, Grafik, Inhalt};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +23,79 @@ pub struct MitLink {
     pub link: String,
     pub name: String,
     pub passwort: String,
+}
+
+pub const LAENDER: &[&str] = &["Baden-Württemberg", "Bayern", "Berlin", "Brandenburg", "Bremen", "Hamburg", "Hessen", "Mecklenburg-Vorpommern", "Niedersachsen", "Nordrhein-Westfalen", "Rheinland-Pfalz", "Saarland", "Sachsen", "Sachsen-Anhalt", "Schleswig-Holstein", "Thüringen"];
+pub const SCHULARTEN: &[&str] = &["Gymnasium", "Realschule", "Gemeinschaftsschule", "Werkreal- oder Hauptschule", "Berufliche Schule"];
+fn land() -> String { LAENDER[0].into() }
+fn schulart() -> String { SCHULARTEN[0].into() }
+
+/// Schulischer Hintergrund einer Person, damit die KI passend antwortet. Sieht nur sie selbst.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Profil {
+    #[serde(default = "land")]
+    pub land: String,
+    #[serde(default = "schulart")]
+    pub schulart: String,
+    #[serde(default)]
+    pub klasse: Option<u8>,
+    /// Woran die Person gerade arbeitet, etwa „Biologie: Zellatmung“.
+    #[serde(default)]
+    pub thema: String,
+}
+impl Default for Profil { fn default() -> Self { Self { land: land(), schulart: schulart(), klasse: None, thema: String::new() } } }
+
+/// Zugang ohne Einladungslink beantragen.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Registrierung { pub name: String, pub email: String, pub passwort: String, #[serde(default)] pub nachricht: String, #[serde(default)] pub profil: Profil }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KontoStand { Aktiv, Wartet, Gesperrt }
+
+/// Entscheidung über eine Anfrage. Abgelehnte werden gelöscht.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Entscheidung { pub annehmen: bool, #[serde(default)] pub gruppen: Vec<i64> }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Gruppe { pub id: i64, pub name: String, pub nutzer: Vec<i64> }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Teil {
+    /// Lernzettel lesen.
+    Lesen,
+    /// Quiz und Karteikarten.
+    Quiz,
+    /// Eine bestimmte Probearbeit.
+    Probe,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NeueFreigabe { pub gruppe: i64, pub zettel: i64, pub art: Teil, #[serde(default)] pub probe: Option<i64> }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FreigabeWeg { Gruppe, Link, Alle }
+
+/// Zeile der Freigabeverwaltung. `id` ist je nach `weg` die Freigabe, der Link oder der Lernzettel.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Freigabe {
+    pub weg: FreigabeWeg,
+    pub id: i64,
+    pub zettel: i64,
+    pub titel: String,
+    /// None: Lernzettel, Quiz und Probearbeiten zusammen.
+    pub art: Option<Teil>,
+    pub probe: Option<i64>,
+    pub gruppe: Option<i64>,
+    /// Gruppe oder Bezeichnung des Links.
+    pub ziel: String,
+    /// Wer darüber Zugriff hat.
+    pub personen: Vec<String>,
+    pub erstellt: Option<i64>,
+    /// None, solange sie gilt.
+    pub zurueck: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,13 +124,34 @@ pub struct Einladung {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Konto { pub id: i64, pub name: String, pub admin: bool, pub seit: i64 }
+pub struct Konto { pub id: i64, pub name: String, pub admin: bool, pub seit: i64, pub stand: KontoStand, pub email: String, pub nachricht: String }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NeuerLink { pub link: String }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct KiStatus { pub bereit: bool, pub meldung: String, pub wartend: u32 }
+pub struct KiAnbieter { pub name: String, pub modell: String, /// Leer, wenn alles in Ordnung ist.
+    pub meldung: String }
+
+/// Verbrauch der letzten 30 Tage je Zweck, ohne Inhalte und ohne Personen.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KiVerbrauch { pub zweck: String, pub anbieter: String, pub anfragen: u32, pub fehler: u32, pub eingabe: i64, pub ausgabe: i64 }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KiStatus {
+    pub anbieter: Vec<KiAnbieter>,
+    pub wartend: u32,
+    /// Token in der Cloud in den letzten 24 Stunden und die Grenze dafür.
+    pub heute: i64,
+    pub grenze: i64,
+    /// Dürfen Heftfotos und abgelesene Seiten in die Cloud?
+    pub hefte_cloud: bool,
+    pub verbrauch: Vec<KiVerbrauch>,
+}
+
+/// Für alle: Wer beantwortet Fragen? None heißt, der eigene KI-Rechner.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KiHinweis { pub cloud: Option<String> }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -79,6 +173,13 @@ pub struct NeuesVorhaben {
     /// Lernstoff zu den Themen aus dem Internet holen; sonst zählen nur die Aufschriebe.
     #[serde(default)]
     pub internet: bool,
+    /// Aufschriebe mit Bildungsplan und Fachquellen vergleichen.
+    #[serde(default)]
+    pub recherche: bool,
+    #[serde(default = "land")]
+    pub land: String,
+    #[serde(default = "schulart")]
+    pub schulart: String,
     /// Danach gleich einen Lernpfad anlegen.
     #[serde(default)]
     pub pfad: Option<PfadWunsch>,
@@ -174,8 +275,12 @@ pub struct ZettelKurz {
     /// Für alle Konten sichtbar, unabhängig von Links.
     pub freigegeben: bool,
     pub kapitel: Vec<String>,
+    /// 0, wenn das Quiz nicht freigegeben ist.
     pub fragen: u32,
     pub erstellt: i64,
+    /// Was die Person davon sehen darf.
+    pub lesen: bool,
+    pub quiz: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -192,7 +297,7 @@ pub struct QuizErgebnis { pub richtig: u32, pub gesamt: u32, pub am: i64 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 /// `alt`: aus der Zeit, als Arbeiten nur ein Thema und eine Schwierigkeit hatten.
-pub struct ProbearbeitKurz { pub id: i64, pub titel: String, pub alt: bool, pub bearbeitungen: Vec<BearbeitungKurz> }
+pub struct ProbearbeitKurz { pub id: i64, pub titel: String, pub alt: bool, pub schwer: bool, pub bearbeitungen: Vec<BearbeitungKurz> }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BearbeitungKurz { pub id: i64, pub abgegeben: bool, pub note: Option<f64>, pub am: i64 }
@@ -219,6 +324,23 @@ pub struct Antwort {
     #[serde(default)]
     pub bewertung: Option<u8>,
 }
+
+/// Von Hand geänderter Inhalt eines Kapitels. Fragen behalten ihre Nummer; neue haben `u32::MAX`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KapitelText { pub thema: String, pub ueberblick: String, pub kernpunkte: Vec<String>, pub begriffe: Vec<String>, pub erklaerschritte: Vec<String>, pub hinweis: String, pub fragen: Vec<Frage> }
+
+/// Frühere Fassung eines Kapitels.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Version { pub id: i64, pub am: i64, pub thema: String, pub anfang: String }
+
+/// Probearbeit mit Lösungen, nur zum Bearbeiten durch den Admin.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProbearbeitText { pub titel: String, pub aufgaben: Vec<Aufgabe> }
+
+/// Hilfe zu einer Quizfrage: Tipps vom allgemeinen zum genauen und eine Erklärung der Antworten.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hilfe { pub tipps: Vec<String>, pub erklaerung: String }
 
 /// Eigener Lernstand zu einem Lernzettel.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -351,11 +473,14 @@ pub struct Chat {
     pub titel: String,
     /// Lernzettel, über den gesprochen wird.
     pub zettel: Option<(i64, String)>,
+    /// Probearbeit, über die gesprochen wird.
+    pub probe: Option<(i64, String)>,
     pub nachrichten: Vec<Nachricht>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct NeuerChat { pub zettel: Option<i64> }
+/// `probe`: eine eigene Bearbeitung, über die gesprochen wird.
+pub struct NeuerChat { pub zettel: Option<i64>, #[serde(default)] pub probe: Option<i64> }
 
 /// `bilder`: Nummern vorher hochgeladener Bilder.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

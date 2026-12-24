@@ -1,5 +1,28 @@
 # Verbindung zur KI
 
+Es gibt zwei Wege, einzeln oder zusammen: den eigenen KI-Rechner und Mistral.
+
+| Eingerichtet | Heftfotos und abgelesene Seiten | Alles andere (Chat, Tipps, Probearbeiten, Bewertung, Recherche) |
+|---|---|---|
+| nur KI-Rechner | KI-Rechner | KI-Rechner |
+| beide | KI-Rechner | Mistral |
+| nur Mistral | geht nicht | Mistral |
+| Mistral mit `MISTRAL_HEFTE=1` | Mistral | Mistral |
+
+## Mistral
+
+Der Schlüssel steht nur auf dem Server, siehe [deploy/README.md](../deploy/README.md). Fällt Mistral aus oder ist die Tagesgrenze erreicht, warten Aufträge und Fragen. Kurze Störungen versucht die App dreimal.
+
+**An Mistral gehen dann:** Fragen und Bilder aus dem Chat, das Schulprofil (Bundesland, Schulart, Klasse, Thema), der Text der Lernzettel, auch wenn er aus Heftseiten entstanden ist, und die Antworten aus Probearbeiten. Nie Name oder E-Mail-Adresse.
+
+**Vor dem Einschalten klären:**
+
+- Kosten: Mistral rechnet nach Token ab. Preise ändern sich, vorher auf https://mistral.ai/pricing nachsehen und dort zusätzlich ein Ausgabenlimit setzen. Die Tagesgrenze der App begrenzt nur Token.
+- Training: Im kostenlosen Tarif darf Mistral Eingaben zum Training nutzen. In den Einstellungen abschalten.
+- Alter: Mistral verlangt ein Mindestalter und bei Minderjährigen die Zustimmung der Eltern. Wer die App für Mitschüler betreibt, muss sie einholen und mit Mistral einen Vertrag zur Auftragsverarbeitung schließen.
+
+## Eigener KI-Rechner
+
 Der vServer ist zu klein für ein KI-Modell. Es läuft mit Ollama auf dem Windows-PC, der ai-connector vermittelt:
 
 ```
@@ -11,7 +34,7 @@ Lern-O-Mat  →  ai-connector-Server  ←  Worker  →  Ollama
 2. Der Lern-O-Mat fragt den ai-connector über `127.0.0.1:3009`. Der reicht die Frage durch die offene Verbindung an den PC.
 3. Die Antwort kommt denselben Weg zurück. Danach löscht der Lern-O-Mat Auftrag und Bilder.
 
-Ist der PC aus, warten Aufträge und Fragen. Heftseiten gehen nur über den eigenen vServer zum eigenen PC, nie zu einem KI-Anbieter.
+Ist der PC aus, warten Aufträge und Fragen. Heftseiten gehen nur über den eigenen vServer zum eigenen PC, außer `MISTRAL_HEFTE=1` ist gesetzt.
 
 ## PC verbinden
 
