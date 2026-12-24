@@ -760,6 +760,21 @@ async fn vom_thema_zum_lernzettel_mit_quellen() {
 }
 
 #[tokio::test]
+async fn alte_auftraege_holen_die_recherche_nach() {
+    let ((ki, _), (netz, _)) = (falsche_ki(schreibt).await, falsches_netz().await);
+    let a = App::mit(cloud(&ki), Some(netz));
+    let (admin, ..) = a.klasse().await;
+    let (_, v) = a.ruf("POST", "/api/vorhaben", &admin, json!({"fach": "Biologie", "klasse": 11, "werk": "", "umfang": "kurz", "themen": ["Zellatmung"], "automatisch": true, "seiten": [], "internet": true})).await;
+    let id = v["id"].as_i64().unwrap();
+    // So hat die alte Fassung den Auftrag hinterlassen, und einmal ist er schon gescheitert.
+    assert_eq!(a.m.db.tu("UPDATE auftraege SET art = 'zettel', status = 'fehler', fehler = 'x' WHERE vorhaben = ? AND art = 'recherche'", [id]).unwrap(), 1);
+    a.m.db.tu("UPDATE vorhaben SET phase = 'fertig' WHERE id = ?", [id]).unwrap();
+    assert_eq!(a.ruf("POST", &format!("/api/vorhaben/{id}/nochmal"), &admin, json!(null)).await.0, 204);
+    tokio::spawn(ki::arbeite(a.m.clone()));
+    bis("Lernzettel fertig", || async { a.ruf("GET", &format!("/api/vorhaben/{id}"), &admin, json!(null)).await.1["phase"] == json!("fertig") && a.m.db.zahl("SELECT count(*) FROM zettel WHERE vorhaben = ?", [id]).unwrap() == 1 }).await;
+}
+
+#[tokio::test]
 async fn heft_bleibt_beim_eigenen_rechner_und_geht_nie_ins_netz() {
     let ((lokal, l), (wolke, c), (netz, n)) = (falsche_ki(schreibt).await, falsche_ki(schreibt).await, falsches_netz().await);
     let mut ki = cloud(&wolke);

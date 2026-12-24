@@ -633,6 +633,11 @@ async fn zettel(m: &Mitte, a: &Auftrag) -> K<()> {
     let id = a.vorhaben.unwrap_or_default();
     let (_, v, themen) = api::vorhaben_roh(m, id)?.ok_or_else(|| Unbrauchbar("Vorhaben gelöscht".into()))?;
     let thema = themen.get(a.ziel as usize).ok_or_else(|| Unbrauchbar("Thema gelöscht".into()))?;
+    // Aufträge von vor Fassung 4 haben noch keine Recherche. Sie beauftragt den Zettel danach neu.
+    if v.internet && m.db.zahl("SELECT count(*) FROM recherchen WHERE vorhaben = ? AND thema = ?", [id, a.ziel])? == 0 {
+        beauftrage(m, "recherche", Some(id), a.ziel)?;
+        return Ok(());
+    }
     let titel = &thema.titel;
     let text = api::texte(m, id)?.into_iter().filter(|t| thema.seiten.contains(&t.0)).map(|t| t.1).collect::<Vec<_>>().join("\n\n");
     let hat = !text.trim().is_empty();
