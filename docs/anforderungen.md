@@ -6,7 +6,7 @@ Stand: 24.12.2026. Version 1 ist mit dem Auftraggeber abgestimmt, die Erweiterun
 
 - Ein Admin erstellt als Einziger Lernzettel, am PC oder iPhone 16.
 - Mitschüler lernen mit freigegebenen Zetteln. Anmeldung über einen Einladungslink (7 Tage gültig, höchstens 35 Personen, sperrbar) mit Name oder Spitzname und Passwort, ohne E-Mail.
-- Ohne Link fragt man selbst Zugang an: Name, E-Mail, Passwort, Schule. Bis der Admin zustimmt, geht nichts. Eine Ablehnung löscht die Angaben. Ob eine E-Mail-Adresse schon bekannt ist, verrät die App nicht.
+- Ohne Link fragt man selbst Zugang an: Name, E-Mail, Passwort, Schule. Bis der Admin zustimmt, geht nichts. Eine Ablehnung löscht die Angaben. Ob eine E-Mail-Adresse schon bekannt ist, verrät die App nicht: Die Anfrage läuft dann gleich ab, kommt aber ohne Adresse und mit einem Hinweis beim Admin an. Dass eine Anfrage noch offen ist, meldet die Anmeldung nur mit dem Namen, nicht mit der Adresse.
 - Der Admin kann Konten sperren. Das wirkt sofort, auch auf laufende Anmeldungen.
 - **Gruppen:** Der Admin gibt Lernzettel, Quiz und jede Probearbeit einzeln je Gruppe frei und nimmt sie einzeln zurück. Beides gilt sofort. Es gibt nur ein Original, keine Kopien. Eine Übersicht zeigt je Freigabe Material, Gruppe, Personen und Datum.
 - Wer nur Teile sieht, bekommt auch über die Schnittstelle, im Chat und in der Datei nur diese. Der Lernpfad braucht Lernzettel und Quiz.
@@ -74,7 +74,7 @@ Eindeutige Fälle werden berichtigt und sichtbar gekennzeichnet, unklare dem Adm
 - Alle mit Konto können der KI Fragen stellen, frei, zu einem sichtbaren Lernzettel oder zur eigenen Probearbeit. Vor der Abgabe kennt die KI die Musterlösung nicht.
 - Die KI kennt Bundesland, Schulart, Klasse und Thema aus dem Profil, nie Name oder E-Mail. Die Chatseite sagt, welcher Dienst antwortet. Bilder lassen sich aufnehmen, auswählen oder einfügen (höchstens 4 je Nachricht).
 - Gespräche sieht nur die Person selbst, auch der Admin nicht. Bilder werden nach 24 Stunden gelöscht.
-- Mitschüler: höchstens 6 Fragen in der Minute und 40 in 24 Stunden. Ist der KI-Rechner aus, wartet die Frage.
+- Mitschüler: höchstens 6 Fragen in der Minute und 40 in 24 Stunden, auch wenn sie Gespräche löschen. Dazu höchstens 20 bewertete Probearbeiten in 24 Stunden. Ist der KI-Rechner aus, wartet die Frage.
 - Der Chat geht vor: Lange Aufträge brechen ihre laufende KI-Anfrage ab, pausieren bis 20 Sekunden nach der letzten Antwort und machen dann weiter. Die Antwort erscheint schon, während sie entsteht.
 - Auf Wunsch zeichnet der Chat eine Grafik (dieselben Arten wie im Lernzettel). Das Modell liefert nur Daten, das Programm zeichnet. Zahlen müssen im Gespräch oder Zettel stehen. Klappt es nicht, sagt der Chat das.
 

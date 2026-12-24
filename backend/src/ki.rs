@@ -839,8 +839,9 @@ fn zwei_saetze(s: &str) -> String {
 
 /// Bewertet eine abgegebene Arbeit. Läuft mit dem Vorrang des Chats, denn jemand wartet darauf.
 pub async fn korrektur(m: &Mitte, id: i64) -> K<()> {
-    let (fach, klasse, aufgaben, antworten, zettel, pfad) = m.db.eins("SELECT z.fach, z.klasse, p.aufgaben, b.antworten, p.zettel, p.pfad FROM bearbeitungen b JOIN probearbeiten p ON p.id = b.probearbeit JOIN lernzettel z ON z.id = p.zettel WHERE b.id = ? AND b.abgegeben", [id],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, u8>(1)?, aus_json::<Vec<Aufgabe>>(&r.get::<_, String>(2)?), aus_json::<Vec<String>>(&r.get::<_, String>(3)?), r.get::<_, i64>(4)?, r.get::<_, Option<i64>>(5)?)))?.ok_or_else(|| Unbrauchbar("Arbeit gelöscht".into()))?;
+    let (fach, klasse, aufgaben, abgabe, zettel, pfad) = m.db.eins("SELECT z.fach, z.klasse, p.aufgaben, b.antworten, p.zettel, p.pfad FROM bearbeitungen b JOIN probearbeiten p ON p.id = b.probearbeit JOIN lernzettel z ON z.id = p.zettel WHERE b.id = ? AND b.abgegeben", [id],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, u8>(1)?, aus_json::<Vec<Aufgabe>>(&r.get::<_, String>(2)?), r.get::<_, String>(3)?, r.get::<_, i64>(4)?, r.get::<_, Option<i64>>(5)?)))?.ok_or_else(|| Unbrauchbar("Arbeit gelöscht".into()))?;
+    let antworten: Vec<String> = aus_json(&abgabe);
     // Auch was nur im Lernzettel steht, ist richtig.
     let kapitel = if pfad.is_none() { api::kapitel(m, zettel)? } else {
         let ganze = m.db.alle("SELECT DISTINCT k.ganz FROM pfade f, json_each(f.zettel) j JOIN zettel k ON k.id = j.value WHERE f.id = ?", [pfad], |r| r.get::<_, i64>(0))?;
@@ -879,7 +880,8 @@ pub async fn korrektur(m: &Mitte, id: i64) -> K<()> {
     // Schon selbst eingetragene Punkte bleiben.
     let punkte: Vec<Option<f64>> = m.db.eins("SELECT punkte FROM bearbeitungen WHERE id = ?", [id], |r| r.get::<_, String>(0))?.map(|p| aus_json(&p)).unwrap_or_default();
     let punkte: Vec<_> = feedback.iter().enumerate().map(|(i, f)| punkte.get(i).copied().flatten().or(f.punkte)).collect();
-    m.db.tu("UPDATE bearbeitungen SET feedback = ?, punkte = ? WHERE id = ?", params![als_json(&feedback), als_json(&punkte), id])?;
+    // Nur zu genau dieser Abgabe: Wurde sie inzwischen gelöscht, kann die Nummer schon einer anderen Person gehören.
+    m.db.tu("UPDATE bearbeitungen SET feedback = ?, punkte = ? WHERE id = ? AND abgegeben AND antworten = ?", params![als_json(&feedback), als_json(&punkte), id, abgabe])?;
     Ok(())
 }
 

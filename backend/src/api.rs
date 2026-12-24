@@ -516,15 +516,24 @@ pub async fn antworten(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>, J
 
 pub async fn abgeben(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<Json<Bearbeitung>> {
     bearbeitung(&m, &n, id)?;
-    if m.db.tu("UPDATE bearbeitungen SET abgegeben = 1, am = ? WHERE id = ? AND NOT abgegeben", [jetzt(), id])? > 0 && m.ki.eingerichtet() { ki::beauftrage(&m, "korrektur", None, id)?; m.chat.notify_one(); }
+    if m.db.tu("UPDATE bearbeitungen SET abgegeben = 1, am = ? WHERE id = ? AND NOT abgegeben", [jetzt(), id])? > 0 && m.ki.eingerichtet() && darf_bewerten(&m, &n) { ki::beauftrage(&m, "korrektur", None, id)?; m.chat.notify_one(); }
     Ok(Json(bearbeitung(&m, &n, id)?))
 }
+
+/// So viele Arbeiten bewertet die KI je Mitschüler in 24 Stunden, sonst verbraucht eine Person das Kontingent aller.
+const BEWERTUNGEN: usize = 20;
+
+fn darf_bewerten(m: &Mitte, n: &Nutzer) -> bool { n.0.admin || m.zaehler.nimm(n.0.id, "korrektur", &[(86400, BEWERTUNGEN)]).is_ok() }
 
 /// Lässt eine abgegebene Arbeit von der KI bewerten, etwa ältere oder nach einem Fehler.
 pub async fn korrektur(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<Json<Bearbeitung>> {
     let b = bearbeitung(&m, &n, id)?;
     if !b.abgegeben { return Err(Fehler::eingabe("Gib die Arbeit zuerst ab.")); }
-    if matches!(b.korrektur, Korrektur::Keine | Korrektur::Fehler) { ki::beauftrage(&m, "korrektur", None, id)?; m.chat.notify_one(); }
+    if matches!(b.korrektur, Korrektur::Keine | Korrektur::Fehler) {
+        if !darf_bewerten(&m, &n) { return Err(Fehler(StatusCode::TOO_MANY_REQUESTS, format!("Die KI hat heute schon {BEWERTUNGEN} Arbeiten von dir bewertet. Morgen geht es weiter."))); }
+        ki::beauftrage(&m, "korrektur", None, id)?;
+        m.chat.notify_one();
+    }
     Ok(Json(bearbeitung(&m, &n, id)?))
 }
 
@@ -635,6 +644,8 @@ fn pfad_pruefen(titel: &str, datum: chrono::NaiveDate, ziel: u8) -> R<String> {
 pub async fn pfad_neu(State(m): State<Mitte>, n: Nutzer, Json(p): Json<NeuerPfad>) -> R<Json<i64>> {
     let titel = pfad_pruefen(&p.titel, p.datum, p.ziel)?;
     if p.zettel.is_empty() || p.zettel.len() > 40 { return Err(Fehler::eingabe("Wähle 1 bis 40 Lernzettel aus.")); }
+    // Jeder Pfad wird beim Öffnen der Übersicht neu berechnet; sehr viele hielten den Server für alle auf.
+    if m.db.zahl("SELECT count(*) FROM pfade WHERE nutzer = ?", [n.0.id])? >= 50 { return Err(Fehler::eingabe("Du hast schon 50 Lernpfade. Lösche zuerst einen alten.")); }
     let mut kapitel_ids = vec![];
     for z in &p.zettel {
         let k = zettel_kurz(&m, &n, *z)?;

@@ -14,6 +14,7 @@ use rusqlite::params;
 use serde_json::{Value, json};
 use std::time::Duration;
 
+const TAG: i64 = 86400;
 const JE_TAG: i64 = 40;
 const JE_MINUTE: i64 = 6;
 const BILDER_JE_NACHRICHT: usize = 4;
@@ -30,6 +31,11 @@ fn mein_chat(m: &Mitte, n: &Nutzer, id: i64) -> R<(Option<i64>, String)> {
 
 fn stand(s: &str) -> AntwortStand {
     match s { "wartet" => AntwortStand::Wartet, "laeuft" => AntwortStand::Laeuft, "fehler" => AntwortStand::Fehler, _ => AntwortStand::Fertig }
+}
+
+/// Bilder aus allen Gesprächen einer Person, zum Löschen mit dem Konto.
+pub fn bilder_von(m: &Mitte, nutzer: i64) -> R<Vec<std::path::PathBuf>> {
+    Ok(m.db.alle("SELECT b.id FROM chat_bilder b JOIN chats c ON c.id = b.chat WHERE c.nutzer = ?", [nutzer], |r| r.get(0))?.into_iter().map(|b| datei(m, b)).collect())
 }
 
 fn datei(m: &Mitte, id: i64) -> std::path::PathBuf { m.fotos().join(format!("c{id}.jpg")) }
@@ -97,11 +103,14 @@ pub async fn sende(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>, Json(
     if text.chars().count() > 4000 { return Err(Fehler::eingabe("Die Nachricht ist zu lang.")); }
     if x.bilder.len() > BILDER_JE_NACHRICHT { return Err(Fehler::eingabe("Höchstens 4 Bilder auf einmal.")); }
     if m.db.zahl("SELECT count(*) FROM nachrichten WHERE chat = ? AND stand IN ('wartet', 'laeuft')", [id])? > 0 { return Err(Fehler(StatusCode::CONFLICT, "Warte noch auf die letzte Antwort.".into())); }
-    if !n.0.admin && m.db.zahl("SELECT count(*) FROM nachrichten x JOIN chats c ON c.id = x.chat WHERE c.nutzer = ? AND NOT x.von_ki AND x.am > ?", [n.0.id, jetzt() - 86400])? >= JE_TAG {
-        return Err(Fehler(StatusCode::TOO_MANY_REQUESTS, "Du hast heute schon 40 Fragen gestellt. Morgen geht es weiter.".into()));
-    }
-    if !n.0.admin && m.db.zahl("SELECT count(*) FROM nachrichten x JOIN chats c ON c.id = x.chat WHERE c.nutzer = ? AND NOT x.von_ki AND x.am > ?", [n.0.id, jetzt() - 60])? >= JE_MINUTE {
-        return Err(Fehler(StatusCode::TOO_MANY_REQUESTS, "Das waren viele Fragen auf einmal. Warte eine Minute.".into()));
+    if !n.0.admin {
+        // Die Datenbank zählt über einen Neustart hinweg, der Zähler auch gelöschte Gespräche.
+        let gestellt = |dauer: i64| m.db.zahl("SELECT count(*) FROM nachrichten x JOIN chats c ON c.id = x.chat WHERE c.nutzer = ? AND NOT x.von_ki AND x.am > ?", [n.0.id, jetzt() - dauer]);
+        let zu_viel = if gestellt(TAG)? >= JE_TAG { Some(TAG) } else if gestellt(60)? >= JE_MINUTE { Some(60) }
+            else { m.zaehler.nimm(n.0.id, "chat", &[(TAG, JE_TAG as usize), (60, JE_MINUTE as usize)]).err() };
+        if let Some(dauer) = zu_viel {
+            return Err(Fehler(StatusCode::TOO_MANY_REQUESTS, if dauer == TAG { "Du hast heute schon 40 Fragen gestellt. Morgen geht es weiter." } else { "Das waren viele Fragen auf einmal. Warte eine Minute." }.into()));
+        }
     }
     let mut c = m.db.sperre();
     let t = c.transaction()?;
@@ -162,7 +171,7 @@ pub async fn arbeite(m: Mitte) {
                 // Eigene Aufgabe: Stürzt sie ab, bleibt die Frage nicht für immer hängen.
                 if tokio::spawn(async move { erledige(&m3, a).await }).await.is_err() {
                     let _ = match a {
-                        Arbeit::Frage { id, .. } => m2.db.tu("UPDATE nachrichten SET stand = 'fehler', text = 'Das hat nicht geklappt. Frag noch einmal.' WHERE id = ?", [id]),
+                        Arbeit::Frage { id, .. } => m2.db.tu("UPDATE nachrichten SET stand = 'fehler', text = 'Das hat nicht geklappt. Frag noch einmal.' WHERE id = ? AND stand = 'laeuft'", [id]),
                         Arbeit::Korrektur { auftrag, .. } => m2.db.tu("UPDATE auftraege SET status = 'fehler' WHERE id = ?", [auftrag]),
                     };
                 }
@@ -183,6 +192,23 @@ pub async fn arbeite(m: Mitte) {
     }
 }
 
+/// Die Antwort, an der gerade geschrieben wird. SQLite vergibt Nummern gelöschter Zeilen neu: Löscht jemand das Gespräch, während die KI
+/// noch antwortet, kann dieselbe Nummer gleich der Frage einer anderen Person gehören. Geschrieben wird deshalb nur, wenn alles noch passt.
+#[derive(Clone, Copy)]
+struct Platz { id: i64, chat: i64, nutzer: i64, am: i64 }
+
+impl Platz {
+    fn suche(m: &Mitte, id: i64, chat: i64) -> R<Option<Self>> {
+        Ok(m.db.eins("SELECT c.nutzer, x.am FROM nachrichten x JOIN chats c ON c.id = x.chat WHERE x.id = ? AND x.chat = ?", [id, chat], |r| Ok(Self { id, chat, nutzer: r.get(0)?, am: r.get(1)? }))?)
+    }
+    fn schreibe(&self, m: &Mitte, stand: &str, text: &str, grafik: Option<&Grafik>, ab: i64) -> R<()> {
+        m.db.tu("UPDATE nachrichten SET stand = ?, text = ?, grafik = ?, ab = ? WHERE id = ? AND am = ? AND stand = 'laeuft' AND chat = (SELECT id FROM chats WHERE id = ? AND nutzer = ?)",
+            params![stand, text, grafik.map(als_json), ab, self.id, self.am, self.chat, self.nutzer])?;
+        Ok(())
+    }
+    fn zeige(&self, m: &Mitte, text: &str) -> R<()> { self.schreibe(m, "laeuft", text, None, 0) }
+}
+
 async fn erledige(m: &Mitte, a: Arbeit) {
     // Noch einmal versuchen, wenn die KI wieder da sein könnte. Solange haben die langen Aufträge freie Bahn.
     let spaeter = || { m.ki.vorrang.send_replace(false); jetzt() + m.pause as i64 };
@@ -192,21 +218,23 @@ async fn erledige(m: &Mitte, a: Arbeit) {
             let _ = m.db.tu("UPDATE auftraege SET status = ?, fehler = ?, ab = ? WHERE id = ?", params![stand, fehler, ab, auftrag]);
         }
         Arbeit::Frage { id, chat } => {
+            let Ok(Some(platz)) = Platz::suche(m, id, chat) else { return };
             let mut grafik = None;
-            let (stand, text, ab) = match mit("chat", false, beantworte(m, chat, id)).await {
+            let (stand, text, ab) = match mit("chat", false, beantworte(m, platz)).await {
                 Ok((t, g)) if !t.is_empty() => { grafik = g; ("fertig", t, 0) }
                 Ok(_) => ("fehler", "Die KI hat nichts geantwortet. Frag noch einmal.".into(), 0),
                 Err(KiFehler::Unbrauchbar(g)) => ("fehler", g, 0),
                 Err(KiFehler::NichtDa(g)) => ("wartet", g, spaeter()),
             };
-            let _ = m.db.tu("UPDATE nachrichten SET stand = ?, text = ?, grafik = ?, ab = ? WHERE id = ?", params![stand, text, grafik.map(|g| als_json(&g)), ab, id]);
+            let _ = platz.schreibe(m, stand, &text, grafik.as_ref(), ab);
         }
     }
 }
 
-async fn beantworte(m: &Mitte, chat: i64, antwort: i64) -> Result<(String, Option<Grafik>), KiFehler> {
+async fn beantworte(m: &Mitte, platz: Platz) -> Result<(String, Option<Grafik>), KiFehler> {
+    let Platz { id: antwort, chat, nutzer, .. } = platz;
     // Klasse und Stoff aus dem Lernzettel, falls einer gewählt ist und die Person ihn noch sehen darf.
-    let n = m.db.eins("SELECT n.id, n.name, n.admin FROM chats c JOIN nutzer n ON n.id = c.nutzer WHERE c.id = ? AND n.status = 'aktiv'", [chat], |r| Ok(Nutzer(Ich { id: r.get(0)?, name: r.get(1)?, admin: r.get(2)? })))?
+    let n = m.db.eins("SELECT n.id, n.name, n.admin FROM chats c JOIN nutzer n ON n.id = c.nutzer WHERE c.id = ? AND n.id = ? AND n.status = 'aktiv'", [chat, nutzer], |r| Ok(Nutzer(Ich { id: r.get(0)?, name: r.get(1)?, admin: r.get(2)? })))?
         .ok_or_else(|| KiFehler::Unbrauchbar("Gespräch gelöscht".into()))?;
     let (zettel, probe) = m.db.eins("SELECT zettel, probe FROM chats WHERE id = ?", [chat], |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?)))?.unwrap_or_default();
     // Nie der Name: Den braucht die KI nicht.
@@ -248,9 +276,9 @@ async fn beantworte(m: &Mitte, chat: i64, antwort: i64) -> Result<(String, Optio
     // Erst zeichnen, dann erklären: Andersherum behauptet das Modell, es könne nicht zeichnen.
     let mut grafik = None;
     if let Some((typ, titel)) = &wahl {
-        m.db.tu("UPDATE nachrichten SET text = 'Die Grafik wird gezeichnet …' WHERE id = ?", [antwort])?;
+        platz.zeige(m, "Die Grafik wird gezeichnet …")?;
         grafik = ki::chat_grafik(m, typ, titel, &format!("{lage}\n\nLetzte Nachricht: {wunsch}"), &stoff).await?;
-        m.db.tu("UPDATE nachrichten SET text = '' WHERE id = ?", [antwort])?;
+        platz.zeige(m, "")?;
     }
     let (mut teile, mut laenge, mut bilder_da) = (vec![], 0, false);
     for (i, (id, von_ki, text)) in verlauf.into_iter().enumerate() {
@@ -277,7 +305,7 @@ async fn beantworte(m: &Mitte, chat: i64, antwort: i64) -> Result<(String, Optio
     let text = m.ki.stroeme(Value::Array(teile), 1800, |text| {
         if zuletzt.is_some_and(|z| z.elapsed() < Duration::from_millis(150)) { return; }
         zuletzt = Some(std::time::Instant::now());
-        let _ = m.db.tu("UPDATE nachrichten SET text = ? WHERE id = ?", params![text, antwort]);
+        let _ = platz.zeige(m, text);
     }).await?;
     let text = if wahl.is_some() && grafik.is_none() { format!("{text}\n\nDie Grafik hat leider nicht geklappt. Sag genauer, was darauf sein soll, zum Beispiel: „Zeichne eine Mindmap zu …“.") } else { text };
     Ok((text, grafik))

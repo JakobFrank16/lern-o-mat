@@ -17,7 +17,7 @@ impl App {
         let m = Arc::new(Innen {
             db: ki.db.clone(), ki, netz: quellen::Netz::neu(netz), post: None,
             pruefer: pruefung::Pruefer::lade(std::path::Path::new("gibt-es-nicht")),
-            daten: ordner.clone(), neues: tokio::sync::Notify::new(), chat: tokio::sync::Notify::new(), bremse: Default::default(), rechnen: tokio::sync::Semaphore::new(2),
+            daten: ordner.clone(), neues: tokio::sync::Notify::new(), chat: tokio::sync::Notify::new(), bremse: Default::default(), zaehler: Default::default(), rechnen: tokio::sync::Semaphore::new(2),
             leerer_hash: String::new(), sicher: true, pause: 20,
         });
         Self { m, ordner }
@@ -155,6 +155,49 @@ async fn raten_wird_gebremst_und_fremde_seiten_abgelehnt() {
     assert_eq!(a.ruf("POST", "/api/anmelden", "", json!({"name": "Kim", "passwort": "passwort2"})).await.0, 429);
     let r = Request::builder().method("POST").uri("/api/abmelden").header("sec-fetch-site", "cross-site").body(Body::empty()).unwrap();
     assert_eq!(wege(a.m.clone()).oneshot(r).await.unwrap().status(), 403);
+}
+
+#[tokio::test]
+async fn gleichzeitiges_raten_umgeht_die_bremse_nicht() {
+    let a = App::neu();
+    a.klasse().await;
+    let versuche = (0..30).map(|_| { let w = wege(a.m.clone()); tokio::spawn(async move {
+        let r = Request::builder().method("POST").uri("/api/anmelden").header("content-type", "application/json").body(Body::from(json!({"name": "Chef", "passwort": "falsch"}).to_string())).unwrap();
+        w.oneshot(r).await.unwrap().status().as_u16()
+    }) }).collect::<Vec<_>>();
+    let mut geprueft = 0;
+    for v in versuche { if v.await.unwrap() == 401 { geprueft += 1; } }
+    assert_eq!(geprueft, 8);
+    assert_eq!(a.sitzung(&"x".repeat(201), "falsch").await, Err(401));
+}
+
+#[tokio::test]
+async fn grosses_nur_bei_bildern_und_schutz_im_kopf() {
+    let a = App::neu();
+    let (admin, kind, ..) = a.klasse().await;
+    let gross = |n: usize| Body::from([&[0xFF, 0xD8, 0xFF][..], &vec![0; n][..]].concat());
+    for w in ["/api/anmelden", "/api/registrieren", "/api/link"] { assert_eq!(a.roh("POST", w, "", gross(20_000), "application/json").await.status(), 413, "{w}"); }
+    assert_eq!(a.roh("POST", "/api/gruppen", &admin, gross(1_100_000), "application/json").await.status(), 413);
+    let (_, c) = a.ruf("POST", "/api/chats", &kind, json!({"zettel": null})).await;
+    assert_eq!(a.roh("POST", &format!("/api/chats/{c}/bild"), &kind, gross(4_000_000), "image/jpeg").await.status(), 200);
+    assert_eq!(a.roh("POST", "/api/themenliste", &admin, gross(4_000_000), "image/jpeg").await.status(), 200);
+    let r = a.roh("GET", "/api/gesund", "", Body::empty(), "").await;
+    assert!(r.headers().contains_key("strict-transport-security"));
+
+    let regeln = inhaltsregeln("<script type=\"module\">abc</script><script src=\"/start.js\" defer></script><p></p><script>\nx</script>");
+    let skripte = regeln.split(';').find(|r| r.contains("script-src")).unwrap();
+    // Prüfsumme von „abc“ aus dem Standard zu SHA-256.
+    assert!(skripte.contains("'sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0='") && skripte.matches("sha256-").count() == 2 && !skripte.contains("unsafe-inline"));
+}
+
+#[tokio::test]
+async fn bilder_gehen_mit_dem_konto() {
+    let a = App::neu();
+    let (admin, kind, ..) = a.klasse().await;
+    let (_, c) = a.ruf("POST", "/api/chats", &kind, json!({"zettel": null})).await;
+    assert_eq!(a.roh("POST", &format!("/api/chats/{c}/bild"), &kind, Body::from(vec![0xFF, 0xD8, 0xFF, 0xE0]), "image/jpeg").await.status(), 200);
+    assert_eq!(a.ruf("DELETE", "/api/konten/2", &admin, json!(null)).await.0, 204);
+    assert_eq!(std::fs::read_dir(a.m.fotos()).unwrap().count(), 0);
 }
 
 #[tokio::test]
@@ -408,9 +451,17 @@ async fn zugang_erst_nach_genehmigung() {
     let (admin, kind, ..) = a.klasse().await;
     for (n, e) in [("Al", "keine-adresse"), ("a@b.de", "a@b.de"), ("X", "x@example.org")] { assert_eq!(a.ruf("POST", "/api/registrieren", "", anfrage(n, e)).await.0, 400, "{n}"); }
     assert_eq!(a.ruf("POST", "/api/registrieren", "", anfrage("Alex", "alex@example.org")).await.0, 204);
-    // Gleiche Antwort bei bekannter Adresse, aber kein zweites Konto.
-    assert_eq!(a.ruf("POST", "/api/registrieren", "", anfrage("Alexa", "ALEX@example.org")).await.0, 204);
-    assert_eq!(a.m.db.zahl("SELECT count(*) FROM nutzer WHERE status = 'wartet'", []).unwrap(), 1);
+    // Bekannte Adresse: Nach außen läuft alles gleich ab, auch beim zweiten Versuch mit dem Namen und beim Anmelden. Nur der Admin sieht es.
+    for (name, email) in [("Alexa", "ALEX@example.org"), ("Robin", "robin@example.org")] {
+        assert_eq!(a.ruf("POST", "/api/registrieren", "", anfrage(name, email)).await.0, 204, "{name}");
+        assert_eq!(a.ruf("POST", "/api/registrieren", "", anfrage(name, "ganz-neu@example.org")).await.0, 409, "{name}: Name vergeben");
+        assert_eq!(a.ruf("POST", "/api/registrieren", "", anfrage("Kim", email)).await.0, 409, "{name}: vergebener Name");
+        assert_eq!(a.sitzung(name, "passwort9").await, Err(403), "{name}");
+        assert_eq!(a.sitzung(email, "passwort9").await, Err(401), "{name}: offene Anfragen meldet nur der Name");
+    }
+    let doppelt: (Option<String>, String) = a.m.db.eins("SELECT email, nachricht FROM nutzer WHERE name = 'Alexa'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().unwrap();
+    assert_eq!(doppelt, (None, "Achtung: alex@example.org gehört schon zu einem anderen Konto. Ich bin in der 10b".into()));
+    a.m.db.tu("DELETE FROM nutzer WHERE name IN ('Alexa', 'Robin')", []).unwrap();
     assert_eq!(a.ruf("POST", "/api/registrieren", "", anfrage("kim", "neu@example.org")).await.0, 409);
     assert_eq!(a.sitzung("Alex", "passwort9").await, Err(403), "noch nicht freigeschaltet");
     assert_eq!(a.sitzung("Alex", "falsch").await, Err(401));
@@ -671,6 +722,69 @@ async fn viele_chatten_gleichzeitig() {
         let w = format!("/api/chats/{c}/letzte");
         bis("alle Antworten", || async { a.ruf("GET", &w, s, json!(null)).await.1["stand"] == json!("fertig") }).await;
         assert_eq!(a.ruf("GET", &w, s, json!(null)).await.1["text"], json!(format!("Echo {i}")), "jede Person bekommt ihre Antwort");
+    }
+}
+
+#[tokio::test]
+async fn antwort_landet_nie_in_einem_fremden_gespraech() {
+    // Die KI hält jede Antwort zurück, bis der Test sie freigibt.
+    let (gefragt, frei) = (Arc::new(tokio::sync::Semaphore::new(0)), Arc::new(tokio::sync::Semaphore::new(0)));
+    let (g, f) = (gefragt.clone(), frei.clone());
+    let app = Router::new().route("/v1/chat/completions", post(move |Json(v): Json<Value>| { let (g, f) = (g.clone(), f.clone()); async move {
+        g.add_permits(1);
+        f.acquire().await.unwrap().forget();
+        let teil = json!({"choices": [{"delta": {"content": if v["messages"].to_string().contains("Kims Geheimnis") { "Zu Kims Geheimnis" } else { "Für den Chef" }}}]});
+        ([(header::CONTENT_TYPE, "text/event-stream")], format!("data: {teil}\n\ndata: [DONE]\n\n"))
+    } }));
+    let a = App::mit(cloud(&anbieter::tests::server(app).await), None);
+    let (admin, kind, ..) = a.klasse().await;
+    tokio::spawn(chat::arbeite(a.m.clone()));
+    let frage = |s: String, text: &'static str| { let a = &a; async move {
+        let (_, c) = a.ruf("POST", "/api/chats", &s, json!({"zettel": null})).await;
+        assert_eq!(a.ruf("POST", &format!("/api/chats/{c}"), &s, json!({"text": text, "bilder": []})).await.0, 204);
+        c
+    } };
+    let c = frage(kind.clone(), "Kims Geheimnis").await;
+    gefragt.acquire().await.unwrap().forget();
+    a.ruf("DELETE", &format!("/api/chats/{c}"), &kind, json!(null)).await;
+    let c2 = frage(admin.clone(), "Hallo").await;
+    assert_eq!(c, c2, "die Nummer wird neu vergeben, sonst prüft der Test nichts");
+    gefragt.acquire().await.unwrap().forget();
+    // Der Zeitpunkt darf nicht der einzige Unterschied sein: Beide Fragen fallen oft in dieselbe Sekunde.
+    frei.add_permits(1);
+    let w = format!("/api/chats/{c2}/letzte");
+    for _ in 0..25 {
+        assert!(!a.ruf("GET", &w, &admin, json!(null)).await.1["text"].as_str().unwrap().contains("Kim"));
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    frei.add_permits(1);
+    bis("eigene Antwort", || async { a.ruf("GET", &w, &admin, json!(null)).await.1["text"] == json!("Für den Chef") }).await;
+}
+
+#[tokio::test]
+async fn loeschen_gibt_keine_neuen_fragen() {
+    let a = App::neu();
+    let (admin, kind, ..) = a.klasse().await;
+    let frage = |s: String| { let a = &a; async move {
+        let (_, c) = a.ruf("POST", "/api/chats", &s, json!({"zettel": null})).await;
+        let r = a.ruf("POST", &format!("/api/chats/{c}"), &s, json!({"text": "Hilf mir", "bilder": []})).await.0;
+        a.ruf("DELETE", &format!("/api/chats/{c}"), &s, json!(null)).await;
+        r
+    } };
+    for _ in 0..6 { assert_eq!(frage(kind.clone()).await, 204); }
+    assert_eq!(frage(kind.clone()).await, 429);
+    for _ in 0..8 { assert_eq!(frage(admin.clone()).await, 204, "der Admin hat keine Grenze"); }
+
+    // Auch Bewertungen kosten: 20 am Tag, danach bleibt die Arbeit ohne Rückmeldung, aber abgegeben.
+    let b = App::mit(cloud("http://127.0.0.1:9"), None);
+    let (admin, kind, z, p) = b.klasse().await;
+    b.ruf("PUT", &format!("/api/zettel/{z}/freigabe"), &admin, json!({"freigegeben": true})).await;
+    for i in 0..21 {
+        let (_, x) = b.ruf("POST", &format!("/api/probearbeiten/{p}/start"), &kind, json!(null)).await;
+        let w = format!("/api/bearbeitungen/{}", x["id"]);
+        let (_, x) = b.ruf("POST", &format!("{w}/abgeben"), &kind, json!(null)).await;
+        assert_eq!((&x["abgegeben"], &x["korrektur"]), (&json!(true), &json!(if i < 20 { "wartet" } else { "keine" })), "{i}");
+        if i == 20 { assert_eq!(b.ruf("POST", &format!("{w}/korrektur"), &kind, json!(null)).await.0, 429); }
     }
 }
 

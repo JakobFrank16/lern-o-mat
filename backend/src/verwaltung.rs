@@ -34,8 +34,11 @@ pub async fn registrieren(State(m): State<Mitte>, Json(a): Json<Registrierung>) 
         return Err(Fehler(StatusCode::TOO_MANY_REQUESTS, "Gerade gibt es zu viele Anfragen. Versuche es später noch einmal.".into()));
     }
     let hash = passwort_hash(&m, a.passwort).await?;
-    // Gibt es die Adresse schon, sieht die Antwort genauso aus: Sonst ließe sich herausfinden, wer ein Konto hat.
-    if m.db.zahl("SELECT count(*) FROM nutzer WHERE email = ? COLLATE NOCASE", [&email])? > 0 { return OK; }
+    // Gibt es die Adresse schon, läuft alles genauso ab, auch der Name ist danach vergeben: Sonst ließe sich herausfinden, wer ein Konto hat.
+    // Die Anfrage bekommt dann keine Adresse, und nur der Admin erfährt, warum.
+    let (email, nachricht) = if m.db.zahl("SELECT count(*) FROM nutzer WHERE email = ? COLLATE NOCASE", [&email])? > 0 {
+        (None, format!("Achtung: {email} gehört schon zu einem anderen Konto. {nachricht}").trim().to_string())
+    } else { (Some(email), nachricht) };
     doppelt(m.db.tu("INSERT INTO nutzer (name, passwort, admin, seit, status, email, nachricht, profil) VALUES (?, ?, 0, ?, 'wartet', ?, ?, ?)",
         params![name, hash, jetzt(), email, nachricht, als_json(&profil)]), "Diesen Namen gibt es schon. Nimm einen anderen.")?;
     if let Some(p) = &m.post { p.an_admin("Neue Zugangsanfrage", &format!("{name} möchte Zugang zum Lern-O-Mat. In der App unter Profil, Verwaltung kannst du die Anfrage annehmen oder ablehnen.")); }

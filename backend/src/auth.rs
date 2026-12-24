@@ -26,22 +26,41 @@ fn fingerabdruck(s: &str) -> String {
 }
 
 /// Bremst Raten von Passwörtern: nach 8 Fehlversuchen je Name 5 Minuten Pause.
+/// Gezählt wird vor dem Prüfen, sonst kämen viele gleichzeitige Versuche alle durch.
 #[derive(Default)]
 pub struct Bremse(Mutex<HashMap<String, (u32, i64)>>);
 
 impl Bremse {
-    fn erlaubt(&self, name: &str) -> bool {
+    fn versuch(&self, name: &str) -> bool {
         let mut m = self.0.lock().unwrap();
         m.retain(|_, v| v.1 > jetzt() - 300);
-        m.get(name).is_none_or(|v| v.0 < 8)
-    }
-    fn fehlversuch(&self, name: &str) {
-        let mut m = self.0.lock().unwrap();
+        // Erfundene Namen dürfen den Speicher nicht füllen; wer schon gesperrt ist, bleibt es.
+        if m.len() >= 10_000 { m.retain(|_, v| v.0 >= 8); }
         let e = m.entry(name.into()).or_insert((0, 0));
+        if e.0 >= 8 { return false; }
         *e = (e.0 + 1, jetzt());
+        true
     }
     fn gut(&self, name: &str) {
         self.0.lock().unwrap().remove(name);
+    }
+}
+
+/// Zählt je Person, wie oft sie die KI beschäftigt. Nur Zeitpunkte und nur im Speicher.
+/// Die Datenbank allein reicht nicht: Wer Gespräche löscht, hätte sonst wieder freie Fragen.
+#[derive(Default)]
+pub struct Zaehler(Mutex<HashMap<(i64, &'static str), Vec<i64>>>);
+
+impl Zaehler {
+    /// Zählt einmal mit. `grenzen`: Sekunden und wie oft darin. Ist eine erreicht, zählt nichts, und ihre Sekunden kommen zurück.
+    pub fn nimm(&self, nutzer: i64, was: &'static str, grenzen: &[(i64, usize)]) -> Result<(), i64> {
+        let mut m = self.0.lock().unwrap();
+        let v = m.entry((nutzer, was)).or_default();
+        let t = jetzt();
+        v.retain(|x| *x > t - TAG);
+        if let Some(g) = grenzen.iter().find(|(dauer, zahl)| v.iter().filter(|x| **x > t - dauer).count() >= *zahl) { return Err(g.0); }
+        v.push(t);
+        Ok(())
     }
 }
 
@@ -100,8 +119,11 @@ pub async fn ich(n: Nutzer) -> Json<Ich> {
 }
 
 pub async fn anmelden(State(m): State<Mitte>, Json(a): Json<Anmeldung>) -> R<impl IntoResponse> {
+    let falsch = || Fehler(StatusCode::UNAUTHORIZED, "Name oder Passwort stimmt nicht.".into());
     let name = a.name.trim().to_lowercase();
-    if !m.bremse.erlaubt(&name) {
+    // Länger ist kein Name, keine Adresse und kein Passwort.
+    if name.len() > 200 || a.passwort.len() > 200 { return Err(falsch()); }
+    if !m.bremse.versuch(&name) {
         return Err(Fehler(StatusCode::TOO_MANY_REQUESTS, "Zu viele Versuche. Warte 5 Minuten.".into()));
     }
     let gefunden = m.db.eins("SELECT id, name, admin, passwort, status FROM nutzer WHERE name = ?1 OR email = ?1 COLLATE NOCASE ORDER BY name = ?1 DESC LIMIT 1", [a.name.trim()],
@@ -109,10 +131,9 @@ pub async fn anmelden(State(m): State<Mitte>, Json(a): Json<Anmeldung>) -> R<imp
     // Auch bei unbekanntem Namen rechnen, damit die Dauer nichts verrät.
     let (ich, hash) = gefunden.map_or_else(|| (None, m.leerer_hash.clone()), |(i, h)| (Some(i), h));
     let stimmt = passwort_stimmt(&m, a.passwort, hash).await;
-    let Some((ich, status)) = ich.filter(|_| stimmt) else {
-        m.bremse.fehlversuch(&name);
-        return Err(Fehler(StatusCode::UNAUTHORIZED, "Name oder Passwort stimmt nicht.".into()));
-    };
+    let Some((ich, status)) = ich.filter(|_| stimmt) else { return Err(falsch()); };
+    // Offene Anfragen meldet nur der Name: Mit der Adresse ließe sich sonst prüfen, ob sie vorher schon bekannt war.
+    if status == "wartet" && name.contains('@') { return Err(falsch()); }
     m.bremse.gut(&name);
     // Erst mit richtigem Passwort: So verrät die Meldung niemandem etwas über fremde Konten.
     match status.as_str() {
@@ -272,9 +293,11 @@ pub async fn konten(State(m): State<Mitte>, _: Admin) -> R<Json<Vec<Konto>>> {
 }
 
 pub async fn konto_loeschen(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> R<StatusCode> {
+    let bilder = crate::chat::bilder_von(&m, id)?;
     if m.db.tu("DELETE FROM nutzer WHERE id = ? AND NOT admin", [id])? == 0 {
         return Err(Fehler::eingabe("Dieses Konto lässt sich nicht löschen."));
     }
+    for b in bilder { let _ = std::fs::remove_file(b); }
     Ok(StatusCode::NO_CONTENT)
 }
 

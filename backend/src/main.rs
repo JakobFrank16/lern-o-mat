@@ -22,7 +22,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use std::path::PathBuf;
-use std::sync::Arc;
+use base64::Engine;
+use sha2::Digest;
+use std::sync::{Arc, LazyLock};
 
 pub struct Innen {
     pub db: Arc<db::Db>,
@@ -37,6 +39,7 @@ pub struct Innen {
     /// Weckt den Chat.
     pub chat: tokio::sync::Notify,
     pub bremse: auth::Bremse,
+    pub zaehler: auth::Zaehler,
     pub rechnen: tokio::sync::Semaphore,
     pub leerer_hash: String,
     /// Cookies nur über HTTPS.
@@ -87,8 +90,19 @@ async fn seite(uri: Uri) -> Response {
     ([(header::CONTENT_TYPE, datei.metadata.mimetype().to_string()), (header::CACHE_CONTROL, puffer.to_string())], datei.data).into_response()
 }
 
+/// Erlaubt an Skripten nur eigene Dateien und das eine eingebettete, das Trunk zum Starten in die Seite schreibt, erkannt an seiner Prüfsumme.
+fn inhaltsregeln(index: &str) -> String {
+    let skript = regex::Regex::new(r"(?s)<script(?:\s[^>]*)?>(.*?)</script>").unwrap();
+    let summen: String = skript.captures_iter(index).filter(|c| !c[1].trim().is_empty()).map(|c| format!(" 'sha256-{}'", base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(c[1].as_bytes())))).collect();
+    format!("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'{summen}; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+}
+static REGELN: LazyLock<HeaderValue> = LazyLock::new(|| {
+    let index = Seiten::get("index.html").map(|d| String::from_utf8_lossy(&d.data).into_owned()).unwrap_or_default();
+    HeaderValue::from_str(&inhaltsregeln(&index)).expect("nur ASCII")
+});
+
 /// Ändernde Anfragen nur von der eigenen Seite; dazu Schutz-Kopfzeilen.
-async fn schutz(anfrage: Request, weiter: Next) -> Response {
+async fn schutz(State(m): State<Mitte>, anfrage: Request, weiter: Next) -> Response {
     let fremd = !matches!(*anfrage.method(), Method::GET | Method::HEAD)
         && anfrage.headers().get("sec-fetch-site").is_some_and(|v| v != "same-origin" && v != "none");
     if fremd { return Fehler(StatusCode::FORBIDDEN, "Anfrage von fremder Seite.".into()).into_response(); }
@@ -97,18 +111,27 @@ async fn schutz(anfrage: Request, weiter: Next) -> Response {
     let h = r.headers_mut();
     h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
     h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
-    h.insert("content-security-policy", HeaderValue::from_static("default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"));
+    h.insert("content-security-policy", REGELN.clone());
+    // Ein Jahr lang nur noch verschlüsselt, auch wenn jemand die Adresse ohne https eintippt.
+    if m.sicher { h.insert(header::STRICT_TRANSPORT_SECURITY, HeaderValue::from_static("max-age=31536000")); }
     if api { h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store")); }
     r
 }
 
+/// Ohne Anmeldung nimmt der Server nur Kleines an, Großes nur, wo Bilder ankommen. Sonst füllen ein paar Anfragen den Speicher.
+const KLEIN: usize = 16_000;
+const NORMAL: usize = 1_000_000;
+const BILD: usize = 6_000_000;
+
 pub fn wege(m: Mitte) -> Router {
+    let bild = || DefaultBodyLimit::max(BILD);
+    let klein = || DefaultBodyLimit::max(KLEIN);
     Router::new()
         .route("/api/gesund", get(|| async { "ok" }))
         .route("/api/ich", get(auth::ich))
-        .route("/api/anmelden", post(auth::anmelden))
+        .route("/api/anmelden", post(auth::anmelden).layer(klein()))
         .route("/api/abmelden", post(auth::abmelden))
-        .route("/api/link", post(auth::link_nutzen))
+        .route("/api/link", post(auth::link_nutzen).layer(klein()))
         .route("/api/link/{token}", get(auth::link_info).post(auth::link_dazu))
         .route("/api/einladungen", get(auth::einladungen).post(auth::einladen))
         .route("/api/einladungen/{id}", delete(auth::einladung_sperren).put(auth::einladung_zettel))
@@ -117,7 +140,7 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/konten/{id}/passwort", post(auth::passwort_link))
         .route("/api/konten/{id}/anfrage", post(verwaltung::entscheide))
         .route("/api/konten/{id}/gesperrt", put(verwaltung::sperre))
-        .route("/api/registrieren", post(verwaltung::registrieren))
+        .route("/api/registrieren", post(verwaltung::registrieren).layer(klein()))
         .route("/api/profil", get(verwaltung::profil).put(verwaltung::profil_setzen))
         .route("/api/gruppen", get(verwaltung::gruppen).post(verwaltung::gruppe_neu))
         .route("/api/gruppen/{id}", put(verwaltung::gruppe_umbenennen).delete(verwaltung::gruppe_weg))
@@ -129,12 +152,12 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/ki/hinweis", get(api::ki_hinweis))
         .route("/api/vorhaben", get(api::vorhaben_liste).post(api::vorhaben_neu))
         .route("/api/vorhaben/{id}", get(api::vorhaben_eins).delete(api::vorhaben_weg))
-        .route("/api/vorhaben/{id}/foto", post(api::foto))
+        .route("/api/vorhaben/{id}/foto", post(api::foto).layer(bild()))
         .route("/api/vorhaben/{id}/hochgeladen", post(api::hochgeladen))
         .route("/api/vorhaben/{id}/geprueft", post(api::geprueft))
         .route("/api/vorhaben/{id}/themen", post(api::themen_fertig))
         .route("/api/vorhaben/{id}/nochmal", post(api::nochmal))
-        .route("/api/themenliste", post(api::themenliste))
+        .route("/api/themenliste", post(api::themenliste).layer(bild()))
         .route("/api/themenliste/{id}", get(api::themenliste_stand))
         .route("/api/seiten", get(api::seiten))
         .route("/api/seiten/{id}", put(api::seite_aendern).delete(api::seite_weg))
@@ -168,12 +191,12 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/chats", get(chat::liste).post(chat::neu))
         .route("/api/chats/{id}", get(chat::eins).post(chat::sende).delete(chat::weg))
         .route("/api/chats/{id}/letzte", get(chat::letzte))
-        .route("/api/chats/{id}/bild", post(chat::bild))
+        .route("/api/chats/{id}/bild", post(chat::bild).layer(bild()))
         .route("/api/chatbild/{id}", get(chat::bild_zeigen))
         .route("/api/{*rest}", get(|State(_): State<Mitte>| async { Fehler::fehlt() }))
         .fallback(get(seite))
-        .layer(DefaultBodyLimit::max(6_000_000))
-        .layer(middleware::from_fn(schutz))
+        .layer(DefaultBodyLimit::max(NORMAL))
+        .layer(middleware::from_fn_with_state(m.clone(), schutz))
         .layer(tower_http::compression::CompressionLayer::new())
         .with_state(m)
 }
@@ -216,6 +239,7 @@ async fn main() {
         neues: tokio::sync::Notify::new(),
         chat: tokio::sync::Notify::new(),
         bremse: Default::default(),
+        zaehler: Default::default(),
         rechnen: tokio::sync::Semaphore::new(2),
         leerer_hash: "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
         sicher: umgebung("COOKIE_SICHER", "0") == "1",
