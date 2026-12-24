@@ -1,5 +1,5 @@
 .PHONY: hilfe dev frontend binary-local starten test pruefen woerterbuch ki-start ki-stop ki-status sauber \
-        binary deploy deploy-init deploy-upload deploy-check deploy-rollback deploy-status deploy-logs deploy-restart \
+        binary deploy deploy-init deploy-upload deploy-dienst deploy-check deploy-rollback deploy-status deploy-logs deploy-restart \
         ki-server-binary ki-server-deploy ki-server-status ki-server-logs ki-verbinden
 
 # rustup aus Homebrew liegt nicht im PATH, die eigene Rust-Fassung von Homebrew kann kein WebAssembly.
@@ -77,11 +77,10 @@ sauber:
 	rm -rf target frontend/dist dist
 
 # vServer: ein Programm unter systemd hinter Traefik, siehe deploy/README.md.
-# Der Port muss zu lern-o-mat.service und traefik-lern-o-mat.yml passen.
+# Der Port 3008 steht in lern-o-mat.service, traefik-lern-o-mat.yml und lern-o-mat-deploy.
 DEPLOY_HOST  ?= vServer
 DEPLOY_DIR   := /opt/lern-o-mat
 TRAEFIK_DIR  := /etc/traefik
-SERVICE_PORT := 3008
 APP_URL      := https://lern-o-mat.apps.diefranks.eu
 LINUX        := x86_64-unknown-linux-gnu
 
@@ -98,36 +97,46 @@ deploy-init:
 deploy: binary woerterbuch
 	@$(MAKE) --no-print-directory deploy-upload
 
+# Beschränkte Schlüssel dürfen auf dem Server nur lern-o-mat-deploy ausführen (deploy/README.md)
+# und bekommen für alles andere den Code 2. Dienst und Route bringt deshalb nur ein voller Zugang mit.
 deploy-upload:
-	scp -q dist/lern-o-mat-linux-x64 $(DEPLOY_HOST):$(DEPLOY_DIR)/lern-o-mat.new
-	scp -q woerterbuch/*.aff woerterbuch/*.dic $(DEPLOY_HOST):$(DEPLOY_DIR)/woerterbuch/
-	scp -q deploy/lern-o-mat/lern-o-mat.service $(DEPLOY_HOST):/etc/systemd/system/lern-o-mat.service
-	ssh $(DEPLOY_HOST) 'set -e; cd $(DEPLOY_DIR); chmod 755 lern-o-mat.new; chmod 644 woerterbuch/*; \
-		if [ -f lern-o-mat ]; then mv -f lern-o-mat lern-o-mat.prev; fi; mv lern-o-mat.new lern-o-mat; \
-		systemctl daemon-reload; systemctl enable --quiet lern-o-mat; systemctl restart lern-o-mat'
-	scp -q deploy/lern-o-mat/traefik-lern-o-mat.yml $(DEPLOY_HOST):$(TRAEFIK_DIR)/dynamic/lern-o-mat.yml
+	@ssh $(DEPLOY_HOST) 'test -w /etc/systemd/system' 2>/dev/null; code=$$?; \
+		if [ $$code = 0 ]; then $(MAKE) --no-print-directory deploy-dienst; \
+		elif [ $$code = 2 ]; then echo "Beschränkter Zugang: Dienst und Route bleiben, wie sie sind"; \
+		else echo "Keine Verbindung zu $(DEPLOY_HOST), prüfen mit: ssh $(DEPLOY_HOST) status"; exit 1; fi
+	ssh $(DEPLOY_HOST) 'lern-o-mat-deploy ablegen programm' < dist/lern-o-mat-linux-x64
+	@set -e; for f in de.aff de.dic fr.aff fr.dic en.aff en.dic; do \
+		ssh $(DEPLOY_HOST) "lern-o-mat-deploy ablegen $$f" < woerterbuch/$$f; done
+	ssh $(DEPLOY_HOST) 'lern-o-mat-deploy aktivieren'
 	@$(MAKE) --no-print-directory deploy-check
 
+# Nur mit vollem Zugang: Deploy-Skript, systemd-Dienst und Traefik-Route.
+deploy-dienst:
+	scp -q deploy/lern-o-mat/lern-o-mat-deploy $(DEPLOY_HOST):/usr/local/sbin/lern-o-mat-deploy.new
+	scp -q deploy/lern-o-mat/lern-o-mat.service $(DEPLOY_HOST):/etc/systemd/system/lern-o-mat.service
+	ssh $(DEPLOY_HOST) 'set -e; cd /usr/local/sbin; chmod 755 lern-o-mat-deploy.new; mv lern-o-mat-deploy.new lern-o-mat-deploy; \
+		systemctl daemon-reload; systemctl enable --quiet lern-o-mat'
+	scp -q deploy/lern-o-mat/traefik-lern-o-mat.yml $(DEPLOY_HOST):$(TRAEFIK_DIR)/dynamic/lern-o-mat.yml
+
 deploy-check:
-	@ssh $(DEPLOY_HOST) 'for i in $$(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:$(SERVICE_PORT)/api/gesund && exit 0; sleep 0.5; done; exit 1' \
+	@ssh $(DEPLOY_HOST) 'lern-o-mat-deploy gesund' \
 		|| { echo "Der Dienst antwortet nicht, siehe make deploy-logs"; exit 1; }
 	@for i in $$(seq 1 20); do curl -sf -o /dev/null $(APP_URL)/manifest.webmanifest && exit 0; sleep 1; done; \
 		echo "$(APP_URL) antwortet nicht über Traefik"; exit 1
 	@echo "läuft: $(APP_URL)"
 
 deploy-rollback:
-	ssh $(DEPLOY_HOST) 'set -e; cd $(DEPLOY_DIR); test -f lern-o-mat.prev || { echo "Es gibt keine vorige Fassung"; exit 1; }; \
-		mv lern-o-mat lern-o-mat.tmp; mv lern-o-mat.prev lern-o-mat; mv lern-o-mat.tmp lern-o-mat.prev; systemctl restart lern-o-mat'
+	ssh $(DEPLOY_HOST) 'lern-o-mat-deploy zurueck'
 	@$(MAKE) --no-print-directory deploy-check
 
 deploy-status:
-	ssh $(DEPLOY_HOST) 'systemctl status lern-o-mat --no-pager -n 0; free -m; df -h /'
+	ssh $(DEPLOY_HOST) 'lern-o-mat-deploy status'
 
 deploy-logs:
-	ssh -t $(DEPLOY_HOST) 'journalctl -u lern-o-mat -f -n 100'
+	ssh -t $(DEPLOY_HOST) 'lern-o-mat-deploy protokoll'
 
 deploy-restart:
-	ssh $(DEPLOY_HOST) 'systemctl restart lern-o-mat'
+	ssh $(DEPLOY_HOST) 'lern-o-mat-deploy neustart'
 	@$(MAKE) --no-print-directory deploy-check
 
 # ai-connector auf dem vServer: vermittelt zum KI-Rechner zu Hause.

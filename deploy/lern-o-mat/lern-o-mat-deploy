@@ -1,0 +1,50 @@
+#!/bin/bash
+# Liegt auf dem vServer unter /usr/local/sbin/lern-o-mat-deploy (make deploy-dienst).
+# Beschränkte SSH-Schlüssel dürfen nur dieses Skript ausführen, siehe deploy/README.md.
+# Es läuft als root, deshalb: nur feste Befehle und feste Dateinamen, nie ein Pager
+# (daraus käme man in eine root-Shell).
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 022
+cd /opt/lern-o-mat
+
+# Über den erzwungenen SSH-Befehl kommt der eigene Name als erstes Wort mit.
+if [ "${1:-}" = lern-o-mat-deploy ]; then shift; fi
+
+case "$*" in
+  "ablegen programm")
+    cat > lern-o-mat.new ;;
+  "ablegen de.aff"|"ablegen de.dic"|"ablegen fr.aff"|"ablegen fr.dic"|"ablegen en.aff"|"ablegen en.dic")
+    cat > "woerterbuch/$2.new"
+    chmod 644 "woerterbuch/$2.new"
+    mv -f "woerterbuch/$2.new" "woerterbuch/$2" ;;
+  aktivieren)
+    test -s lern-o-mat.new || { echo "Es wurde kein Programm hochgeladen" >&2; exit 1; }
+    chmod 755 lern-o-mat.new
+    if [ -f lern-o-mat ]; then mv -f lern-o-mat lern-o-mat.prev; fi
+    mv lern-o-mat.new lern-o-mat
+    systemctl restart lern-o-mat ;;
+  zurueck)
+    test -f lern-o-mat.prev || { echo "Es gibt keine vorige Fassung" >&2; exit 1; }
+    mv lern-o-mat lern-o-mat.tmp
+    mv lern-o-mat.prev lern-o-mat
+    mv lern-o-mat.tmp lern-o-mat.prev
+    systemctl restart lern-o-mat ;;
+  neustart)
+    systemctl restart lern-o-mat ;;
+  gesund)
+    for _ in $(seq 1 30); do
+      if curl -sf -o /dev/null http://127.0.0.1:3008/api/gesund; then exit 0; fi
+      sleep 0.5
+    done
+    exit 1 ;;
+  status)
+    systemctl status lern-o-mat --no-pager -n 0
+    free -m
+    df -h / ;;
+  protokoll)
+    exec journalctl -u lern-o-mat --no-pager -f -n 100 ;;
+  *)
+    echo "Erlaubt: ablegen <datei>, aktivieren, zurueck, neustart, gesund, status, protokoll" >&2
+    exit 2 ;;
+esac
