@@ -84,17 +84,18 @@ async fn seite(uri: Uri) -> Response {
         None if pfad.contains('.') => return StatusCode::NOT_FOUND.into_response(),
         None => match Seiten::get("index.html") { Some(d) => ("index.html", d), None => return (StatusCode::NOT_FOUND, "Frontend fehlt: make frontend").into_response() },
     };
-    // Dateien mit Prüfsumme im Namen ändern sich nie, alles andere wird jedes Mal geprüft.
-    let fest = name.starts_with("frontend-") || name.starts_with("stil-");
+    // Dateien mit Prüfsumme oder Fassung im Namen ändern sich nie, alles andere wird jedes Mal geprüft.
+    let fest = name.starts_with("frontend-") || name.starts_with("stil-") || name.starts_with("geraet-ki/");
     let puffer = if fest { "public, max-age=31536000, immutable" } else { "no-cache" };
     ([(header::CONTENT_TYPE, datei.metadata.mimetype().to_string()), (header::CACHE_CONTROL, puffer.to_string())], datei.data).into_response()
 }
 
+/// Verbindungen gehen nur zum eigenen Server und zu Hugging Face, wo die Modelldateien der KI auf dem Gerät liegen (geraet-ki.js).
 /// Erlaubt an Skripten nur eigene Dateien und das eine eingebettete, das Trunk zum Starten in die Seite schreibt, erkannt an seiner Prüfsumme.
 fn inhaltsregeln(index: &str) -> String {
     let skript = regex::Regex::new(r"(?s)<script(?:\s[^>]*)?>(.*?)</script>").unwrap();
     let summen: String = skript.captures_iter(index).filter(|c| !c[1].trim().is_empty()).map(|c| format!(" 'sha256-{}'", base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(c[1].as_bytes())))).collect();
-    format!("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'{summen}; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    format!("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'{summen}; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' https://huggingface.co https://*.hf.co; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 }
 static REGELN: LazyLock<HeaderValue> = LazyLock::new(|| {
     let index = Seiten::get("index.html").map(|d| String::from_utf8_lossy(&d.data).into_owned()).unwrap_or_default();
@@ -191,6 +192,8 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/chats", get(chat::liste).post(chat::neu))
         .route("/api/chats/{id}", get(chat::eins).post(chat::sende).delete(chat::weg))
         .route("/api/chats/{id}/letzte", get(chat::letzte))
+        .route("/api/chats/{id}/stoff", get(chat::stoff))
+        .route("/api/chats/{id}/einfuegen", post(chat::einfuegen))
         .route("/api/chats/{id}/bild", post(chat::bild).layer(bild()))
         .route("/api/chatbild/{id}", get(chat::bild_zeigen))
         .route("/api/{*rest}", get(|State(_): State<Mitte>| async { Fehler::fehlt() }))

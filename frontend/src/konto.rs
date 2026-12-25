@@ -198,7 +198,7 @@ pub fn Sicher(text: &'static str, #[prop(default = "Wirklich?")] frage: &'static
 pub fn Verwaltung(admin: bool) -> impl IntoView {
     let wer = expect_context::<Wer>().0;
     let stil = expect_context::<crate::glas::Stil>();
-    let abmelden = move |_| spawn_local(async move { let _ = sende::<()>("POST", "/api/abmelden", &()).await; wer.set(None); gehe("/"); });
+    let abmelden = move |_| spawn_local(async move { let _ = sende::<()>("POST", "/api/abmelden", &()).await; crate::chat::vergiss_offene_frage(); wer.set(None); gehe("/"); });
     view! {
         <div class="zettel">
             <h1>"Profil"</h1>

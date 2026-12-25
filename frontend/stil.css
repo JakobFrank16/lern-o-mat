@@ -188,3 +188,4 @@ div:has(+.schreiben){scroll-margin-bottom:9rem}
 .eintrag{border-top:1px solid var(--line);padding:10px 0}.eintrag .leiste{gap:8px;justify-content:flex-start}
 .bereiche .knopf{width:auto;margin:0}.feld>span{display:block;margin-bottom:6px}.feld>:not(span){font-weight:400!important}
 details.zettel>summary{font-size:1.1rem}.quellen li{margin:8px 0;overflow-wrap:anywhere}
+.schreiben .leiste button.alt{margin-left:0}.eigene{padding:8px 14px 10px;margin:6px 0;border-radius:20px;background:var(--karte)}.eigene p{margin:4px 0}.eigene .leise{font-size:.85rem;line-height:1.35}.eigene progress{width:100%}.eigene .stellen{max-height:30vh;overflow:auto}.eigene summary{cursor:pointer;padding:10px 0;font-size:.95rem}.schreiben .eigene textarea{field-sizing:fixed;height:5.4rem;font-size:.9rem;padding:8px 12px}.dienste{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.dienste>*{margin:0!important}

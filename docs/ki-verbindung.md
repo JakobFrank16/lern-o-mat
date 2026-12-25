@@ -19,7 +19,29 @@ Der Schlüssel steht nur auf dem Server, siehe [deploy/README.md](../deploy/READ
 
 - Kosten: Mistral rechnet nach Token ab. Preise ändern sich, vorher auf https://mistral.ai/pricing nachsehen und dort zusätzlich ein Ausgabenlimit setzen. Die Tagesgrenze der App begrenzt nur Token.
 - Training: Im kostenlosen Tarif darf Mistral Eingaben zum Training nutzen. In den Einstellungen abschalten.
+- Vertrag: Die Schnittstelle ist in der EU nur für Geschäftskunden gedacht, nicht für Privatpersonen ([Regeln](https://legal.mistral.ai/terms/eu-consumers-terms-of-service), Stand 25.12.2026).
 - Alter: Mistral verlangt ein Mindestalter und bei Minderjährigen die Zustimmung der Eltern. Wer die App für Mitschüler betreibt, muss sie einholen und mit Mistral einen Vertrag zur Auftragsverarbeitung schließen.
+
+## KI im Browser
+
+Der Knopf „Ohne PC“ im Chat startet am PC oder Laptop eine kleine KI im Browser ([`geraet-ki.js`](../frontend/oeffentlich/geraet-ki.js), Regeln in `gemeinsam/src/geraet.rs`).
+
+- WebLLM 0.2.89 und Qwen3.5-2B stehen unter Apache 2.0. `make geraet-ki` lädt Bibliothek und Rechenprogramm mit Prüfsumme, ausgeliefert werden sie vom eigenen Server. Die Modelldateien (1,1 GB) lädt der Browser einmal von Hugging Face. Dort sieht man die IP-Adresse, aber keine Fragen.
+- Nötig sind Chrome oder Edge mit WebGPU und mindestens 8 GB Arbeitsspeicher.
+- Test am 25.12.2026 mit 17 Fragen zu zwei erfundenen Lernzetteln: Qwen3.5-2B antwortete brauchbar, alle vier Fangfragen fing die Prüfung ab. Einzelne Antworten sind trotzdem schief.
+- Durchgefallen: Qwen3.5-0.8B, Gemma 3 1B, Llama 3.2 1B und Qwen2.5-1.5B erfinden zu viel. Deshalb gibt es am Handy keine KI, sondern nur die passenden Stellen. Vor einem Wechsel des Modells wieder mit Fangfragen testen.
+
+## Eigene Konten der Mitschüler
+
+Unter „Ohne PC“ lässt sich die Frage samt Lernzettel auch kopieren und in Gemini, ChatGPT oder Mistral einfügen. Die Antwort kopiert man dort und fügt sie im Chat ein. Konten direkt zu verbinden, scheidet aus (Stand 25.12.2026):
+
+| Dienst | Warum nicht |
+|---|---|
+| Gemini API | erst ab 18, auch keine Apps, die Jüngere wahrscheinlich nutzen ([Regeln](https://aistudio.google.com/docs/terms)), bei Google Cloud ebenso ([Regeln](https://cloud.google.com/terms/service-terms)) |
+| Mistral mit eigenem Schlüssel | Schnittstelle in der EU nur für Geschäftskunden ([Regeln](https://legal.mistral.ai/terms/eu-consumers-terms-of-service)), im kostenlosen Tarif gesperrt ([Doku](https://docs.mistral.ai/admin/billing-usage/usage-limits)) |
+| Mit ChatGPT anmelden | nur mit Abo, für Apps auf einem Server nur auf Anfrage ([Doku](https://developers.openai.com/siwc/token-sharing-open-source)) |
+| OpenRouter | erst ab 18 ([Regeln](https://openrouter.ai/terms)) |
+| Hugging Face | ab 13, aber ohne kostenloses Guthaben ([Preise](https://huggingface.co/docs/inference-providers/pricing)) |
 
 ## Eigener KI-Rechner
 

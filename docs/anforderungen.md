@@ -75,6 +75,12 @@ Eindeutige Fälle werden berichtigt und sichtbar gekennzeichnet, unklare dem Adm
 - Die KI kennt Bundesland, Schulart, Klasse und Thema aus dem Profil, nie Name oder E-Mail. Die Chatseite sagt, welcher Dienst antwortet. Bilder lassen sich aufnehmen, auswählen oder einfügen (höchstens 4 je Nachricht).
 - Gespräche sieht nur die Person selbst, auch der Admin nicht. Bilder werden nach 24 Stunden gelöscht.
 - Mitschüler: höchstens 6 Fragen in der Minute und 40 in 24 Stunden, auch wenn sie Gespräche löschen. Dazu höchstens 20 bewertete Probearbeiten in 24 Stunden. Ist der KI-Rechner aus, wartet die Frage.
+- **Ohne PC:** Ein Knopf im Chat hilft auch, wenn der KI-Rechner aus ist, und verbraucht nichts von ihm. Er braucht ein Gespräch zu einem Lernzettel, den die Person lesen darf.
+  - **Am PC oder Laptop** antwortet eine kleine KI im Browser (WebLLM mit Qwen3.5-2B), ohne Konto. Sie lädt beim ersten Mal 1,1 GB, die Frage verlässt dafür das Gerät nicht. Gespeichert wird die Antwort wie alle anderen im Gespräch, gekennzeichnet als „vom Gerät“.
+  - Sie bekommt nur die passenden Stellen. Passt nichts, wird sie nicht gefragt. Antworten mit Zahlen oder vielen Hauptwörtern, die nicht im Lernzettel stehen, verwirft die App. Unter jeder Antwort stehen die Stellen im Wortlaut, wenn sich welche finden.
+  - **Am Handy** und in Browsern ohne WebGPU zeigt die App nur diese Stellen. Modelle, die auf ein Handy passen, erfinden zu viel.
+  - Eingeklappt darunter: Frage samt Lernzettel kopieren, Gemini, ChatGPT oder Mistral mit eigenem Konto öffnen und die Antwort einfügen (höchstens 20.000 Zeichen, 200 am Tag, ohne Anrechnung auf die 40 Fragen). Mit geht nur, was die Person selbst lesen darf, nie Quizfragen, Probearbeiten oder abgelesene Seiten.
+  - Wartete die Frage noch auf den KI-Rechner, ist sie damit beantwortet. Warum keine Konten verbunden werden: [ki-verbindung.md](ki-verbindung.md).
 - Der Chat geht vor: Lange Aufträge brechen ihre laufende KI-Anfrage ab, pausieren bis 20 Sekunden nach der letzten Antwort und machen dann weiter. Die Antwort erscheint schon, während sie entsteht.
 - Auf Wunsch zeichnet der Chat eine Grafik (dieselben Arten wie im Lernzettel). Das Modell liefert nur Daten, das Programm zeichnet. Zahlen müssen im Gespräch oder Zettel stehen. Klappt es nicht, sagt der Chat das.
 

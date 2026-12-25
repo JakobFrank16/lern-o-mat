@@ -90,7 +90,7 @@ fn auf_fassung_2(c: &mut Connection) -> rusqlite::Result<()> {
     c.execute_batch("PRAGMA foreign_keys=ON;")
 }
 
-const FASSUNG: i64 = 4;
+const FASSUNG: i64 = 5;
 
 /// Fassung 3: Eine Probearbeit umfasst alle Themen und Stufen, im Lernpfad auch über mehrere Zettel. Grafiken im Chat, Sterne, Rückmeldung der KI.
 /// Ältere Arbeiten bleiben für alle, die sie schon bearbeitet haben.
@@ -135,6 +135,11 @@ ALTER TABLE auftraege ADD COLUMN ab INTEGER NOT NULL DEFAULT 0;
 INSERT INTO auftraege (art, ziel, erstellt) SELECT 'hilfen', id, erstellt FROM zettel WHERE json_array_length(inhalt, '$.fragen') > 0;
 PRAGMA user_version=4; COMMIT;";
 
+/// Fassung 5: Antworten, die nicht der Server gibt. `herkunft`: leer (Server), eingefuegt (aus einer anderen App) oder geraet (KI im Browser).
+const FASSUNG_5: &str = "BEGIN;
+ALTER TABLE nachrichten ADD COLUMN herkunft TEXT NOT NULL DEFAULT '';
+PRAGMA user_version=5; COMMIT;";
+
 impl Db {
     pub fn oeffne(pfad: &Path) -> rusqlite::Result<Self> {
         let c = Connection::open(pfad)?;
@@ -161,6 +166,7 @@ impl Db {
         if version < 2 { auf_fassung_2(&mut c)?; }
         if version < 3 { c.execute_batch(FASSUNG_3)?; }
         if version < 4 { c.execute_batch(FASSUNG_4)?; }
+        if version < 5 { c.execute_batch(FASSUNG_5)?; }
         // Beim letzten Beenden unterbrochene Aufträge laufen neu.
         c.execute("UPDATE auftraege SET status='wartet' WHERE status='laeuft'", [])?;
         Ok(Self(Mutex::new(c)))

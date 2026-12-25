@@ -1,4 +1,4 @@
-.PHONY: hilfe dev frontend binary-local starten test pruefen woerterbuch ki-start ki-stop ki-status sauber \
+.PHONY: hilfe dev frontend geraet-ki binary-local starten test pruefen woerterbuch ki-start ki-stop ki-status sauber \
         binary deploy deploy-init deploy-upload deploy-dienst deploy-check deploy-rollback deploy-status deploy-logs deploy-restart \
         ki-server-binary ki-server-deploy ki-server-status ki-server-logs ki-verbinden
 
@@ -27,8 +27,22 @@ hilfe:
 	@echo "  make ki-server-deploy  ai-connector auf den vServer bringen"
 	@echo "  make woerterbuch   Wörterbücher für die Textprüfung laden"
 
-frontend:
+frontend: geraet-ki
 	cd frontend && trunk build
+
+# KI, die im Browser läuft (Apache 2.0). Nicht im Repo, dafür mit Prüfsumme. Zum Modell siehe frontend/oeffentlich/geraet-ki.js.
+GKI := frontend/geraet-ki
+WASM := https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/031aa891fe09882276f106a580f29161fc1968e2/web-llm-models/v0_2_87/base
+geraet-ki: $(GKI)/web-llm-0.2.89.js $(GKI)/qwen3.5-2b-031aa891.wasm
+$(GKI)/web-llm-0.2.89.js:
+	mkdir -p $(GKI)
+	curl -sSfL -o $@.tgz https://registry.npmjs.org/@mlc-ai/web-llm/-/web-llm-0.2.89.tgz
+	echo "26cfeff1c687dbe3257a6e41db86a1ea454644e05a928e05c66f6fc7cafffd4a  $@.tgz" | sha256sum -c -
+	tar xzOf $@.tgz package/lib/index.js | sed '/^\/\/# sourceMappingURL=/d' > $@.neu && rm $@.tgz && mv $@.neu $@
+$(GKI)/qwen3.5-2b-031aa891.wasm:
+	mkdir -p $(GKI)
+	curl -sSfL -o $@.neu $(WASM)/Qwen3.5-2B-q4f16_1_cs1k-webgpu.wasm
+	echo "f3b3c89c5040e600982320307bf15431d6db3f2b719f1d42240df808a1803fd3  $@.neu" | sha256sum -c - && mv $@.neu $@
 
 binary-local: frontend
 	cargo build --release -p lern-o-mat
@@ -37,7 +51,7 @@ binary-local: frontend
 starten: binary-local woerterbuch
 	./dist/lern-o-mat
 
-dev: woerterbuch
+dev: woerterbuch geraet-ki
 	@mkdir -p frontend/dist
 	@trap 'kill 0' INT TERM; cargo run -p lern-o-mat & (cd frontend && trunk serve --cargo-profile dev) & wait
 

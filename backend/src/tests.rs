@@ -678,10 +678,17 @@ async fn chat_kennt_nur_freigegebenes_und_das_profil() {
     let t = frage(s.clone(), c.clone()).await;
     assert!(t.contains("Realschule in Bayern, Klasse 9") && t.contains("Optik") && t.contains("QUIZSTOFF"));
     assert!(!t.contains("ZETTELSTOFF"), "Lernzettel ist nicht freigegeben");
+    // Dasselbe gilt für den Text, den man in eine eigene KI mitnimmt.
+    let mitnehmen = format!("/api/chats/{c}/stoff");
+    assert_eq!(a.ruf("GET", &mitnehmen, &s, json!(null)).await, (200, json!("")));
+    assert_eq!(a.ruf("GET", &mitnehmen, &admin, json!(null)).await.0, 404, "fremdes Gespräch");
     assert!(!t.contains("Alex") && !t.contains("example.org"), "keine Personendaten an die KI");
     let f = a.gib(&admin, g, z, "lesen", None).await;
     assert!(frage(s.clone(), c.clone()).await.contains("ZETTELSTOFF"));
+    let t = a.ruf("GET", &mitnehmen, &s, json!(null)).await.1.to_string();
+    assert!(t.contains("ZETTELSTOFF") && !t.contains("QUIZSTOFF"));
     a.ruf("DELETE", &format!("/api/freigaben/{f}"), &admin, json!(null)).await;
+    assert_eq!(a.ruf("GET", &mitnehmen, &s, json!(null)).await.1, json!(""), "zurückgenommen");
     assert!(!frage(s.clone(), c).await.contains("ZETTELSTOFF"), "zurückgenommen");
 
     // Probearbeit: Musterlösung erst nach der Abgabe, und nur die eigene.
@@ -759,6 +766,39 @@ async fn antwort_landet_nie_in_einem_fremden_gespraech() {
     }
     frei.add_permits(1);
     bis("eigene Antwort", || async { a.ruf("GET", &w, &admin, json!(null)).await.1["text"] == json!("Für den Chef") }).await;
+}
+
+#[tokio::test]
+async fn antwort_aus_eigener_ki_einfuegen() {
+    let a = App::neu();
+    let (admin, kind, ..) = a.klasse().await;
+    let neu = |s: String| { let a = &a; async move { a.ruf("POST", "/api/chats", &s, json!({"zettel": null})).await.1 } };
+    let c = neu(kind.clone()).await;
+    let (w, ein) = (format!("/api/chats/{c}"), format!("/api/chats/{c}/einfuegen"));
+    assert_eq!(a.ruf("POST", &ein, &admin, json!({"frage": "F", "antwort": "A"})).await.0, 404, "fremdes Gespräch");
+    assert_eq!(a.ruf("POST", &ein, "", json!({"frage": "F", "antwort": "A"})).await.0, 401);
+    for (f, x) in [("", "A"), ("F", " "), ("F", &*"x".repeat(20_001))] { assert_eq!(a.ruf("POST", &ein, &kind, json!({"frage": f, "antwort": x})).await.0, 400); }
+    assert_eq!(a.ruf("POST", &ein, &kind, json!({"frage": "Was ist ATP?", "antwort": "Energie."})).await.0, 204);
+    let g = a.ruf("GET", &w, &kind, json!(null)).await.1;
+    assert_eq!((&g["titel"], g["nachrichten"].as_array().unwrap().len(), &g["nachrichten"][1]["text"], &g["nachrichten"][1]["herkunft"]), (&json!("Was ist ATP?"), 2, &json!("Energie."), &json!("eingefuegt")));
+    assert_eq!(a.ruf("GET", &w, &admin, json!(null)).await.0, 404, "auch der Admin sieht es nicht");
+
+    // Eine wartende Frage ist damit beantwortet, eine andere bleibt unberührt.
+    assert_eq!(a.ruf("POST", &w, &kind, json!({"text": "Und ADP?", "bilder": []})).await.0, 204);
+    assert_eq!(a.ruf("POST", &ein, &kind, json!({"frage": "Etwas anderes", "antwort": "X"})).await.0, 409);
+    assert_eq!(a.ruf("POST", &ein, &kind, json!({"frage": "Und ADP?", "antwort": "Weniger Energie.", "geraet": true})).await.0, 204);
+    let n = a.ruf("GET", &w, &kind, json!(null)).await.1["nachrichten"].clone();
+    assert_eq!((n.as_array().unwrap().len(), &n[3]["text"], &n[3]["stand"], &n[3]["herkunft"], &n[2]["herkunft"]), (4, &json!("Weniger Energie."), &json!("fertig"), &json!("geraet"), &json!("server")));
+
+    // Die KI schreibt gerade: nicht dazwischenfunken.
+    a.ruf("POST", &w, &kind, json!({"text": "Drei", "bilder": []})).await;
+    a.m.db.tu("UPDATE nachrichten SET stand = 'laeuft' WHERE stand = 'wartet'", []).unwrap();
+    assert_eq!(a.ruf("POST", &ein, &kind, json!({"frage": "Drei", "antwort": "X"})).await.0, 409);
+
+    // Eingefügtes verbraucht keine der 40 Fragen am Tag.
+    let c = neu(kind.clone()).await;
+    for i in 0..8 { assert_eq!(a.ruf("POST", &format!("/api/chats/{c}/einfuegen"), &kind, json!({"frage": format!("F{i}"), "antwort": "A"})).await.0, 204); }
+    assert_eq!(a.ruf("POST", &format!("/api/chats/{c}"), &kind, json!({"text": "echte Frage", "bilder": []})).await.0, 204);
 }
 
 #[tokio::test]

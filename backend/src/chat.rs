@@ -17,6 +17,9 @@ use std::time::Duration;
 const TAG: i64 = 86400;
 const JE_TAG: i64 = 40;
 const JE_MINUTE: i64 = 6;
+/// Eingefügte Antworten kosten keine KI, sollen aber die Datenbank nicht füllen.
+const EINGEFUEGT_JE_TAG: usize = 200;
+const EINGEFUEGT_ZEICHEN: usize = 20_000;
 const BILDER_JE_NACHRICHT: usize = 4;
 /// So lange bleibt die KI nach einer Antwort für die nächste Frage frei.
 const NACHFRAGE: Duration = Duration::from_secs(20);
@@ -24,6 +27,8 @@ const NACHFRAGE: Duration = Duration::from_secs(20);
 const VERLAUF: usize = 9_000;
 const ZETTEL: usize = 14_000;
 const QUIZ: usize = 4_000;
+/// So viel vom Lernzettel bekommt eine andere KI.
+const MITNEHMEN: usize = 40_000;
 
 fn mein_chat(m: &Mitte, n: &Nutzer, id: i64) -> R<(Option<i64>, String)> {
     m.db.eins("SELECT zettel, titel FROM chats WHERE id = ? AND nutzer = ?", [id, n.0.id], |r| Ok((r.get(0)?, r.get(1)?)))?.ok_or_else(Fehler::fehlt)
@@ -32,6 +37,8 @@ fn mein_chat(m: &Mitte, n: &Nutzer, id: i64) -> R<(Option<i64>, String)> {
 fn stand(s: &str) -> AntwortStand {
     match s { "wartet" => AntwortStand::Wartet, "laeuft" => AntwortStand::Laeuft, "fehler" => AntwortStand::Fehler, _ => AntwortStand::Fertig }
 }
+
+fn herkunft(s: &str) -> Herkunft { match s { "eingefuegt" => Herkunft::Eingefuegt, "geraet" => Herkunft::Geraet, _ => Herkunft::Server } }
 
 /// Bilder aus allen Gesprächen einer Person, zum Löschen mit dem Konto.
 pub fn bilder_von(m: &Mitte, nutzer: i64) -> R<Vec<std::path::PathBuf>> {
@@ -62,14 +69,21 @@ pub async fn neu(State(m): State<Mitte>, n: Nutzer, Json(c): Json<NeuerChat>) ->
 pub async fn eins(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<Json<Chat>> {
     let (zettel, titel) = mein_chat(&m, &n, id)?;
     vorladen(&m);
-    let mut nachrichten = m.db.alle("SELECT id, von_ki, text, stand, grafik FROM nachrichten WHERE chat = ? ORDER BY id", [id],
-        |r| Ok(Nachricht { id: r.get(0)?, von_ki: r.get(1)?, text: r.get(2)?, bilder: vec![], grafik: r.get::<_, Option<String>>(4)?.map(|g| aus_json(&g)), stand: stand(&r.get::<_, String>(3)?) }))?;
+    let mut nachrichten = m.db.alle("SELECT id, von_ki, text, stand, grafik, herkunft FROM nachrichten WHERE chat = ? ORDER BY id", [id],
+        |r| Ok(Nachricht { id: r.get(0)?, von_ki: r.get(1)?, text: r.get(2)?, bilder: vec![], grafik: r.get::<_, Option<String>>(4)?.map(|g| aus_json(&g)), stand: stand(&r.get::<_, String>(3)?), herkunft: herkunft(&r.get::<_, String>(5)?) }))?;
     for (b, zu) in m.db.alle("SELECT id, nachricht FROM chat_bilder WHERE chat = ? AND nachricht IS NOT NULL ORDER BY id", [id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
         if datei(&m, b).exists() && let Some(x) = nachrichten.iter_mut().find(|x| x.id == zu) { x.bilder.push(b); }
     }
     let zettel = zettel.and_then(|z| api::zettel_kurz(&m, &n, z).ok()).map(|z| (z.id, z.titel));
     let probe = m.db.eins("SELECT probe FROM chats WHERE id = ?", [id], |r| r.get::<_, Option<i64>>(0))?.flatten().and_then(|b| api::bearbeitung(&m, &n, b).ok()).map(|b| (b.id, b.thema));
     Ok(Json(Chat { id, titel, zettel, probe, nachrichten }))
+}
+
+/// Der Lernzettel zum Mitnehmen in eine eigene KI: nur, was die Person selbst lesen darf, ohne Quizfragen.
+pub async fn stoff(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<Json<String>> {
+    let (zettel, _) = mein_chat(&m, &n, id)?;
+    let Some(k) = zettel.and_then(|z| api::zettel_kurz(&m, &n, z).ok()).filter(|k| k.lesen) else { return Ok(Json(String::new())) };
+    Ok(Json(ki::zettel_text(&api::kapitel_fuer(&m, &k)?, MITNEHMEN)))
 }
 
 pub async fn weg(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<StatusCode> {
@@ -96,6 +110,8 @@ pub async fn bild_zeigen(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>)
     Ok(([(header::CONTENT_TYPE, "image/jpeg")], b))
 }
 
+fn titel_aus(frage: &str) -> String { if frage.is_empty() { "Frage zu einem Bild".into() } else { frage.lines().next().unwrap_or("").chars().take(60).collect() } }
+
 pub async fn sende(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>, Json(x): Json<NeueNachricht>) -> R<StatusCode> {
     let (_, titel) = mein_chat(&m, &n, id)?;
     let text = x.text.trim();
@@ -105,7 +121,7 @@ pub async fn sende(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>, Json(
     if m.db.zahl("SELECT count(*) FROM nachrichten WHERE chat = ? AND stand IN ('wartet', 'laeuft')", [id])? > 0 { return Err(Fehler(StatusCode::CONFLICT, "Warte noch auf die letzte Antwort.".into())); }
     if !n.0.admin {
         // Die Datenbank zählt über einen Neustart hinweg, der Zähler auch gelöschte Gespräche.
-        let gestellt = |dauer: i64| m.db.zahl("SELECT count(*) FROM nachrichten x JOIN chats c ON c.id = x.chat WHERE c.nutzer = ? AND NOT x.von_ki AND x.am > ?", [n.0.id, jetzt() - dauer]);
+        let gestellt = |dauer: i64| m.db.zahl("SELECT count(*) FROM nachrichten x JOIN chats c ON c.id = x.chat WHERE c.nutzer = ? AND NOT x.von_ki AND x.herkunft = '' AND x.am > ?", [n.0.id, jetzt() - dauer]);
         let zu_viel = if gestellt(TAG)? >= JE_TAG { Some(TAG) } else if gestellt(60)? >= JE_MINUTE { Some(60) }
             else { m.zaehler.nimm(n.0.id, "chat", &[(TAG, JE_TAG as usize), (60, JE_MINUTE as usize)]).err() };
         if let Some(dauer) = zu_viel {
@@ -118,7 +134,7 @@ pub async fn sende(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>, Json(
     let zu = t.last_insert_rowid();
     for b in &x.bilder { t.execute("UPDATE chat_bilder SET nachricht = ? WHERE id = ? AND chat = ? AND nachricht IS NULL", [zu, *b, id])?; }
     t.execute("INSERT INTO nachrichten (chat, von_ki, text, stand, am) VALUES (?, 1, '', 'wartet', ?)", [id, jetzt()])?;
-    let neu: String = if text.is_empty() { "Frage zu einem Bild".into() } else { text.lines().next().unwrap_or("").chars().take(60).collect() };
+    let neu = titel_aus(text);
     t.execute("UPDATE chats SET am = ?, titel = ? WHERE id = ?", params![jetzt(), if titel.is_empty() { &neu } else { &titel }, id])?;
     t.commit()?;
     drop(c);
@@ -127,11 +143,35 @@ pub async fn sende(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>, Json(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Übernimmt eine Antwort aus einer anderen App oder von der KI auf dem Gerät. Wartet die Frage noch auf den KI-Rechner, ist sie damit beantwortet.
+pub async fn einfuegen(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>, Json(x): Json<Eingefuegt>) -> R<StatusCode> {
+    let (_, titel) = mein_chat(&m, &n, id)?;
+    let (frage, antwort, von) = (x.frage.trim(), x.antwort.trim(), if x.geraet { "geraet" } else { "eingefuegt" });
+    if frage.is_empty() || antwort.is_empty() { return Err(Fehler::eingabe("Es fehlt die Frage oder die Antwort.")); }
+    if frage.chars().count() > 4000 || antwort.chars().count() > EINGEFUEGT_ZEICHEN { return Err(Fehler::eingabe("Der Text ist zu lang. Kopiere nur die Antwort.")); }
+    if m.zaehler.nimm(n.0.id, "einfuegen", &[(TAG, EINGEFUEGT_JE_TAG)]).is_err() { return Err(Fehler(StatusCode::TOO_MANY_REQUESTS, "Heute kannst du keine weiteren Antworten einfügen.".into())); }
+    let mut c = m.db.sperre();
+    let t = c.transaction()?;
+    let offen = t.query_row("SELECT id, stand, (SELECT trim(f.text) FROM nachrichten f WHERE f.chat = x.chat AND f.id < x.id AND NOT f.von_ki ORDER BY f.id DESC LIMIT 1) FROM nachrichten x WHERE chat = ? AND stand IN ('wartet', 'laeuft')", [id],
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)));
+    match offen {
+        Ok((a, s, f)) if s == "wartet" && f.as_deref() == Some(frage) => { t.execute("UPDATE nachrichten SET stand = 'fertig', text = ?, herkunft = ?, ab = 0 WHERE id = ?", params![antwort, von, a])?; }
+        Ok(_) => return Err(Fehler(StatusCode::CONFLICT, "Hier wird gerade noch eine Frage beantwortet. Warte kurz oder beginne ein neues Gespräch.".into())),
+        Err(rusqlite::Error::QueryReturnedNoRows) => for (von_ki, text) in [(false, frage), (true, antwort)] {
+            t.execute("INSERT INTO nachrichten (chat, von_ki, text, am, herkunft) VALUES (?, ?, ?, ?, ?)", params![id, von_ki, text, jetzt(), von])?;
+        },
+        Err(f) => return Err(f.into()),
+    }
+    t.execute("UPDATE chats SET am = ?, titel = ? WHERE id = ?", params![jetzt(), if titel.is_empty() { titel_aus(frage) } else { titel }, id])?;
+    t.commit()?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Die neueste Nachricht, für die laufende Anzeige.
 pub async fn letzte(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<Json<Nachricht>> {
     mein_chat(&m, &n, id)?;
     m.db.eins("SELECT id, von_ki, text, stand FROM nachrichten WHERE chat = ? ORDER BY id DESC LIMIT 1", [id],
-        |r| Ok(Nachricht { id: r.get(0)?, von_ki: r.get(1)?, text: r.get(2)?, bilder: vec![], grafik: None, stand: stand(&r.get::<_, String>(3)?) }))?.map(Json).ok_or_else(Fehler::fehlt)
+        |r| Ok(Nachricht { id: r.get(0)?, von_ki: r.get(1)?, text: r.get(2)?, bilder: vec![], grafik: None, stand: stand(&r.get::<_, String>(3)?), herkunft: Herkunft::Server }))?.map(Json).ok_or_else(Fehler::fehlt)
 }
 
 /// Nur auf dem eigenen KI-Rechner müssen lange Aufträge für den Chat Platz machen.

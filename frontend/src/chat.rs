@@ -3,6 +3,18 @@ use crate::{bild, konto::Sicher, netz::*, zettel::GrafikBild};
 use gemeinsam::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use wasm_bindgen::prelude::{Closure, wasm_bindgen};
+
+#[wasm_bindgen]
+extern "C" {
+    /// Kann die KI auf diesem Gerät laufen? „klein“ (Handy, zu wenig Speicher), „fehlt“, „neu“ (erst laden), „bereit“ oder „abgestuerzt“. Siehe geraet-ki.js.
+    #[wasm_bindgen(js_name = lomKiStand)]
+    fn geraet_stand() -> String;
+    #[wasm_bindgen(js_name = lomKiGroesse)]
+    fn geraet_groesse() -> String;
+    #[wasm_bindgen(js_name = lomKiFrage)]
+    fn geraet_frage(gespraech: &str, melde: &Closure<dyn FnMut(String, String)>) -> js_sys::Promise;
+}
 
 /// Kleiner als bei Heftseiten, damit mehrere Bilder ins Modell passen.
 const KANTE: f64 = 1400.0;
@@ -41,6 +53,7 @@ pub fn Liste() -> impl IntoView {
             <button on:click=move |_| beginne(wahl.get_untracked().parse().ok(), None, fehler)>"Neues Gespräch"</button>
             <p class="leise">"Deine Gespräche siehst nur du. Bilder werden nach 24 Stunden gelöscht. Die KI kann sich irren."</p>
             <WerAntwortet/>
+            <p class="leise">"Geht es gerade nicht weiter? Wähle oben einen Lernzettel, schreib deine Frage und tippe auf „Ohne PC“. Am PC oder Laptop antwortet dann eine kleine KI direkt im Browser, am Handy siehst du die passenden Stellen."</p>
         </div>
         {lade::<Vec<ChatKurz>>("/api/chats").zeige(|l| (!l.is_empty()).then(|| view! { <div class="zettel"><h2>"Deine Gespräche"</h2>
             {l.into_iter().map(|c| view! { <a class="zeile" href=format!("#/chat/{}", c.id)><span>{c.titel}<br/><span class="leise">{datum(c.am)}</span></span></a> }).collect_view()}
@@ -65,6 +78,81 @@ fn antwort_text(t: &str) -> impl IntoView + use<> {
         else if z.starts_with('#') { view! { <p><strong>{z.trim_start_matches('#').trim().replace("**", "")}</strong></p> }.into_any() }
         else { view! { <p>{zeile(z)}</p> }.into_any() }
     }).collect_view()
+}
+
+/// Damit die Frage noch da ist, wenn das Handy die Seite nach dem Wechsel in die andere App neu lädt. Nur auf dem Gerät.
+const OFFENE_FRAGE: &str = "eigene-ki";
+pub fn vergiss_offene_frage() { merke(OFFENE_FRAGE, ""); }
+
+/// Woran die KI auf dem Gerät gerade ist.
+#[derive(Clone, PartialEq)]
+enum Geraet { Ruht, Laedt(String), Schreibt(String) }
+
+/// Antwort ohne den KI-Rechner: von der kleinen KI auf dem Gerät oder, eingeklappt, über eine andere App.
+#[component]
+fn OhnePc(frage: RwSignal<Option<String>>, lage: RwSignal<Geraet>, #[prop(into)] stoff: Signal<String>, #[prop(into)] mit_zettel: Signal<bool>, #[prop(into)] starte: Callback<()>, #[prop(into)] fertig: Signal<String>, kopiert: RwSignal<bool>, andere_offen: RwSignal<bool>,
+    #[prop(into)] kopiere: Callback<()>, #[prop(into)] uebernimm: Callback<String>, fehler: RwSignal<String>) -> impl IntoView {
+    let (von_hand, antwort) = (RwSignal::new(false), RwSignal::new(String::new()));
+    let schliesse = move || { frage.set(None); von_hand.set(false); antwort.set(String::new()); };
+    let einfuegen = move |_| {
+        fehler.set(String::new());
+        // Noch während des Tippens, sonst verbietet Safari das Lesen.
+        let inhalt = window().navigator().clipboard().read_text();
+        spawn_local(async move {
+            match wasm_bindgen_futures::JsFuture::from(inhalt).await.ok().and_then(|t| t.as_string()).filter(|t| !t.trim().is_empty()) {
+                Some(t) if fertig.try_get_untracked().is_some_and(|f| f.trim() == t.replace("\r\n", "\n").trim()) => { let _ = fehler.try_set("Das ist noch deine Frage. Kopiere erst die Antwort deiner KI.".into()); }
+                Some(t) => { uebernimm.try_run(t); }
+                // Nicht erlaubt oder leer: von Hand einfügen.
+                None => { let _ = von_hand.try_set(true); }
+            }
+        });
+    };
+    let hier = move || {
+        if !mit_zettel.get() { return view! { <p>"Die KI auf deinem Gerät braucht einen Lernzettel, sonst erfindet sie zu viel. Beginne unter „Alle Gespräche“ ein Gespräch zu einem Lernzettel."</p> }.into_any(); }
+        match lage.get() {
+            Geraet::Laedt(p) => view! { <p role="status">{format!("KI wird geladen: {p} %")}</p><progress max="100" value=p></progress><p class="leise">"Lass die Seite so lange offen."</p> }.into_any(),
+            // Den Text selbst erst zeigen, wenn er mit dem Lernzettel verglichen ist.
+            Geraet::Schreibt(t) => view! { <p role="status">{if t.is_empty() { "Die KI liest deinen Lernzettel" } else { "Die KI schreibt" }}<span class="denkt" aria-hidden="true"><i></i><i></i><i></i></span></p> }.into_any(),
+            Geraet::Ruht => {
+                let stand = geraet_stand();
+                if matches!(stand.as_str(), "klein" | "fehlt") {
+                    let stellen = frage.get().map(|f| stoff.with(|s| geraet::fundstellen(s, &f, 4))).unwrap_or_default();
+                    return if stellen.is_empty() { view! { <p>{geraet::NICHTS_GEFUNDEN}</p> }.into_any() } else { view! {
+                        <p><strong>"Das steht in deinem Lernzettel:"</strong></p>
+                        <div class="stellen">{stellen.into_iter().map(|s| view! { <p class="punkt">{s}</p> }).collect_view()}</div>
+                        <p class="leise">{if stand == "klein" { "Für eine KI hat dieses Gerät zu wenig Speicher. Am PC oder Laptop antwortet sie hier direkt." } else { "Dieser Browser kann die KI nicht ausführen. Nimm am PC Chrome oder Edge, dann antwortet sie hier direkt." }}</p>
+                    }.into_any() };
+                }
+                view! {
+                    {(stand == "abgestuerzt").then(|| view! { <p>"Beim letzten Mal ist die Seite dabei abgestürzt. Wahrscheinlich war der Speicher zu knapp. Schließe andere Apps und versuch es noch einmal, oder nimm unten eine andere App."</p> })}
+                    {(stand != "bereit").then(|| view! { <p>{format!("Eine kleine KI antwortet direkt auf deinem Gerät, ohne Konto. Beim ersten Mal lädt sie {} von Hugging Face. Nimm dafür WLAN.", geraet_groesse())}</p> })}
+                    <button type="button" class="klein" on:click=move |_| starte.run(())>{if stand == "bereit" { "Hier antworten" } else { "KI laden und antworten" }}</button>
+                }.into_any()
+            }
+        }
+    };
+    let offen = Memo::new(move |_| frage.with(Option::is_some));
+    move || offen.get().then(|| view! { <div class="eigene" role="group" aria-label="Ohne PC fragen">
+        {hier}
+        <details open=andere_offen.get_untracked()>
+            <summary>"Lieber Gemini oder ChatGPT nehmen"</summary>
+            <div class="dienste"><button type="button" class="alt klein" on:click=move |_| kopiere.run(())>{move || if kopiert.get() { "1. Frage kopiert ✓" } else { "1. Frage kopieren" }}</button></div>
+            <p>"2. Öffne deine KI und füge die Frage ein:"</p>
+            <div class="dienste">
+                {EIGENE_KI.iter().map(|(name, url)| view! { <a class="knopf alt klein" href=*url target="_blank" rel="noopener noreferrer">{*name}</a> }).collect_view()}
+            </div>
+            <p>"3. Kopiere dort die Antwort und komm zurück."</p>
+            {move || von_hand.get().then(|| view! {
+                <textarea rows="3" aria-label="Antwort deiner KI" placeholder="Füge die Antwort hier ein …" prop:value=antwort on:input=move |ev| antwort.set(event_target_value(&ev))></textarea>
+            })}
+            <div class="dienste">
+                {move || if von_hand.get() { view! { <button type="button" class="klein" disabled=move || antwort.with(|a| a.trim().is_empty()) on:click=move |_| uebernimm.run(antwort.get_untracked())>"Antwort speichern"</button> }.into_any() }
+                    else { view! { <button type="button" class="alt klein" on:click=einfuegen>"Antwort einfügen"</button> }.into_any() }}
+            </div>
+            <p class="leise">"Kopiert werden Frage, Schulart, Klasse und Lernzettel, keine Bilder. Du nutzt dort dein eigenes Konto. Unter 18? Frag vorher deine Eltern."</p>
+        </details>
+        {move || (lage.get() == Geraet::Ruht).then(|| view! { <button type="button" class="alt klein" on:click=move |_| schliesse()>"Schließen"</button> })}
+    </div> })
 }
 
 #[component]
@@ -113,6 +201,80 @@ pub fn Seite(id: i64) -> impl IntoView {
             }
         });
     };
+    let profil = lade::<Profil>("/api/profil");
+    let stoff = lade::<String>(format!("/api/chats/{id}/stoff"));
+    let mit_zettel = Signal::derive(move || stoff.wert.with(|w| matches!(w, Some(Ok(t)) if !t.trim().is_empty())));
+    let zetteltext = Signal::derive(move || stoff.wert.get().and_then(Result::ok).unwrap_or_default());
+    let gemerkte = gemerkt(OFFENE_FRAGE).and_then(|g| g.strip_prefix(&format!("{id}:")).map(String::from));
+    // Nur für die gemerkte Frage aufgeklappt, die nächste beginnt wieder zugeklappt.
+    let andere_offen = RwSignal::new(gemerkte.is_some());
+    let (eigene, kopiert, lage) = (RwSignal::new(gemerkte), RwSignal::new(false), RwSignal::new(Geraet::Ruht));
+    Effect::new(move |vorher: Option<bool>| {
+        let da = eigene.with(Option::is_some);
+        if !da && vorher == Some(true) { vergiss_offene_frage(); andere_offen.set(false); }
+        da
+    });
+    let fertig = Signal::derive(move || {
+        let Some(frage) = eigene.get() else { return String::new() };
+        let p = profil.wert.get().and_then(Result::ok).unwrap_or_default();
+        let (zettel, probe) = g.wert.with(|w| match w { Some(Ok(c)) => (c.zettel.as_ref().map(|z| z.1.clone()), c.probe.is_some()), _ => (None, false) });
+        frage_fuer_eigene_ki(&p, zettel.as_deref(), &stoff.wert.get().and_then(Result::ok).unwrap_or_default(), probe, &frage)
+    });
+    let kopiere = move |()| {
+        if let Some(f) = eigene.get_untracked() { merke(OFFENE_FRAGE, &format!("{id}:{f}")); }
+        // Noch während des Tippens, sonst verbietet Safari das Kopieren.
+        let kopie = window().navigator().clipboard().write_text(&fertig.get_untracked());
+        spawn_local(async move {
+            if wasm_bindgen_futures::JsFuture::from(kopie).await.is_ok() { let _ = kopiert.try_set(true); } else { let _ = fehler.try_set("Kopieren hat nicht geklappt.".into()); }
+        });
+    };
+    // Speichert auch, wenn die Person das Gespräch inzwischen verlassen hat.
+    let speichere = move |e: Eingefuegt| async move {
+        let frage = e.frage.clone();
+        match sende::<()>("POST", &format!("/api/chats/{id}/einfuegen"), &e).await {
+            Ok(()) => { let _ = eigene.try_set(None); let _ = text.try_update(|t| if t.trim() == frage.trim() { t.clear() }); g.neu(); }
+            Err(e) => { let _ = fehler.try_set(e); }
+        }
+    };
+    let uebernimm = move |antwort: String| if let Some(frage) = eigene.get_untracked() { spawn_local(speichere(Eingefuegt { frage, antwort, geraet: false })); };
+    let starte = move |()| {
+        let (Some(frage), Some(Ok(stoff))) = (eigene.get_untracked(), stoff.wert.get_untracked()) else { return };
+        if lage.get_untracked() != Geraet::Ruht { return; }
+        // Nur bei einer Nachfrage („Erklär das genauer“) gehen die letzte Frage und ihre Antwort mit. Sonst verwirrt sie das.
+        let vorher: Vec<(bool, String)> = if !geraet::ist_nachfrage(&frage) { vec![] } else { g.wert.with_untracked(|w| match w {
+            Some(Ok(c)) => { let v: Vec<_> = c.nachrichten.iter().filter(|n| n.stand == AntwortStand::Fertig).collect(); v[v.len().saturating_sub(2)..].iter().map(|n| (n.von_ki, geraet::ohne_stellen(&n.text).chars().take(500).collect())).collect() }
+            _ => vec![],
+        }) };
+        // Nur ein ganzes Paar: Das Modell erwartet Frage und Antwort im Wechsel.
+        let vorher = if matches!(&vorher[..], [(false, _), (true, _)]) { vorher } else { vec![] };
+        let suche = vorher.iter().map(|v| v.1.as_str()).take(1).chain([frage.as_str()]).collect::<Vec<_>>().join(" ");
+        let rolle = |r: &str, t: &str| serde_json::json!({"role": r, "content": t});
+        // Passt nichts, würde die KI nur etwas erfinden.
+        let Some(stellen) = geraet::stellen(&stoff, &suche) else { fehler.set(geraet::NICHTS_GEFUNDEN.into()); return };
+        let mut gespraech = vec![rolle("system", geraet::AUFTRAG)];
+        gespraech.extend(vorher.iter().map(|(ki, t)| rolle(if *ki { "assistant" } else { "user" }, t)));
+        gespraech.push(rolle("user", &format!("Lernzettel:\n{stellen}\n\nFrage: {}", frage.chars().take(800).collect::<String>())));
+        fehler.set(String::new());
+        lage.set(Geraet::Schreibt(String::new()));
+        spawn_local(async move {
+            let melde = Closure::<dyn FnMut(String, String)>::new(move |art: String, t: String| { let _ = lage.try_set(if art == "laden" { Geraet::Laedt(t) } else { Geraet::Schreibt(t) }); });
+            let r = wasm_bindgen_futures::JsFuture::from(geraet_frage(&serde_json::Value::Array(gespraech).to_string(), &melde)).await;
+            match r.map(|t| t.as_string().unwrap_or_default()) {
+                Ok(antwort) if !antwort.is_empty() => speichere(Eingefuegt { antwort: geraet::geprueft(&antwort, &stoff, &suche), frage, geraet: true }).await,
+                Ok(_) => { let _ = fehler.try_set("Die KI hat nichts geantwortet. Frag noch einmal.".into()); }
+                Err(e) => { let _ = fehler.try_set(e.as_string().unwrap_or_else(|| "Die KI auf deinem Gerät hat nicht geklappt.".into())); }
+            }
+            let _ = lage.try_set(Geraet::Ruht);
+        });
+    };
+    let ohne_pc = move |t: String| {
+        if lage.get_untracked() != Geraet::Ruht { return; }
+        fehler.set(String::new());
+        kopiert.set(false);
+        eigene.set(Some(t));
+        // Schon einmal geladen: gleich antworten.
+        if mit_zettel.get_untracked() && geraet_stand() == "bereit" { starte(()); }
+    };
     let sendet = RwSignal::new(false);
     let kann = move || !sendet.get() && !offen.get() && laedt.get() == 0 && (!text.with(|t| t.trim().is_empty()) || !bilder.with(Vec::is_empty));
     let los = move || {
@@ -132,7 +294,8 @@ pub fn Seite(id: i64) -> impl IntoView {
             <div class="chat">
                 <p class="leise"><a href="#/chat">"Alle Gespräche"</a>{c.zettel.map(|(z, t)| view! { " · Lernzettel: " <a href=format!("#/zettel/{z}")>{t}</a> })}{c.probe.map(|(b, t)| view! { " · Probearbeit: " <a href=format!("#/probe/{b}")>{t}</a> })}</p>
                 {c.nachrichten.is_empty().then(|| view! { <div class="blase ki"><p>"Hallo! Was möchtest du wissen? Du kannst auch ein Foto schicken oder dir eine Grafik wünschen."</p></div> })}
-                {let letzte = c.nachrichten.last().map(|n| n.id); c.nachrichten.into_iter().map(|n| {
+                {let letzte = c.nachrichten.last().map(|n| n.id);
+                let gefragt = StoredValue::new(c.nachrichten.iter().rev().find(|n| !n.von_ki).map(|n| n.text.clone()).unwrap_or_default()); c.nachrichten.into_iter().map(|n| {
                     let zeichnen = n.von_ki && n.stand == AntwortStand::Fertig && n.grafik.is_none() && Some(n.id) == letzte;
                     let klasse = if n.von_ki { "blase ki" } else { "blase ich" };
                     let innen = match n.stand {
@@ -146,6 +309,12 @@ pub fn Seite(id: i64) -> impl IntoView {
                         {(!n.bilder.is_empty()).then(|| view! { <div class="bilder">{n.bilder.iter().map(|b| view! { <img src=format!("/api/chatbild/{b}") alt="Dein Bild"/> }).collect_view()}</div> })}
                         {innen}
                         {n.grafik.map(|g| view! { <GrafikBild g/><p class="leise">"Von der KI gezeichnet. Prüfe, ob alles stimmt."</p> })}
+                        {(n.stand == AntwortStand::Wartet && !gefragt.with_value(String::is_empty)).then(|| view! { <button class="alt klein" disabled=move || stoff.wert.with(Option::is_none) on:click=move |_| ohne_pc(gefragt.get_value())>"Ohne PC antworten"</button> })}
+                        {match n.herkunft {
+                            Herkunft::Eingefuegt if n.von_ki => Some("Aus einer anderen App eingefügt. Prüfe, ob alles stimmt."),
+                            Herkunft::Geraet if n.von_ki => Some("Von der kleinen KI auf deinem Gerät. Sie macht öfter Fehler: Vergleiche mit dem Lernzettel."),
+                            _ => None,
+                        }.map(|t| view! { <p class="leise">{t}</p> })}
                         {zeichnen.then(|| view! { <button class="alt klein" on:click=move |_| { text.set("Zeichne dazu eine passende Grafik.".into()); los() }>"Als Grafik zeigen"</button> })}
                     </div> }
                 }).collect_view()}
@@ -166,9 +335,11 @@ pub fn Seite(id: i64) -> impl IntoView {
                 {(laedt.get() > 0).then(|| view! { <span class="leise" role="status">"Bild wird geladen …"</span> })}
             </div> })}
             <p class="fehler" role="alert">{fehler}</p>
+            <OhnePc frage=eigene lage stoff=zetteltext mit_zettel starte fertig kopiert andere_offen kopiere uebernimm fehler/>
             <div class="leiste">
                 <label class="knopf alt klein">"Foto"<input type="file" accept="image/*" capture="environment" on:change=move |ev| nimm(bild::dateien(&ev))/></label>
                 <label class="knopf alt klein">"Bild"<input type="file" accept="image/*" multiple on:change=move |ev| nimm(bild::dateien(&ev))/></label>
+                <button type="button" class="alt klein" disabled=move || offen.get() || text.with(|t| t.trim().is_empty()) || stoff.wert.with(Option::is_none) on:click=move |_| ohne_pc(text.get_untracked())>"Ohne PC"</button>
                 <button class="klein" disabled=move || !kann()>"Senden"</button>
             </div>
         </form>
