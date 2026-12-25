@@ -4,6 +4,22 @@ use gemeinsam::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+/// Passwort zum Eintippen, auf Wunsch lesbar. Ohne Rechtschreibhilfe, weil manche Browser den Text dafür verschicken.
+#[component]
+fn PasswortFeld(id: &'static str, #[prop(optional)] neu: bool, wert: RwSignal<String>) -> impl IntoView {
+    let lesbar = RwSignal::new(false);
+    view! {
+        <label for=id>{if neu { "Passwort (mindestens 8 Zeichen)" } else { "Passwort" }}</label>
+        <div class="passwort">
+            <input id=id type=move || if lesbar.get() { "text" } else { "password" } autocomplete=if neu { "new-password" } else { "current-password" }
+                autocapitalize="none" prop:autocorrect=false spellcheck="false" required minlength=neu.then_some("8") bind:value=wert/>
+            // Ohne mousedown bleibt der Cursor im Feld und die Tastatur am Handy offen.
+            <button type="button" class="rund" aria-controls=id aria-label=move || if lesbar.get() { "Passwort verbergen" } else { "Passwort anzeigen" }
+                on:mousedown=|ev| ev.prevent_default() on:click=move |_| lesbar.update(|l| *l = !*l)>{move || view! { <crate::glas::Symbol name=if lesbar.get() { "auge-zu" } else { "auge" }/> }}</button>
+        </div>
+    }
+}
+
 #[component]
 pub fn Anmelden() -> impl IntoView {
     let wer = expect_context::<Wer>().0;
@@ -24,8 +40,7 @@ pub fn Anmelden() -> impl IntoView {
             <h1>"Anmelden"</h1>
             <label for="name">"Name oder E-Mail"</label>
             <input id="name" autocomplete="username" autocapitalize="none" required bind:value=name/>
-            <label for="passwort">"Passwort"</label>
-            <input id="passwort" type="password" autocomplete="current-password" required bind:value=passwort/>
+            <PasswortFeld id="passwort" wert=passwort/>
             <p class="fehler" role="alert">{fehler}</p>
             <button disabled=laeuft>"Anmelden"</button>
             <p class="leise">"Noch kein Konto? Öffne den Einladungslink aus deiner Klasse oder frag selbst an."</p>
@@ -89,8 +104,7 @@ pub fn Registrieren() -> impl IntoView {
             <input id="rname" autocomplete="username" required minlength="2" maxlength="30" bind:value=name/>
             <label for="remail">"E-Mail"</label>
             <input id="remail" type="email" autocomplete="email" required maxlength="200" bind:value=email/>
-            <label for="rpasswort">"Passwort (mindestens 8 Zeichen)"</label>
-            <input id="rpasswort" type="password" autocomplete="new-password" required minlength="8" bind:value=passwort/>
+            <PasswortFeld id="rpasswort" neu=true wert=passwort/>
             {schule.mit_klasse()}
             <label for="rnachricht">"Nachricht an den Admin (freiwillig)"</label>
             <input id="rnachricht" maxlength="300" placeholder="Ich bin Kim aus der 10b" bind:value=nachricht/>
@@ -150,8 +164,7 @@ pub fn Link(token: String) -> impl IntoView {
                     <input id="name" autocomplete="username" required minlength="2" maxlength="30" bind:value=name/>
                     <p class="leise">"Damit meldest du dich später an."</p>
                 }.into_any() } else { view! { <p>"Für: " <strong>{i.name.clone()}</strong></p> }.into_any() }}
-                <label for="passwort">"Passwort (mindestens 8 Zeichen)"</label>
-                <input id="passwort" type="password" autocomplete="new-password" required minlength="8" bind:value=passwort/>
+                <PasswortFeld id="passwort" neu=true wert=passwort/>
                 <p class="fehler" role="alert">{fehler}</p>
                 <button disabled=laeuft>{if neu { "Konto anlegen" } else { "Speichern" }}</button>
                 {freischalten.then(|| view! { <button type="button" class="alt" on:click=move |_| hat_konto.set(true)>"Ich habe schon ein Konto"</button> })}
