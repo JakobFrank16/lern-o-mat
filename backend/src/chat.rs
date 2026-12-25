@@ -1,7 +1,7 @@
 //! Chat mit der KI. Jede Person sieht nur die eigenen Gespräche.
 use crate::auth::Nutzer;
 use crate::db::{als_json, aus_json, jetzt};
-use crate::anbieter::{KiFehler, ZUGLEICH, mit};
+use crate::anbieter::{KiFehler, ZUGLEICH, bevorzugt, mit};
 use crate::{Fehler, Mitte, R, api, internet, ki, verwaltung};
 use axum::Json;
 use axum::body::Bytes;
@@ -51,16 +51,16 @@ pub async fn liste(State(m): State<Mitte>, n: Nutzer) -> R<Json<Vec<ChatKurz>>> 
     Ok(Json(m.db.alle("SELECT id, titel, am, oben FROM chats WHERE nutzer = ? AND titel != '' ORDER BY oben DESC, am DESC LIMIT 100", [n.0.id], |r| Ok(ChatKurz { id: r.get(0)?, titel: r.get(1)?, am: r.get(2)?, oben: r.get(3)? }))?))
 }
 
-fn vorladen(m: &Mitte) {
-    let m = m.clone();
-    tokio::spawn(async move { m.ki.waerme().await });
+fn vorladen(m: &Mitte, n: &Nutzer) {
+    let (m, admin) = (m.clone(), n.0.admin);
+    tokio::spawn(async move { m.ki.waerme(admin).await });
 }
 
 pub async fn neu(State(m): State<Mitte>, n: Nutzer, Json(c): Json<NeuerChat>) -> R<Json<i64>> {
     if let Some(z) = c.zettel { api::zettel_kurz(&m, &n, z)?; }
     // Nur über die eigene Bearbeitung.
     if let Some(b) = c.probe { api::bearbeitung(&m, &n, b)?; }
-    vorladen(&m);
+    vorladen(&m, &n);
     // Nie benutzte Gespräche nicht ansammeln.
     m.db.tu("DELETE FROM chats WHERE nutzer = ? AND titel = '' AND am < ?", [n.0.id, jetzt() - 3600])?;
     Ok(Json(m.db.neu("INSERT INTO chats (nutzer, zettel, probe, am) VALUES (?, ?, ?, ?)", params![n.0.id, c.zettel, c.probe, jetzt()])?))
@@ -68,7 +68,7 @@ pub async fn neu(State(m): State<Mitte>, n: Nutzer, Json(c): Json<NeuerChat>) ->
 
 pub async fn eins(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<Json<Chat>> {
     let (zettel, titel) = mein_chat(&m, &n, id)?;
-    vorladen(&m);
+    vorladen(&m, &n);
     let mut nachrichten = m.db.alle("SELECT id, von_ki, text, stand, grafik, herkunft FROM nachrichten WHERE chat = ? ORDER BY id", [id],
         |r| Ok(Nachricht { id: r.get(0)?, von_ki: r.get(1)?, text: r.get(2)?, bilder: vec![], grafik: r.get::<_, Option<String>>(4)?.map(|g| aus_json(&g)), stand: stand(&r.get::<_, String>(3)?), herkunft: herkunft(&r.get::<_, String>(5)?) }))?;
     for (b, zu) in m.db.alle("SELECT id, nachricht FROM chat_bilder WHERE chat = ? AND nachricht IS NOT NULL ORDER BY id", [id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
@@ -129,6 +129,8 @@ pub async fn sende(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>, Json(
     if text.chars().count() > 4000 { return Err(Fehler::eingabe("Die Nachricht ist zu lang.")); }
     if x.bilder.len() > BILDER_JE_NACHRICHT { return Err(Fehler::eingabe("Höchstens 4 Bilder auf einmal.")); }
     if m.db.zahl("SELECT count(*) FROM nachrichten WHERE chat = ? AND stand IN ('wartet', 'laeuft')", [id])? > 0 { return Err(Fehler(StatusCode::CONFLICT, "Warte noch auf die letzte Antwort.".into())); }
+    // Gar nicht erst annehmen, statt die Frage bis morgen liegen zu lassen. Bilder warten ohnehin auf den eigenen KI-Rechner.
+    if x.bilder.is_empty() && let Some(g) = m.ki.heute_zu().await { return Err(Fehler(StatusCode::TOO_MANY_REQUESTS, g.into())); }
     if !n.0.admin {
         // Die Datenbank zählt über einen Neustart hinweg, der Zähler auch gelöschte Gespräche.
         let gestellt = |dauer: i64| m.db.zahl("SELECT count(*) FROM nachrichten x JOIN chats c ON c.id = x.chat WHERE c.nutzer = ? AND NOT x.von_ki AND x.herkunft = '' AND x.am > ?", [n.0.id, jetzt() - dauer]);
@@ -259,18 +261,27 @@ impl Platz {
     fn zeige(&self, m: &Mitte, text: &str) -> R<()> { self.schreibe(m, "laeuft", text, None, 0) }
 }
 
+/// Fragt der Admin und ist sein KI-Rechner an? Dann machen dort auch die langen Aufträge Platz.
+async fn auf_dem_des_admins(m: &Mitte, nutzer: i64) -> bool {
+    let ja = m.ki.admin_zuerst_eigen() && m.db.zahl("SELECT count(*) FROM nutzer WHERE id = ? AND admin", [nutzer]).unwrap_or(0) > 0 && m.ki.eigener_an().await;
+    if ja { m.ki.vorrang.send_replace(true); }
+    ja
+}
+
 async fn erledige(m: &Mitte, a: Arbeit) {
     // Noch einmal versuchen, wenn die KI wieder da sein könnte. Solange haben die langen Aufträge freie Bahn.
     let spaeter = || { m.ki.vorrang.send_replace(false); jetzt() + m.pause as i64 };
     match a {
         Arbeit::Korrektur { auftrag, ziel } => {
-            let (stand, fehler, ab) = match mit("korrektur", false, ki::korrektur(m, ziel)).await { Ok(()) => ("fertig", None, 0), Err(KiFehler::Unbrauchbar(g)) => ("fehler", Some(g), 0), Err(KiFehler::NichtDa(_)) => ("wartet", None, spaeter()) };
+            let eigen = auf_dem_des_admins(m, m.db.zahl("SELECT nutzer FROM bearbeitungen WHERE id = ?", [ziel]).unwrap_or(0)).await;
+            let (stand, fehler, ab) = match mit("korrektur", false, bevorzugt(eigen, ki::korrektur(m, ziel))).await { Ok(()) => ("fertig", None, 0), Err(KiFehler::Unbrauchbar(g)) => ("fehler", Some(g), 0), Err(KiFehler::NichtDa(_)) => ("wartet", None, spaeter()) };
             let _ = m.db.tu("UPDATE auftraege SET status = ?, fehler = ?, ab = ? WHERE id = ?", params![stand, fehler, ab, auftrag]);
         }
         Arbeit::Frage { id, chat } => {
             let Ok(Some(platz)) = Platz::suche(m, id, chat) else { return };
             let mut grafik = None;
-            let (stand, text, ab) = match mit("chat", false, beantworte(m, platz)).await {
+            let eigen = auf_dem_des_admins(m, platz.nutzer).await;
+            let (stand, text, ab) = match mit("chat", false, bevorzugt(eigen, beantworte(m, platz))).await {
                 Ok((t, g)) if !t.is_empty() => { grafik = g; ("fertig", t, 0) }
                 Ok(_) => ("fehler", "Die KI hat nichts geantwortet. Frag noch einmal.".into(), 0),
                 Err(KiFehler::Unbrauchbar(g)) => ("fehler", g, 0),

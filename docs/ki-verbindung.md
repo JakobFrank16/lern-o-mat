@@ -5,7 +5,7 @@ Es gibt zwei Wege, einzeln oder zusammen: den eigenen KI-Rechner und einen Cloud
 | Eingerichtet | Heftfotos, abgelesene Seiten, Bilder im Chat | Chat und Korrektur | Alles andere (Tipps, Probearbeiten, Recherche) |
 |---|---|---|---|
 | nur KI-Rechner | KI-Rechner | KI-Rechner | KI-Rechner |
-| KI-Rechner und Cloudflare | KI-Rechner | Cloudflare | KI-Rechner |
+| KI-Rechner und Cloudflare | KI-Rechner | Cloudflare | KI-Rechner; ist er aus, Cloudflare |
 | KI-Rechner und Mistral | KI-Rechner | Mistral | Mistral |
 | nur Cloud-Dienst | geht nicht | Cloud-Dienst | Cloud-Dienst |
 
@@ -16,16 +16,19 @@ Mit `MISTRAL_HEFTE=1` gehen auch Heftfotos in die Cloud, bei beiden Diensten. Si
 Es antwortet Gemma 4 26B (Apache 2.0) über Workers AI. Geprüft am 25.12.2026 in den [Vertragsbedingungen](https://www.cloudflare.com/terms/), den [Regeln für KI-Dienste](https://www.cloudflare.com/service-specific-terms-other-terms/#cloudflare-ai-services-acceptable-use-policy), den [Preisen](https://developers.cloudflare.com/workers-ai/platform/pricing/) und den Angaben zum [Datenschutz](https://developers.cloudflare.com/workers-ai/platform/data-usage/):
 
 - Kosten: 10.000 „Neurons“ am Tag sind frei. Im kostenlosen Tarif („Workers Free“) wird danach gesperrt, nicht abgerechnet. Nie auf „Workers Paid“ umstellen, sonst kostet es.
-- Menge: Das reicht je nach Länge des Lernzettels für ungefähr 100 bis 200 Fragen am Tag, zusammen für alle. Die Menge beginnt um 0 Uhr UTC neu (1 oder 2 Uhr nachts). Ist sie leer, antwortet der KI-Rechner, sonst warten die Fragen.
+- Menge: Das reicht je nach Länge des Lernzettels für ungefähr 100 bis 200 Fragen am Tag, zusammen für alle. Die Menge beginnt um 0 Uhr UTC neu (1 oder 2 Uhr nachts).
+- Eigene Grenze: Die App hört bei geschätzt 9.000 Neurons von selbst auf, also vor dem Ende der kostenlosen Menge. Danach antwortet nur noch der KI-Rechner. Ist er aus, nimmt der Chat bis zum nächsten Tag keine Fragen an; Korrekturen warten. Nachkaufen kann in der App niemand. Andere Programme mit demselben Konto zählt die App nicht mit.
+- Admin: Fragen und Korrekturen des Admins beantwortet der KI-Rechner, solange er an ist. So bleibt die Menge den anderen.
+- Lernzettel ohne PC: Ist der KI-Rechner aus, erstellt Cloudflare auch Lernzettel zu Themen aus dem Internet, dazu Grafiken, Tipps und Probearbeiten. Ein Thema braucht geschätzt 1.500 bis 2.500 Neurons. Ab 4.000 am Tag, Chat und Korrekturen mitgezählt, ist Schluss damit. Der Rest bleibt für Chat und Korrektur. Lernzettel aus Heftfotos warten immer auf den KI-Rechner.
 - Alter: Ein Mindestalter für die Nutzer einer App steht dort nicht. Bei Minderjährigen schließen die Eltern den Vertrag.
 - Daten: Cloudflare speichert Fragen und Antworten nicht und trainiert nicht damit. Es ist eine Firma aus den USA und rechnet weltweit, nicht nur in der EU. Der Vertrag zur Auftragsverarbeitung gehört dazu.
 - Pflicht: Nutzer müssen wissen, dass eine KI antwortet und wohin die Fragen gehen. Das steht im Chat.
 
-**An Cloudflare gehen dann:** Fragen aus dem Chat, das Schulprofil, der Text des Lernzettels, auch wenn er aus Heftseiten entstanden ist, und die Antworten aus Probearbeiten zur Korrektur. Nie Name oder E-Mail-Adresse.
+**An Cloudflare gehen dann:** Fragen aus dem Chat, das Schulprofil, der Text des Lernzettels, auch wenn er aus Heftseiten entstanden ist, und die Antworten aus Probearbeiten zur Korrektur. Ist der KI-Rechner aus, auch Themen, Fachtexte aus dem Internet und fertige Lernzettel, um daraus Lernzettel, Grafiken, Tipps und Probearbeiten zu machen. Nie Name oder E-Mail-Adresse.
 
 Einrichten: Konto auf https://dash.cloudflare.com/sign-up anlegen, ohne Zahlungsmittel. Dort unter „Workers AI“ → „Use REST API“ den API-Schlüssel erstellen und die Konto-ID kopieren. Beides auf dem Server eintragen, siehe [deploy/README.md](../deploy/README.md).
 
-Geprüft und verworfen: OVHcloud (EU, auch für Privatpersonen, kostet aber und braucht ein Zahlungsmittel). Ohne Schlüssel geht dort nur eine Frage je Modell und Jahr.
+Geprüft und verworfen: OVHcloud (EU, auch für Privatpersonen, kostet aber und braucht ein Zahlungsmittel). Ohne Schlüssel geht dort nur eine Frage je Modell und Jahr. Groq hat einen kostenlosen Tarif, ist aber erst ab 18 und nicht für Privatpersonen ([Vertrag](https://console.groq.com/docs/legal/services-agreement)). GitHub Models gibt es seit dem 30.07.2026 nicht mehr.
 
 ## Mistral
 

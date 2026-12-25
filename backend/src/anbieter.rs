@@ -33,13 +33,16 @@ impl From<rusqlite::Error> for KiFehler {
 }
 
 #[derive(Clone, Copy)]
-struct Lage { zweck: &'static str, heft: bool }
+struct Lage { zweck: &'static str, heft: bool, eigen: bool }
 tokio::task_local! { static LAGE: Lage; }
 
 /// Führt `f` aus und hält fest, wofür die KI gefragt wird und ob dabei Heftinhalte mitgehen.
-pub async fn mit<T>(zweck: &'static str, heft: bool, f: impl Future<Output = T>) -> T { LAGE.scope(Lage { zweck, heft }, f).await }
+pub async fn mit<T>(zweck: &'static str, heft: bool, f: impl Future<Output = T>) -> T { LAGE.scope(Lage { zweck, heft, eigen: false }, f).await }
 
-fn lage() -> Lage { LAGE.try_with(|l| *l).unwrap_or(Lage { zweck: "sonstiges", heft: true }) }
+/// In `mit(…)`: Ist `eigen` wahr, antwortet der eigene KI-Rechner, auch wenn sonst die Cloud dran wäre.
+pub async fn bevorzugt<T>(eigen: bool, f: impl Future<Output = T>) -> T { LAGE.scope(Lage { eigen, ..lage() }, f).await }
+
+fn lage() -> Lage { LAGE.try_with(|l| *l).unwrap_or(Lage { zweck: "sonstiges", heft: true, eigen: false }) }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Art {
@@ -49,8 +52,16 @@ pub enum Art {
     Cloud(&'static str),
 }
 
-/// Kostenlos bis zu einer Tagesmenge, danach lehnt der Dienst bis Mitternacht (UTC) ab. Deshalb nur für das, worauf jemand wartet.
+/// Kostenlos bis zu einer Tagesmenge, danach lehnt der Dienst bis Mitternacht (UTC) ab. Deshalb zuerst für das, worauf jemand wartet;
+/// lange Aufträge gehen nur hin, wenn der eigene KI-Rechner aus ist, und nie an den Rest der Menge.
 const CLOUDFLARE: Art = Art::Cloud("Cloudflare");
+/// So viele „Neurons“ verbraucht die App am Tag höchstens. Frei sind 10.000: Mit dem Abstand kostet es auch dann nichts, wenn jemand das Konto auf einen bezahlten Tarif umstellt.
+const NEURONS_HOECHSTENS: i64 = 9_000;
+/// Bis dahin dürfen lange Aufträge gehen, der Rest bleibt für Chat und Korrektur.
+const NEURONS_LANG: i64 = 4_000;
+/// Neurons je Million Token, für Eingabe und Ausgabe des eingestellten Modells.
+const NEURONS_JE_MIO: (i64, i64) = (9_091, 27_273);
+const RESERVE: &str = "Der KI-Rechner ist aus, und der Rest der kostenlosen Menge ist heute für den Chat. Es geht weiter, sobald der PC an ist, spätestens morgen.";
 const GUTHABEN_LEER: &str = "Das Guthaben beim KI-Dienst ist aufgebraucht.";
 const MENGE_LEER: &str = "Die kostenlosen KI-Antworten für heute sind aufgebraucht. Morgen geht es weiter.";
 
@@ -145,18 +156,44 @@ impl Ki {
     pub fn eingerichtet(&self) -> bool { self.lokal.is_some() || self.cloud.is_some() }
 
     /// Die Cloud, solange sie noch antwortet. Ist Tagesmenge oder Guthaben leer, springt der eigene KI-Rechner ein.
-    pub fn cloud_frei(&self) -> Option<&Anbieter> { self.cloud.as_ref().filter(|_| self.lokal.is_none() || jetzt() >= self.leer_bis.load(Relaxed)) }
+    pub fn cloud_frei(&self) -> Option<&Anbieter> { self.cloud.as_ref().filter(|_| self.lokal.is_none() || !self.menge_leer()) }
+
+    /// Ist die Tagesmenge oder das Guthaben der Cloud aufgebraucht?
+    fn menge_leer(&self) -> bool {
+        jetzt() < self.leer_bis.load(Relaxed) || (self.cloud.as_ref().is_some_and(|c| c.art == CLOUDFLARE) && self.neurons_heute() >= NEURONS_HOECHSTENS)
+    }
+
+    /// Warum heute niemand mehr fragen kann: Die kostenlose Menge ist leer und der eigene KI-Rechner aus.
+    pub async fn heute_zu(&self) -> Option<&'static str> {
+        if self.cloud.as_ref().is_none_or(|c| c.art != CLOUDFLARE) || !self.menge_leer() { return None; }
+        if self.eigener_an().await { None } else { Some(MENGE_LEER) }
+    }
 
     fn waehle(&self, nachrichten: &Value) -> K<&Anbieter> {
         let heft = lage().heft || hat_bild(nachrichten);
         // Lange Aufträge würden die kostenlose Menge sofort aufbrauchen.
-        let cloud = self.cloud_frei().filter(|c| c.art != CLOUDFLARE || self.lokal.is_none() || matches!(lage().zweck, "chat" | "korrektur"));
+        let cloud = self.cloud_frei().filter(|c| c.art != CLOUDFLARE || self.lokal.is_none() || (!lage().eigen && matches!(lage().zweck, "chat" | "korrektur")));
         match (cloud, &self.lokal) {
             (Some(c), _) if !heft || self.hefte_in_cloud => Ok(c),
             (_, Some(l)) => Ok(l),
             (Some(_), None) => Err(Unbrauchbar("Fotos und Heftseiten bleiben auf dem eigenen KI-Rechner, und der ist nicht eingerichtet.".into())),
             (None, None) => Err(NichtDa("Es ist keine KI eingerichtet.".into())),
         }
+    }
+
+    /// Wer einen langen Auftrag übernimmt, wenn der eigene KI-Rechner aus ist. Heftseiten und Bilder warten auf ihn.
+    fn ersatz(&self, nachrichten: &Value) -> Option<&Anbieter> {
+        self.cloud.as_ref().filter(|c| c.art == CLOUDFLARE && (self.hefte_in_cloud || !(lage().heft || hat_bild(nachrichten))))
+    }
+
+    /// Der Admin besitzt den KI-Rechner: Seine Fragen gehen dorthin, solange er an ist. So bleibt die kostenlose Menge den anderen.
+    pub fn admin_zuerst_eigen(&self) -> bool { self.lokal.is_some() && self.cloud.as_ref().is_some_and(|c| c.art == CLOUDFLARE) }
+
+    pub async fn eigener_an(&self) -> bool { match &self.lokal { Some(l) => self.da(l).await.is_ok(), None => false } }
+
+    /// Verbrauch der kostenlosen Menge seit Mitternacht (UTC), aus den Token geschätzt.
+    fn neurons_heute(&self) -> i64 {
+        self.db.zahl("SELECT coalesce(sum(eingabe * ? + ausgabe * ?), 0) / 1000000 FROM ki_protokoll WHERE am >= ? AND anbieter = ?", rusqlite::params![NEURONS_JE_MIO.0, NEURONS_JE_MIO.1, jetzt() / TAG * TAG, "Cloudflare"]).unwrap_or(i64::MAX)
     }
 
     /// Token, die in den letzten 24 Stunden in die Cloud gingen.
@@ -174,7 +211,7 @@ impl Ki {
     async fn schicke(&self, a: &Anbieter, koerper: &Value) -> K<reqwest::Response> {
         let cloud = a.art != Art::Connector;
         if cloud && self.heute_verbraucht() >= self.tagesgrenze { return Err(NichtDa("Das KI-Kontingent für heute ist aufgebraucht. Später geht es weiter.".into())); }
-        if a.art == CLOUDFLARE && jetzt() < self.leer_bis.load(Relaxed) { return Err(NichtDa(MENGE_LEER.into())); }
+        if a.art == CLOUDFLARE && self.menge_leer() { return Err(NichtDa(MENGE_LEER.into())); }
         let nicht_da = || NichtDa(if cloud { "Der KI-Dienst ist nicht erreichbar." } else { "Der KI-Server ist nicht erreichbar." }.into());
         for warten in if cloud { &[1000u64, 3000, 0][..] } else { &[0][..] } {
             let mut r = self.client.post(format!("{}/v1/chat/completions", a.url)).bearer_auth(&a.token).json(koerper);
@@ -209,20 +246,25 @@ impl Ki {
         // Die Cloud schafft Chat und lange Aufträge nebeneinander.
         if self.waehle(&nachrichten)?.art != Art::Connector { return self.gespraech(nachrichten, laenge).await; }
         let mut chat = self.vorrang.subscribe();
-        loop {
+        let r = loop {
             let _ = chat.wait_for(|c| !c).await;
             tokio::select! {
                 biased;
                 // Der Chat geht vor: Die abgebrochene Verbindung beendet auch den Auftrag beim Connector. Danach noch einmal.
                 _ = chat.wait_for(|c| *c) => {}
-                r = self.gespraech(nachrichten.clone(), laenge) => return r,
+                r = self.gespraech(nachrichten.clone(), laenge) => break r,
             }
+        };
+        match (&r, self.ersatz(&nachrichten)) {
+            (Err(NichtDa(_)), Some(c)) if self.neurons_heute() < NEURONS_LANG => self.bei(c, nachrichten, laenge).await,
+            (Err(NichtDa(_)), Some(_)) => Err(NichtDa(if self.menge_leer() { MENGE_LEER } else { RESERVE }.into())),
+            _ => r,
         }
     }
 
     /// Lädt das Modell auf dem eigenen Rechner vor, damit die erste Antwort im Chat nicht darauf wartet.
-    pub async fn waerme(&self) {
-        if self.cloud.is_some() || self.lokal.is_none() || jetzt() - self.benutzt.load(Relaxed) < 240 { return; }
+    pub async fn waerme(&self, admin: bool) {
+        if (self.cloud.is_some() && !(admin && self.admin_zuerst_eigen())) || self.lokal.is_none() || jetzt() - self.benutzt.load(Relaxed) < 240 { return; }
         let _ = mit("vorladen", true, self.gespraech(json!([{"role": "user", "content": "Hallo"}]), 1)).await;
     }
 
@@ -249,7 +291,10 @@ impl Ki {
 
     pub async fn gespraech(&self, nachrichten: Value, laenge: u32) -> K<String> {
         self.benutzt.store(jetzt(), Relaxed);
-        let a = self.waehle(&nachrichten)?;
+        self.bei(self.waehle(&nachrichten)?, nachrichten, laenge).await
+    }
+
+    async fn bei(&self, a: &Anbieter, nachrichten: Value, laenge: u32) -> K<String> {
         let _platz = self.platz(a).await;
         let start = Instant::now();
         let r = self.schicke(a, &a.koerper(&nachrichten, laenge, false)).await.inspect_err(|_| self.protokolliere(a, start, (0, 0), "abgelehnt"))?;
@@ -289,9 +334,9 @@ impl Ki {
         let v: Value = r.json().await.map_err(|_| "Antwortet nicht richtig.")?;
         let (liste, feld) = if a.art == CLOUDFLARE { ("result", "name") } else { ("data", "id") };
         if v[liste].as_array().is_some_and(|d| d.iter().any(|m| m[feld] == a.modell.as_str())) {
-            return if a.art != Art::Connector && jetzt() < self.leer_bis.load(Relaxed) { Err(if a.art == CLOUDFLARE { MENGE_LEER } else { GUTHABEN_LEER }.into()) } else { Ok(()) };
+            return if a.art != Art::Connector && self.menge_leer() { Err(if a.art == CLOUDFLARE { MENGE_LEER } else { GUTHABEN_LEER }.into()) } else { Ok(()) };
         }
-        Err(if a.art == Art::Connector { "Der KI-Rechner ist aus. Aufträge warten, bis er läuft.".into() } else { format!("Das Modell {} gibt es dort nicht.", a.modell) })
+        Err(if a.art == Art::Connector { if self.cloud.is_some() { "Der KI-Rechner ist aus. Heftfotos warten, bis er läuft.".into() } else { "Der KI-Rechner ist aus. Aufträge warten, bis er läuft.".into() } } else { format!("Das Modell {} gibt es dort nicht.", a.modell) })
     }
 
     /// Fragt bis zu dreimal, bis `lies` die Antwort annimmt.
@@ -398,6 +443,44 @@ pub mod tests {
         assert_eq!(zahl.load(SeqCst), 2);
         k.leer_bis.store(jetzt() - 1, Relaxed);
         assert!(k.cloud_frei().is_some(), "am nächsten Tag geht es weiter");
+    }
+
+    #[tokio::test]
+    async fn ist_der_rechner_aus_uebernimmt_die_cloud_ohne_hefte() {
+        let aus = server(axum::Router::new().route("/v1/chat/completions", axum::routing::post(|| async { (axum::http::StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({"error": {"code": "no_worker"}}))) }))).await;
+        let c = server(antwortet("cloud")).await;
+        let mut k = ki(Some(anbieter(Art::Connector, &aus)), Some(anbieter(CLOUDFLARE, &c)));
+        let bild = json!([{"type": "image_url", "image_url": {"url": "data:"}}]);
+        let ist_aus = |r: K<String>| matches!(r, Err(NichtDa(g)) if g == "Der KI-Rechner ist aus.");
+        assert_eq!(mit("zettel", false, k.frage(json!("x"), 5)).await.unwrap(), "cloud");
+        assert!(ist_aus(mit("zettel", true, k.frage(json!("x"), 5)).await), "Heftseiten warten auf den PC");
+        assert!(ist_aus(mit("zettel", false, k.frage(bild, 5)).await), "Bilder auch");
+        assert!(ist_aus(k.frage(json!("x"), 5).await), "ohne Angabe gilt es als Heft");
+        // Der Rest der Tagesmenge gehört dem Chat. Was gestern war, zählt nicht mehr.
+        let verbraucht = |k: &Ki, am: i64, ein: i64, aus: i64| k.db.tu("INSERT INTO ki_protokoll (am, zweck, anbieter, modell, dauer, eingabe, ausgabe, ergebnis) VALUES (?, 'zettel', 'Cloudflare', 'test', 1, ?, ?, 'gut')", [am, ein, aus]).unwrap();
+        verbraucht(&k, jetzt() / TAG * TAG - 1, 900_000, 0);
+        k.tagesgrenze = 10_000_000;
+        assert_eq!(mit("zettel", false, k.frage(json!("x"), 5)).await.unwrap(), "cloud");
+        verbraucht(&k, jetzt(), 500_000, 100_000);
+        assert!(matches!(mit("zettel", false, k.frage(json!("x"), 5)).await, Err(NichtDa(g)) if g == RESERVE));
+        assert_eq!(mit("chat", false, k.frage(json!("x"), 5)).await.unwrap(), "cloud", "der Chat geht weiter");
+        // Die eigene Grenze liegt unter der kostenlosen Menge: Danach geht gar nichts mehr hin.
+        assert_eq!(k.heute_zu().await, None);
+        verbraucht(&k, jetzt(), 200_000, 0);
+        let vorher = k.db.zahl("SELECT count(*) FROM ki_protokoll WHERE ergebnis = 'gut'", []).unwrap();
+        assert!(matches!(mit("chat", false, k.frage(json!("x"), 5)).await, Err(NichtDa(g)) if g == MENGE_LEER));
+        assert!(ist_aus(mit("korrektur", false, k.gespraech(json!([]), 5)).await));
+        assert_eq!(k.heute_zu().await, Some(MENGE_LEER));
+        let lokal = k.lokal.take();
+        assert!(matches!(mit("chat", false, k.frage(json!("x"), 5)).await, Err(NichtDa(g)) if g == MENGE_LEER));
+        assert_eq!((k.heute_zu().await, k.db.zahl("SELECT count(*) FROM ki_protokoll WHERE ergebnis = 'gut'", []).unwrap()), (Some(MENGE_LEER), vorher));
+        let an = server(axum::Router::new().route("/v1/models", axum::routing::get(|| async { axum::Json(json!({"data": [{"id": "test"}]})) }))).await;
+        k.lokal = Some(anbieter(Art::Connector, &an));
+        assert_eq!(k.heute_zu().await, None, "der eigene Rechner ist an und kostet nichts");
+        k.lokal = lokal;
+        // Mistral bekommt lange Aufträge ohnehin, dort springt nichts ein.
+        k.cloud = Some(anbieter(Art::Cloud("Mistral"), &c));
+        assert!(ist_aus(mit("lesen", true, k.frage(json!("x"), 5)).await));
     }
 
     #[test]

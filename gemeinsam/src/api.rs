@@ -149,9 +149,9 @@ pub struct KiStatus {
     pub verbrauch: Vec<KiVerbrauch>,
 }
 
-/// Für alle: Wer beantwortet Fragen? None heißt, der eigene KI-Rechner.
+/// Für alle: Wer beantwortet Fragen? None heißt, der eigene KI-Rechner. `zuerst_eigener`: die Cloud nur, wenn er aus ist.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct KiHinweis { pub cloud: Option<String> }
+pub struct KiHinweis { pub cloud: Option<String>, #[serde(default)] pub zuerst_eigener: bool }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

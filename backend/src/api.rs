@@ -292,7 +292,7 @@ pub async fn ki_status(State(m): State<Mitte>, _: Admin) -> R<Json<KiStatus>> {
 }
 
 /// Alle dürfen wissen, wohin ihre Fragen gehen.
-pub async fn ki_hinweis(State(m): State<Mitte>, _: Nutzer) -> Json<KiHinweis> { Json(KiHinweis { cloud: m.ki.cloud.as_ref().map(|c| c.name().into()) }) }
+pub async fn ki_hinweis(State(m): State<Mitte>, n: Nutzer) -> Json<KiHinweis> { Json(KiHinweis { cloud: m.ki.cloud.as_ref().map(|c| c.name().into()), zuerst_eigener: n.0.admin && m.ki.admin_zuerst_eigen() }) }
 
 // ── Zettel ────────────────────────────────────────────────────────────────
 

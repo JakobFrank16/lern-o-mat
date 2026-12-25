@@ -737,6 +737,45 @@ async fn chat_kennt_nur_freigegebenes_und_das_profil() {
 }
 
 #[tokio::test]
+async fn admin_schont_die_kostenlose_menge_wenn_sein_rechner_an_ist() {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    // Der eigene KI-Rechner lässt sich im Test ein- und ausschalten.
+    let an = Arc::new(AtomicBool::new(true));
+    let (x, y) = (an.clone(), an.clone());
+    let eigener = anbieter::tests::server(Router::new()
+        .route("/v1/models", get(move || { let an = x.load(SeqCst); async move { Json(json!({"data": if an { json!([{"id": "test"}]) } else { json!([]) }})) } }))
+        .route("/v1/chat/completions", post(move |Json(v): Json<Value>| { let an = y.load(SeqCst); async move {
+            if !an { return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": {"code": "no_worker"}}))).into_response(); }
+            if v["stream"] == json!(true) { return ([(header::CONTENT_TYPE, "text/event-stream")], format!("data: {}\n\ndata: [DONE]\n\n", json!({"choices": [{"delta": {"content": "eigener"}}]}))).into_response(); }
+            Json(json!({"choices": [{"message": {"content": "eigener"}}]})).into_response()
+        } }))).await;
+    let (wolke, _) = falsche_ki(|_| "wolke".into()).await;
+    let a = App::mit(anbieter::tests::ki(Some(anbieter::tests::anbieter(anbieter::Art::Connector, &eigener)), Some(anbieter::tests::anbieter(anbieter::Art::Cloud("Cloudflare"), &wolke))), None);
+    let (admin, kind, ..) = a.klasse().await;
+    for (s, eigen) in [(&admin, true), (&kind, false)] { assert_eq!(a.ruf("GET", "/api/ki/hinweis", s, json!(null)).await.1, json!({"cloud": "Cloudflare", "zuerst_eigener": eigen})); }
+    tokio::spawn(chat::arbeite(a.m.clone()));
+    let frage = |s: String| { let a = &a; async move {
+        let (_, c) = a.ruf("POST", "/api/chats", &s, json!({"zettel": null})).await;
+        assert_eq!(a.ruf("POST", &format!("/api/chats/{c}"), &s, json!({"text": "Hallo", "bilder": []})).await.0, 204);
+        let w = format!("/api/chats/{c}/letzte");
+        bis("Antwort", || async { a.ruf("GET", &w, &s, json!(null)).await.1["stand"] == json!("fertig") }).await;
+        a.ruf("GET", &w, &s, json!(null)).await.1["text"].as_str().unwrap().to_string()
+    } };
+    assert_eq!((frage(admin.clone()).await.as_str(), frage(kind.clone()).await.as_str()), ("eigener", "wolke"));
+    an.store(false, SeqCst);
+    assert_eq!((frage(admin.clone()).await.as_str(), frage(kind.clone()).await.as_str()), ("wolke", "wolke"));
+    // Ist die Menge weg und der Rechner aus, nimmt der Chat nichts mehr an und verbraucht nichts.
+    a.m.db.tu("INSERT INTO ki_protokoll (am, zweck, anbieter, modell, dauer, eingabe, ausgabe, ergebnis) VALUES (?, 'chat', 'Cloudflare', 'test', 1, 990000, 0, 'gut')", [db::jetzt()]).unwrap();
+    let (_, c) = a.ruf("POST", "/api/chats", &kind, json!({"zettel": null})).await;
+    let w = format!("/api/chats/{c}");
+    let (s, v) = a.ruf("POST", &w, &kind, json!({"text": "Noch eine", "bilder": []})).await;
+    assert!(s == 429 && v["fehler"].as_str().unwrap().contains("Morgen geht es weiter"), "{s} {v}");
+    assert_eq!(a.ruf("GET", &w, &kind, json!(null)).await.1["nachrichten"], json!([]));
+    an.store(true, SeqCst);
+    assert_eq!(frage(kind).await, "eigener", "der eigene Rechner springt für alle ein");
+}
+
+#[tokio::test]
 async fn viele_chatten_gleichzeitig() {
     let (url, _) = falsche_ki(|f| format!("Echo {}", f.split("Nummer ").last().and_then(|x| x.split('"').next()).unwrap_or("?"))).await;
     let a = App::mit(cloud(&url), None);

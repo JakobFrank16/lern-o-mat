@@ -31,6 +31,7 @@ pub fn beginne(zettel: Option<i64>, probe: Option<i64>, fehler: RwSignal<String>
 fn WerAntwortet() -> impl IntoView {
     let h = lade::<KiHinweis>("/api/ki/hinweis");
     move || h.wert.get().and_then(Result::ok).map(|h| view! { <p class="leise">{match h.cloud {
+        Some(c) if h.zuerst_eigener => format!("Deine Fragen beantwortet dein eigener KI-Rechner. Ist er aus, gehen sie an den KI-Dienst {c}, ohne deinen Namen und deine E-Mail-Adresse. Schreib nichts Privates hinein, auch nicht über andere."),
         Some(c) => format!("Deine Fragen beantwortet der KI-Dienst {c}. Dein Name und deine E-Mail-Adresse gehen nicht mit. Schreib nichts Privates hinein, auch nicht über andere."),
         None => "Deine Fragen beantwortet der eigene KI-Rechner. Sie gehen an keinen anderen Dienst.".into(),
     }}</p> })
