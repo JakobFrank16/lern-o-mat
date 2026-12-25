@@ -293,7 +293,7 @@ pub struct Aufgabe {
     #[serde(deserialize_with = "punkte")]
     pub punkte: u32,
     /// Leer, solange die Arbeit nicht abgegeben ist.
-    #[serde(deserialize_with = "text")]
+    #[serde(deserialize_with = "text", alias = "lösung")]
     pub loesung: String,
     /// 1 leicht, 2 mittel, 3 schwer; 0 bei älteren Arbeiten.
     #[serde(deserialize_with = "stufe")]

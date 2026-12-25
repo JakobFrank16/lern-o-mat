@@ -29,6 +29,14 @@ pub fn objekt<T: serde::de::DeserializeOwned>(s: &str) -> Result<T, String> {
     }
 }
 
+/// Der Lernzettel aus der Antwort. Modelle verschreiben sich bei langen Feldnamen („erlaerschritte“), deshalb gilt für die Erklärschritte jedes Feld mit „schritt“ im Namen.
+fn inhalt_aus(s: &str) -> Result<Inhalt, String> {
+    let mut o: serde_json::Map<String, Value> = objekt(s)?;
+    if !o.contains_key("erklaerschritte") && let Some(k) = o.keys().find(|k| k.to_lowercase().contains("schritt")).cloned() && let Some(w) = o.remove(&k) { o.insert("erklaerschritte".into(), w); }
+    if let Some(w) = o.remove("überblick") { o.entry("ueberblick").or_insert(w); }
+    serde_json::from_value(o.into()).map_err(|_| "Die KI hat fehlerhaft geantwortet.".into())
+}
+
 fn mit_bild(text: &str, jpeg: &[u8]) -> Value {
     let b = base64::engine::general_purpose::STANDARD.encode(jpeg);
     json!([{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": format!("data:image/jpeg;base64,{b}")}}])
@@ -606,7 +614,7 @@ async fn hilfen(m: &Mitte, a: &Auftrag) -> K<()> {
     #[derive(Deserialize)]
     struct Antwort { hilfen: Vec<Roh> }
     #[derive(Deserialize)]
-    struct Roh { nr: usize, #[serde(default)] tipps: Vec<String>, #[serde(default)] erklaerung: String }
+    struct Roh { nr: usize, #[serde(default)] tipps: Vec<String>, #[serde(default, alias = "erklärung")] erklaerung: String }
     let Some((thema, inhalt)) = m.db.eins("SELECT thema, inhalt FROM zettel WHERE id = ?", [a.ziel], |r| Ok((r.get::<_, String>(0)?, aus_json::<Inhalt>(&r.get::<_, String>(1)?))))? else { return Ok(()) };
     let da: HashSet<i64> = m.db.alle("SELECT frage FROM hilfen WHERE kapitel = ?", [a.ziel], |r| r.get(0))?.into_iter().collect();
     let offen: Vec<&Frage> = inhalt.fragen.iter().filter(|f| !da.contains(&i64::from(f.id))).collect();
@@ -667,9 +675,9 @@ async fn zettel(m: &Mitte, a: &Auftrag) -> K<()> {
 
     melde(m, a, &format!("„{titel}“: Lernzettel wird geschrieben"));
     let mut inhalt = m.ki.als(json!(format!("Erstelle einen Lernzettel auf Deutsch, {umfang}. {basis}\n\
-        {{\"ueberblick\":\"2-3 Sätze\",\"kernpunkte\":[\"mindestens 4\"],\"begriffe\":[\"jeder wichtige Fachbegriff, Doppelpunkt, kurze Bedeutung\"],\"erklaerschritte\":[\"jeder Eintrag ein eigener kurzer Absatz von 2 bis 4 Sätzen, der den Stoff Schritt für Schritt beibringt\"],\
+        {{\"ueberblick\":\"2-3 Sätze\",\"kernpunkte\":[\"mindestens 4\"],\"begriffe\":[\"jeder wichtige Fachbegriff, Doppelpunkt, kurze Bedeutung\"],\"schritte\":[\"jeder Eintrag ein eigener kurzer Absatz von 2 bis 4 Sätzen, der den Stoff Schritt für Schritt beibringt\"],\
         \"hinweis\":\"was unklar ist oder ergänzt wurde, sonst leer\"}}{plan}{stoff}")), 5000, |s| {
-        let mut i: Inhalt = objekt(s)?;
+        let mut i = inhalt_aus(s)?;
         // Die Liste ist schon nummeriert.
         for s in &mut i.erklaerschritte {
             if let Some((_, t)) = s.split_once(':').filter(|(v, t)| v.starts_with("Schritt ") && v.len() < 12 && !t.trim().is_empty()) { *s = t.trim().to_string(); }
@@ -945,6 +953,15 @@ pub async fn schlage_nach(m: &Mitte, titel: &str) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn erklaerschritte_auch_mit_schreibfehler() {
+        for feld in ["schritte", "erklaerschritte", "erlaerschritte", "Erklärschritte"] {
+            let i = inhalt_aus(&format!(r#"```json {{"überblick":"Ü","kernpunkte":["a","b","c"],"{feld}":["eins","zwei"]}} ```"#)).unwrap();
+            assert_eq!((i.ueberblick.as_str(), i.erklaerschritte.len(), i.pruefe()), ("Ü", 2, Ok(())), "{feld}");
+        }
+        assert!(inhalt_aus(r#"{"ueberblick":"Ü","kernpunkte":["a","b","c"]}"#).unwrap().pruefe().is_err());
+    }
 
     #[test]
     fn rueckmeldung_bleibt_kurz() {
