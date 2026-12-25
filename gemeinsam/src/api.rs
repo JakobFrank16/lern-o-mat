@@ -450,7 +450,15 @@ pub struct StationsErgebnis { pub schritt: SchrittRef, pub richtig: u32, pub ges
 // ── Chat ──────────────────────────────────────────────────────────────────
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ChatKurz { pub id: i64, pub titel: String, pub am: i64 }
+/// `oben`: angepinnt, steht vor allen anderen.
+pub struct ChatKurz { pub id: i64, pub titel: String, pub am: i64, #[serde(default)] pub oben: bool }
+
+/// So lang darf der Name eines Gesprächs sein.
+pub const CHAT_TITEL: usize = 60;
+
+/// Ändert nur, was angegeben ist.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ChatAendern { #[serde(default)] pub titel: Option<String>, #[serde(default)] pub oben: Option<bool> }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

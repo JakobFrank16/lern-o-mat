@@ -303,6 +303,32 @@ async fn link_gibt_nur_gewaehlte_zettel_frei() {
 }
 
 #[tokio::test]
+async fn gespraeche_anpinnen_und_umbenennen() {
+    let a = App::neu();
+    let (admin, kind, _, _) = a.klasse().await;
+    let mut ids = vec![];
+    for (i, text) in ["Erste", "Zweite", "Dritte"].into_iter().enumerate() {
+        let (_, id) = a.ruf("POST", "/api/chats", &kind, json!({"zettel": null})).await;
+        assert_eq!(a.ruf("POST", &format!("/api/chats/{id}"), &kind, json!({"text": text, "bilder": []})).await.0, 204);
+        a.m.db.tu("UPDATE chats SET am = ? WHERE id = ?", [100 + i as i64, id.as_i64().unwrap()]).unwrap();
+        ids.push(id);
+    }
+    let liste = || async { a.ruf("GET", "/api/chats", &kind, json!(null)).await.1.as_array().unwrap().iter().map(|c| (c["titel"].as_str().unwrap().to_string(), c["oben"].as_bool().unwrap(), c["am"].as_i64().unwrap())).collect::<Vec<_>>() };
+    let (w, x) = (format!("/api/chats/{}", ids[0]), |t: &str, oben, am| (t.to_string(), oben, am));
+    assert_eq!(liste().await, [x("Dritte", false, 102), x("Zweite", false, 101), x("Erste", false, 100)]);
+    assert_eq!(a.ruf("PUT", &w, &kind, json!({"oben": true})).await.0, 204);
+    assert_eq!(liste().await, [x("Erste", true, 100), x("Dritte", false, 102), x("Zweite", false, 101)]);
+    assert_eq!(a.ruf("PUT", &w, &kind, json!({"titel": "  Mathe \n üben "})).await.0, 204);
+    assert_eq!(liste().await[0], x("Mathe üben", true, 100), "bleibt angepinnt, Datum bleibt");
+    for t in [" \n ".to_string(), "ä".repeat(61)] { assert_eq!(a.ruf("PUT", &w, &kind, json!({"titel": t})).await.0, 400); }
+    assert_eq!(a.ruf("PUT", &w, &kind, json!({"titel": "ä".repeat(60)})).await.0, 204);
+    assert_eq!(a.ruf("PUT", &w, &admin, json!({"titel": "Fremd", "oben": false})).await.0, 404, "auch nicht der Admin");
+    assert_eq!(a.ruf("PUT", &w, "", json!({"oben": false})).await.0, 401);
+    assert_eq!(a.ruf("PUT", &w, &kind, json!({"oben": false})).await.0, 204);
+    assert_eq!(liste().await[2], x(&"ä".repeat(60), false, 100));
+}
+
+#[tokio::test]
 async fn chat_sieht_nur_die_person_selbst() {
     let a = App::neu();
     let (admin, kind, z, _) = a.klasse().await;

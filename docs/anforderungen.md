@@ -73,8 +73,9 @@ Eindeutige Fälle werden berichtigt und sichtbar gekennzeichnet, unklare dem Adm
 ## Chat
 
 - Alle mit Konto können der KI Fragen stellen, frei, zu einem sichtbaren Lernzettel oder zur eigenen Probearbeit. Vor der Abgabe kennt die KI die Musterlösung nicht.
-- Die KI kennt Bundesland, Schulart, Klasse und Thema aus dem Profil, nie Name oder E-Mail. Die Chatseite sagt, welcher Dienst antwortet. Bilder lassen sich aufnehmen, auswählen oder einfügen (höchstens 4 je Nachricht).
+- Die KI kennt Bundesland, Schulart, Klasse und Thema aus dem Profil, nie Name oder E-Mail. Die Chatseite sagt, welcher Dienst antwortet: Das steht mit den anderen Hinweisen hinter dem „i“ neben der Überschrift. Bilder lassen sich aufnehmen, auswählen oder einfügen (höchstens 4 je Nachricht).
 - Gespräche sieht nur die Person selbst, auch der Admin nicht. Bilder werden nach 24 Stunden gelöscht.
+- Hinter den drei Punkten in der Liste: Anpinnen, Umbenennen und Löschen. Angepinnte stehen oben, ein Name hat höchstens 60 Zeichen. Gelöscht wird erst nach einem zweiten Tippen, weil es sich nicht zurückholen lässt.
 - Mitschüler: höchstens 6 Fragen in der Minute und 40 in 24 Stunden, auch wenn sie Gespräche löschen. Dazu höchstens 20 bewertete Probearbeiten in 24 Stunden. Ist der KI-Rechner aus, wartet die Frage.
 - **Ohne PC:** Ein Knopf im Chat hilft auch, wenn der KI-Rechner aus ist, und verbraucht nichts von ihm. Er braucht ein Gespräch zu einem Lernzettel, den die Person lesen darf.
   - **Am PC oder Laptop** antwortet eine kleine KI im Browser (WebLLM mit Qwen3.5-2B), ohne Konto. Sie lädt beim ersten Mal 1,1 GB, die Frage verlässt dafür das Gerät nicht. Gespeichert wird die Antwort wie alle anderen im Gespräch, gekennzeichnet als „vom Gerät“.

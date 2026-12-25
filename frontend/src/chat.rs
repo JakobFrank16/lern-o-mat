@@ -1,9 +1,9 @@
 //! Chat mit der KI: Gespräche und die Ansicht eines Gesprächs.
-use crate::{bild, konto::Sicher, netz::*, zettel::GrafikBild};
+use crate::{bild, glas::Symbol, konto::Sicher, netz::*, zettel::GrafikBild};
 use gemeinsam::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use wasm_bindgen::prelude::{Closure, wasm_bindgen};
+use wasm_bindgen::{JsCast, prelude::{Closure, wasm_bindgen}};
 
 #[wasm_bindgen]
 extern "C" {
@@ -38,11 +38,19 @@ fn WerAntwortet() -> impl IntoView {
 
 #[component]
 pub fn Liste() -> impl IntoView {
-    let (fehler, wahl) = (RwSignal::new(String::new()), RwSignal::new(String::new()));
+    let (fehler, wahl, info) = (RwSignal::new(String::new()), RwSignal::new(String::new()), RwSignal::new(false));
     let zettel = lade::<Vec<ZettelKurz>>("/api/zettel");
+    let gespraeche = lade::<Vec<ChatKurz>>("/api/chats");
     view! {
         <div class="zettel">
-            <h1>"Frag die KI"</h1>
+            <div class="kopf"><h1>"Frag die KI"</h1>
+                <button type="button" class="rund" class:an=info aria-label="Infos zum Chat" aria-controls="chat-info" aria-expanded=move || info.get().to_string() on:click=move |_| info.update(|i| *i = !*i)><Symbol name="info"/></button></div>
+            <div id="chat-info" class="box" hidden=move || !info.get()>
+                <p class="leise">"Deine Gespräche siehst nur du. Bilder werden nach 24 Stunden gelöscht. Die KI kann sich irren."</p>
+                <WerAntwortet/>
+                <p class="leise">"Geht es gerade nicht weiter? Wähle unten einen Lernzettel, schreib deine Frage und tippe auf „Ohne PC“. Am PC oder Laptop antwortet dann eine kleine KI direkt im Browser, am Handy siehst du die passenden Stellen."</p>
+                <p class="leise">"Tippe bei einem Gespräch auf die drei Punkte, um es anzupinnen, umzubenennen oder zu löschen."</p>
+            </div>
             <p>"Stell Fragen zu einem Thema oder schick ein Foto von einer Aufgabe. Du kannst dir auch etwas zeichnen lassen, zum Beispiel: „Zeichne eine Mindmap zu …“."</p>
             <label for="worum">"Worum geht es?"</label>
             <select id="worum" on:change=move |ev| wahl.set(event_target_value(&ev))>
@@ -51,14 +59,69 @@ pub fn Liste() -> impl IntoView {
             </select>
             <p class="fehler" role="alert">{fehler}</p>
             <button on:click=move |_| beginne(wahl.get_untracked().parse().ok(), None, fehler)>"Neues Gespräch"</button>
-            <p class="leise">"Deine Gespräche siehst nur du. Bilder werden nach 24 Stunden gelöscht. Die KI kann sich irren."</p>
-            <WerAntwortet/>
-            <p class="leise">"Geht es gerade nicht weiter? Wähle oben einen Lernzettel, schreib deine Frage und tippe auf „Ohne PC“. Am PC oder Laptop antwortet dann eine kleine KI direkt im Browser, am Handy siehst du die passenden Stellen."</p>
         </div>
-        {lade::<Vec<ChatKurz>>("/api/chats").zeige(|l| (!l.is_empty()).then(|| view! { <div class="zettel"><h2>"Deine Gespräche"</h2>
-            {l.into_iter().map(|c| view! { <a class="zeile" href=format!("#/chat/{}", c.id)><span>{c.titel}<br/><span class="leise">{datum(c.am)}</span></span></a> }).collect_view()}
-        </div> }))}
+        <Gespraeche liste=gespraeche/>
     }
+}
+
+/// Alle Gespräche. Nur ein Menü ist zugleich offen und nur ein Gespräch im Umbenennen.
+#[component]
+fn Gespraeche(liste: Geladen<Vec<ChatKurz>>) -> impl IntoView {
+    let (offen, name, fehler) = (RwSignal::new(None::<i64>), RwSignal::new(None::<i64>), RwSignal::new(String::new()));
+    let zu = move || if offen.try_get_untracked().flatten().is_some() { offen.set(None) };
+    // Tippen woanders oder Escape schließt das Menü.
+    let tippen = window_event_listener(leptos::ev::pointerdown, move |ev| {
+        if !ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()).is_some_and(|e| matches!(e.closest(".gespraech.offen .rund, .menue"), Ok(Some(_)))) { zu() }
+    });
+    let taste = window_event_listener(leptos::ev::keydown, move |ev| if ev.key() == "Escape" { zu() });
+    on_cleanup(move || { tippen.remove(); taste.remove(); });
+    liste.zeige(move |l| (!l.is_empty()).then(|| view! { <div class="zettel"><h2>"Deine Gespräche"</h2>
+        <p class="fehler" role="alert">{fehler}</p>
+        {l.into_iter().map(|c| view! { <Gespraech c liste offen name fehler/> }).collect_view()}
+    </div> }))
+}
+
+/// Ein Gespräch in der Liste. Hinter den drei Punkten: Anpinnen, Umbenennen und Löschen.
+#[component]
+fn Gespraech(c: ChatKurz, liste: Geladen<Vec<ChatKurz>>, offen: RwSignal<Option<i64>>, name: RwSignal<Option<i64>>, fehler: RwSignal<String>) -> impl IntoView {
+    let ChatKurz { id, titel, am, oben } = c;
+    let titel = StoredValue::new(titel);
+    let (feld, menue) = (NodeRef::<leptos::html::Input>::new(), NodeRef::<leptos::html::Div>::new());
+    let (sicher, hoch) = (RwSignal::new(false), RwSignal::new(false));
+    let auf = Memo::new(move |_| offen.get() == Some(id));
+    Effect::new(move |_| {
+        if !auf.get() { sicher.set(false); return; }
+        // Ganz unten läge das Menü sonst hinter der Tab-Leiste: Dort klappt es nach oben auf.
+        if let Some(m) = menue.get() && let Some(z) = m.parent_element() {
+            let platz = window().inner_height().ok().and_then(|h| h.as_f64()).unwrap_or(0.0) - 90.0 - z.get_bounding_client_rect().bottom();
+            hoch.set(f64::from(m.offset_height()) > platz);
+        }
+    });
+    Effect::new(move |_| if name.get() == Some(id) && let Some(f) = feld.get() { f.set_value(&titel.get_value()); let _ = f.focus(); f.select(); });
+    let schicke = move |art: &'static str, daten: ChatAendern| {
+        fehler.set(String::new());
+        spawn_local(async move {
+            let r = sende::<()>(art, &format!("/api/chats/{id}"), &daten).await;
+            let _ = offen.try_set(None);
+            match r { Ok(()) => { let _ = name.try_set(None); liste.neu(); } Err(e) => { let _ = fehler.try_set(e); } }
+        });
+    };
+    move || if name.get() == Some(id) {
+        let neu = RwSignal::new(titel.get_value());
+        view! { <form class="umbenennen" on:submit=move |ev| { ev.prevent_default(); schicke("PUT", ChatAendern { titel: Some(neu.get_untracked()), oben: None }) }>
+            <input node_ref=feld aria-label="Name des Gesprächs" maxlength=CHAT_TITEL.to_string() enterkeyhint="done" bind:value=neu on:keydown=move |ev| if ev.key() == "Escape" { name.set(None) }/>
+            <button class="klein" disabled=move || neu.with(|t| t.trim().is_empty())>"Speichern"</button>
+            <button type="button" class="alt klein" on:click=move |_| name.set(None)>"Abbrechen"</button>
+        </form> }.into_any()
+    } else { view! { <div class="gespraech" class:offen=auf>
+        <a class="zeile" href=format!("#/chat/{id}")><span>{titel.get_value()}<br/><span class="leise">{oben.then(|| view! { <Symbol name="nadel"/>"Angepinnt · " })}{datum(am)}</span></span></a>
+        <button type="button" class="rund" aria-label=format!("Mehr zu „{}“", titel.get_value()) aria-expanded=move || auf.get().to_string() on:click=move |_| offen.set((!auf.get_untracked()).then_some(id))><Symbol name="mehr"/></button>
+        {move || auf.get().then(|| view! { <div class="menue" class:hoch=hoch node_ref=menue role="group" aria-label="Gespräch bearbeiten">
+            <button type="button" on:click=move |_| schicke("PUT", ChatAendern { titel: None, oben: Some(!oben) })>{if oben { "Nicht mehr anpinnen" } else { "Anpinnen" }}<Symbol name="nadel"/></button>
+            <button type="button" on:click=move |_| { offen.set(None); name.set(Some(id)) }>"Umbenennen"<Symbol name="stift"/></button>
+            <button type="button" class="weg" on:click=move |_| if sicher.get_untracked() { schicke("DELETE", ChatAendern::default()) } else { sicher.set(true) }>{move || if sicher.get() { "Wirklich löschen?" } else { "Löschen" }}<Symbol name="tonne"/></button>
+        </div> })}
+    </div> }.into_any() }
 }
 
 /// **fett** innerhalb einer Zeile.

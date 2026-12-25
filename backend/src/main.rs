@@ -190,7 +190,7 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/pfade/{id}/probe", post(api::pfad_probe))
         .route("/api/pfade/{id}/station", post(api::station))
         .route("/api/chats", get(chat::liste).post(chat::neu))
-        .route("/api/chats/{id}", get(chat::eins).post(chat::sende).delete(chat::weg))
+        .route("/api/chats/{id}", get(chat::eins).post(chat::sende).put(chat::aendere).delete(chat::weg))
         .route("/api/chats/{id}/letzte", get(chat::letzte))
         .route("/api/chats/{id}/stoff", get(chat::stoff))
         .route("/api/chats/{id}/einfuegen", post(chat::einfuegen))

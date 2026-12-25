@@ -190,3 +190,11 @@ div:has(+.schreiben){scroll-margin-bottom:9rem}
 .bereiche .knopf{width:auto;margin:0}.feld>span{display:block;margin-bottom:6px}.feld>:not(span){font-weight:400!important}
 details.zettel>summary{font-size:1.1rem}.quellen li{margin:8px 0;overflow-wrap:anywhere}
 .schreiben .leiste button.alt{margin-left:0}.eigene{padding:8px 14px 10px;margin:6px 0;border-radius:20px;background:var(--karte)}.eigene p{margin:4px 0}.eigene .leise{font-size:.85rem;line-height:1.35}.eigene progress{width:100%}.eigene .stellen{max-height:30vh;overflow:auto}.eigene summary{cursor:pointer;padding:10px 0;font-size:.95rem}.schreiben .eigene textarea{field-sizing:fixed;height:5.4rem;font-size:.9rem;padding:8px 12px}.dienste{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.dienste>*{margin:0!important}
+/* ── Gespräche ── */
+.kopf{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:.6rem}.kopf h1{margin:0}.kopf .rund{margin-right:-10px}
+.gespraech{position:relative;display:flex;align-items:center;gap:4px}.gespraech+.gespraech,.gespraech+.umbenennen,.umbenennen+.gespraech{border-top:1px solid var(--line)}
+.gespraech .zeile{flex:1;min-width:0;border:0}.gespraech .leise .symbol{width:1em;height:1em;margin-right:3px;vertical-align:-.12em}.gespraech>.rund{color:var(--leise);margin-right:-10px}.gespraech>.rund .symbol{stroke-width:3}
+.menue{position:absolute;z-index:2;top:calc(50% + 22px);right:0;width:min(16rem,100%);padding:6px;border-radius:22px;background:var(--karte);box-shadow:0 0 0 .5px var(--line),0 12px 40px rgb(0 0 0/.28);transform-origin:top right;animation:plopp .2s var(--ruhig)}
+.menue.hoch{top:auto;bottom:calc(50% + 22px);transform-origin:bottom right}
+.menue button{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0;padding:8px 14px;border-radius:16px;font-weight:500;text-align:left;color:var(--ink);background:none}.menue button.weg{color:var(--schlecht)}.menue button:active{background:var(--paper);scale:1}@media(hover:hover){.menue button:hover{background:var(--paper)}}
+.umbenennen{padding:10px 0}.umbenennen button{margin-top:12px}

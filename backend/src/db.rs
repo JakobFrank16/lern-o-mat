@@ -90,7 +90,7 @@ fn auf_fassung_2(c: &mut Connection) -> rusqlite::Result<()> {
     c.execute_batch("PRAGMA foreign_keys=ON;")
 }
 
-const FASSUNG: i64 = 5;
+const FASSUNG: i64 = 6;
 
 /// Fassung 3: Eine Probearbeit umfasst alle Themen und Stufen, im Lernpfad auch über mehrere Zettel. Grafiken im Chat, Sterne, Rückmeldung der KI.
 /// Ältere Arbeiten bleiben für alle, die sie schon bearbeitet haben.
@@ -140,6 +140,11 @@ const FASSUNG_5: &str = "BEGIN;
 ALTER TABLE nachrichten ADD COLUMN herkunft TEXT NOT NULL DEFAULT '';
 PRAGMA user_version=5; COMMIT;";
 
+/// Fassung 6: Gespräche lassen sich oben anpinnen.
+const FASSUNG_6: &str = "BEGIN;
+ALTER TABLE chats ADD COLUMN oben INTEGER NOT NULL DEFAULT 0;
+PRAGMA user_version=6; COMMIT;";
+
 impl Db {
     pub fn oeffne(pfad: &Path) -> rusqlite::Result<Self> {
         let c = Connection::open(pfad)?;
@@ -167,6 +172,7 @@ impl Db {
         if version < 3 { c.execute_batch(FASSUNG_3)?; }
         if version < 4 { c.execute_batch(FASSUNG_4)?; }
         if version < 5 { c.execute_batch(FASSUNG_5)?; }
+        if version < 6 { c.execute_batch(FASSUNG_6)?; }
         // Beim letzten Beenden unterbrochene Aufträge laufen neu.
         c.execute("UPDATE auftraege SET status='wartet' WHERE status='laeuft'", [])?;
         Ok(Self(Mutex::new(c)))

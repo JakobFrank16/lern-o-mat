@@ -48,7 +48,7 @@ pub fn bilder_von(m: &Mitte, nutzer: i64) -> R<Vec<std::path::PathBuf>> {
 fn datei(m: &Mitte, id: i64) -> std::path::PathBuf { m.fotos().join(format!("c{id}.jpg")) }
 
 pub async fn liste(State(m): State<Mitte>, n: Nutzer) -> R<Json<Vec<ChatKurz>>> {
-    Ok(Json(m.db.alle("SELECT id, titel, am FROM chats WHERE nutzer = ? AND titel != '' ORDER BY am DESC LIMIT 100", [n.0.id], |r| Ok(ChatKurz { id: r.get(0)?, titel: r.get(1)?, am: r.get(2)? }))?))
+    Ok(Json(m.db.alle("SELECT id, titel, am, oben FROM chats WHERE nutzer = ? AND titel != '' ORDER BY oben DESC, am DESC LIMIT 100", [n.0.id], |r| Ok(ChatKurz { id: r.get(0)?, titel: r.get(1)?, am: r.get(2)?, oben: r.get(3)? }))?))
 }
 
 fn vorladen(m: &Mitte) {
@@ -86,6 +86,16 @@ pub async fn stoff(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<
     Ok(Json(ki::zettel_text(&api::kapitel_fuer(&m, &k)?, MITNEHMEN)))
 }
 
+/// Umbenennen und anpinnen. Das Datum bleibt, damit das Gespräch nicht nach vorn springt.
+pub async fn aendere(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>, Json(x): Json<ChatAendern>) -> R<StatusCode> {
+    mein_chat(&m, &n, id)?;
+    let titel = x.titel.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "));
+    if titel.as_ref().is_some_and(String::is_empty) { return Err(Fehler::eingabe("Gib dem Gespräch einen Namen.")); }
+    if titel.as_ref().is_some_and(|t| t.chars().count() > CHAT_TITEL) { return Err(Fehler::eingabe("Der Name ist zu lang. Höchstens 60 Zeichen.")); }
+    m.db.tu("UPDATE chats SET titel = coalesce(?, titel), oben = coalesce(?, oben) WHERE id = ? AND nutzer = ?", params![titel, x.oben, id, n.0.id])?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub async fn weg(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<StatusCode> {
     mein_chat(&m, &n, id)?;
     for b in m.db.alle("SELECT id FROM chat_bilder WHERE chat = ?", [id], |r| r.get(0))? { let _ = std::fs::remove_file(datei(&m, b)); }
@@ -110,7 +120,7 @@ pub async fn bild_zeigen(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>)
     Ok(([(header::CONTENT_TYPE, "image/jpeg")], b))
 }
 
-fn titel_aus(frage: &str) -> String { if frage.is_empty() { "Frage zu einem Bild".into() } else { frage.lines().next().unwrap_or("").chars().take(60).collect() } }
+fn titel_aus(frage: &str) -> String { if frage.is_empty() { "Frage zu einem Bild".into() } else { frage.lines().next().unwrap_or("").chars().take(CHAT_TITEL).collect() } }
 
 pub async fn sende(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>, Json(x): Json<NeueNachricht>) -> R<StatusCode> {
     let (_, titel) = mein_chat(&m, &n, id)?;
