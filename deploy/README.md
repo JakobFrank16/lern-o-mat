@@ -8,7 +8,7 @@ Ein Programm unter systemd, davor der gemeinsame Traefik, wie bei den anderen Ap
 | Wörterbücher | `/opt/lern-o-mat/woerterbuch/` |
 | Datenbank und wartende Fotos | `/var/lib/lern-o-mat/` |
 | Zugang zur KI (nur root, nicht im Repo) | `/etc/lern-o-mat/ki.env` |
-| Mistral und E-Mail, freiwillig (nur root, nicht im Repo) | `/etc/lern-o-mat/cloud.env` |
+| Cloud-KI und E-Mail, freiwillig (nur root, nicht im Repo) | `/etc/lern-o-mat/cloud.env` |
 | Dienst | `/etc/systemd/system/lern-o-mat.service` |
 | Deploy-Skript | `/usr/local/sbin/lern-o-mat-deploy` |
 | Route | `/etc/traefik/dynamic/lern-o-mat.yml` |
@@ -62,7 +62,7 @@ Passwort und Tokens entstehen auf dem Server und bleiben dort. Außen ist `https
 
 Den Windows-PC verbindet `ki/verbinden.ps1`. Anleitung, Zugänge und Fehlersuche: [docs/ki-verbindung.md](../docs/ki-verbindung.md).
 
-## Mistral und E-Mail anschließen (freiwillig)
+## Cloud-KI und E-Mail anschließen (freiwillig)
 
 Ohne diese Datei geht nichts in die Cloud. Zu Kosten und Datenschutz erst [docs/ki-verbindung.md](../docs/ki-verbindung.md) lesen.
 
@@ -71,7 +71,11 @@ ssh -t vServer 'install -m 600 /dev/null /etc/lern-o-mat/cloud.env && nano /etc/
 ```
 
 ```ini
-MISTRAL_API_KEY=…
+# Kostenlos, für den Chat:
+CLOUDFLARE_KONTO=…
+CLOUDFLARE_API_KEY=…
+# Oder Mistral, kostet Geld:
+# MISTRAL_API_KEY=…
 # Nur für Nachrichten über Anfragen und Freischaltung:
 SMTP_HOST=…
 SMTP_NUTZER=…

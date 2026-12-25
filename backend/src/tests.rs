@@ -648,7 +648,7 @@ async fn falsche_ki(antworte: fn(&str) -> String) -> (String, Gesehen) {
     (anbieter::tests::server(app).await, gesehen)
 }
 
-fn cloud(url: &str) -> anbieter::Ki { anbieter::tests::ki(None, Some(anbieter::tests::anbieter(anbieter::Art::Mistral, url))) }
+fn cloud(url: &str) -> anbieter::Ki { anbieter::tests::ki(None, Some(anbieter::tests::anbieter(anbieter::Art::Cloud("Mistral"), url))) }
 
 async fn bis<F: Future<Output = bool>>(was: &str, mut f: impl FnMut() -> F) {
     for _ in 0..500 { if f().await { return; } tokio::time::sleep(std::time::Duration::from_millis(20)).await; }

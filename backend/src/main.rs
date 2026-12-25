@@ -221,7 +221,7 @@ async fn main() {
     let adresse_von = |name: &str, sonst: &str| umgebung(name, sonst).trim_end_matches('/').to_string();
     let lokal = Some(anbieter::Anbieter { art: anbieter::Art::Connector, url: adresse_von("KI_URL", ""), token: geheim("KI_TOKEN"), geraet: geheim("KI_GERAETE_TOKEN"), modell: umgebung("KI_MODELL", "ollama/lern-o-mat-vl:8b") }).filter(|a| !a.url.is_empty());
     // Ohne Schlüssel geht nichts in die Cloud.
-    let cloud = Some(anbieter::Anbieter { art: anbieter::Art::Mistral, url: adresse_von("MISTRAL_URL", "https://api.mistral.ai"), token: geheim("MISTRAL_API_KEY"), geraet: String::new(), modell: umgebung("MISTRAL_MODELL", "mistral-small-latest") }).filter(|a| !a.token.is_empty());
+    let cloud = anbieter::Anbieter::cloud(geheim);
     let m: Mitte = Arc::new(Innen {
         ki: anbieter::Ki {
             client: reqwest::Client::builder().connect_timeout(std::time::Duration::from_secs(10)).timeout(std::time::Duration::from_secs(900)).build().unwrap(),
@@ -230,6 +230,7 @@ async fn main() {
             hefte_in_cloud: umgebung("MISTRAL_HEFTE", "0") == "1",
             tagesgrenze: umgebung("MISTRAL_TOKEN_JE_TAG", "1000000").parse().expect("MISTRAL_TOKEN_JE_TAG ist keine Zahl"),
             plaetze: tokio::sync::Semaphore::new(anbieter::ZUGLEICH),
+            leer_bis: Default::default(),
             db: db.clone(),
             vorrang: Default::default(),
             benutzt: Default::default(),

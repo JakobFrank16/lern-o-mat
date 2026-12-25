@@ -14,6 +14,7 @@ Stand: 24.12.2026. Version 1 ist mit dem Auftraggeber abgestimmt, die Erweiterun
 - Beim Link wählt der Admin, welche Lernzettel er freigibt. Die Auswahl lässt sich später ändern und gilt sofort für alle, die den Link benutzt haben. Wer schon ein Konto hat, schaltet mit dem Link weitere Zettel frei. Ein gesperrter Link nimmt niemanden mehr auf, bestehende Freigaben bleiben.
 - Zusätzlich kann der Admin einen Zettel für alle Konten freigeben.
 - Passwort vergessen: Der Admin erzeugt einen einmaligen Link.
+- Beim Eintippen ist das Passwort verdeckt. Das Auge im Feld macht es lesbar.
 
 ## Lernzettel erstellen
 
@@ -100,7 +101,7 @@ Eindeutige Fälle werden berichtigt und sichtbar gekennzeichnet, unklare dem Adm
 
 - Backend: Rust mit Axum und SQLite. Frontend: Rust mit Leptos (WebAssembly), Aussehen siehe „Oberfläche“.
 - Ein Binary mit eingebetteter PWA, Makefile, systemd und Traefik auf dem vServer, nach dem Muster von `../doppelkopf`, mit eigenem Login statt Spielothek-Anmeldung.
-- Zwei KI-Anbieter hinter einer Schnittstelle (`anbieter.rs`): eigener KI-Rechner und, nur mit Schlüssel, Mistral. Wer was bekommt: [ki-verbindung.md](ki-verbindung.md). Heftseiten gehen nur mit `MISTRAL_HEFTE=1` in die Cloud. Protokolliert werden Mengen, nie Inhalte oder Personen.
+- Zwei KI-Anbieter hinter einer Schnittstelle (`anbieter.rs`): eigener KI-Rechner und, nur mit Schlüssel, ein Cloud-Dienst (Cloudflare oder Mistral). Mit Cloud-Dienst antwortet der Chat auf jedem Gerät, auch am Handy und wenn der PC aus ist. Cloudflare ist kostenlos und bekommt nur Chat und Korrekturen; ist die Tagesmenge leer, übernimmt der eigene KI-Rechner. Wer was bekommt: [ki-verbindung.md](ki-verbindung.md). Heftseiten gehen nur mit `MISTRAL_HEFTE=1` in die Cloud. Protokolliert werden Mengen, nie Inhalte oder Personen.
 - Lokale KI über `../ai-connector`: Server auf dem vServer (freien Speicher vorher messen), Worker und Ollama auf dem PC des Admins. `claude-code/*`-Modelle werden nicht benutzt.
 - Grenzen von `ai-connector`: höchstens 8 Bilder je Anfrage und 5 MB je Bild, `response_format` wird ignoriert (JSON selbst prüfen und neu anfordern), Bilder nicht in privaten Jobs.
 - Der Worker läuft als Windows-Programm, weil WSL Ollama auf 127.0.0.1 nicht erreicht. Lokal starten: `ki/lokal.sh start`.

@@ -45,8 +45,14 @@ fn lage() -> Lage { LAGE.try_with(|l| *l).unwrap_or(Lage { zweck: "sonstiges", h
 pub enum Art {
     /// Eigener Rechner mit Ollama hinter dem ai-connector.
     Connector,
-    Mistral,
+    /// Dienst im Internet mit OpenAI-Schnittstelle, mit seinem Namen für die Oberfläche.
+    Cloud(&'static str),
 }
+
+/// Kostenlos bis zu einer Tagesmenge, danach lehnt der Dienst bis Mitternacht (UTC) ab. Deshalb nur für das, worauf jemand wartet.
+const CLOUDFLARE: Art = Art::Cloud("Cloudflare");
+const GUTHABEN_LEER: &str = "Das Guthaben beim KI-Dienst ist aufgebraucht.";
+const MENGE_LEER: &str = "Die kostenlosen KI-Antworten für heute sind aufgebraucht. Morgen geht es weiter.";
 
 pub struct Anbieter {
     pub art: Art,
@@ -58,21 +64,36 @@ pub struct Anbieter {
 }
 
 impl Anbieter {
-    pub fn name(&self) -> &'static str { match self.art { Art::Connector => "Eigener KI-Rechner", Art::Mistral => "Mistral" } }
+    pub fn name(&self) -> &'static str {
+        match self.art { Art::Connector => "Eigener KI-Rechner", Art::Cloud(name) => name }
+    }
+
+    /// Cloudflare oder Mistral, sobald ein Schlüssel da ist. Cloudflare geht vor, weil es kostenlos ist.
+    pub fn cloud(wert: impl Fn(&str) -> String) -> Option<Self> {
+        let konto = format!("https://api.cloudflare.com/client/v4/accounts/{}/ai", wert("CLOUDFLARE_KONTO"));
+        [(CLOUDFLARE, "CLOUDFLARE", konto.as_str(), "@cf/google/gemma-4-26b-a4b-it"), (Art::Cloud("Mistral"), "MISTRAL", "https://api.mistral.ai", "mistral-small-latest")].into_iter().find_map(|(art, kurz, url, modell)| {
+            let oder = |feld: &str, sonst: &str| Some(wert(&format!("{kurz}_{feld}"))).filter(|w| !w.is_empty()).unwrap_or_else(|| sonst.into());
+            let token = oder("API_KEY", "");
+            (!token.is_empty()).then(|| Self { art, url: oder("URL", url).trim_end_matches('/').into(), token, geraet: String::new(), modell: oder("MODELL", modell) })
+        })
+    }
 
     fn koerper(&self, nachrichten: &Value, laenge: u32, strom: bool) -> Value {
         let mut v = json!({"model": self.modell, "max_tokens": laenge, "messages": nachrichten});
         if strom { v["stream"] = json!(true); }
-        // Der Connector kennt den JSON-Modus nicht.
-        if self.art == Art::Mistral && !strom && nachrichten.to_string().contains(NUR_JSON) { v["response_format"] = json!({"type": "json_object"}); }
+        // Ohne langes Nachdenken: Das zählt mit und dauert.
+        if self.art == CLOUDFLARE { v["chat_template_kwargs"] = json!({"enable_thinking": false}); }
+        // Den JSON-Modus kennt der Connector nicht, bei Cloudflare hängt er vom Modell ab.
+        if !matches!(self.art, Art::Connector | CLOUDFLARE) && !strom && nachrichten.to_string().contains(NUR_JSON) { v["response_format"] = json!({"type": "json_object"}); }
         v
     }
 
     fn fehler(&self, status: u16, v: &Value) -> KiFehler {
-        if self.art == Art::Mistral {
+        if self.art != Art::Connector {
             return match status {
+                429 if menge_leer(v) => NichtDa(MENGE_LEER.into()),
                 401 | 403 => NichtDa("Der KI-Dienst lehnt den Zugang ab. Der Admin muss den Schlüssel prüfen.".into()),
-                402 => NichtDa("Das Guthaben beim KI-Dienst ist aufgebraucht.".into()),
+                402 => NichtDa(GUTHABEN_LEER.into()),
                 429 => NichtDa("Der KI-Dienst ist gerade überlastet.".into()),
                 400..500 => Unbrauchbar(format!("Der KI-Dienst lehnt die Anfrage ab ({status}).")),
                 _ => NichtDa("Der KI-Dienst hat gerade ein Problem.".into()),
@@ -98,12 +119,17 @@ pub struct Ki {
     /// So viele Token gehen in 24 Stunden höchstens in die Cloud. Schützt vor unerwarteten Kosten.
     pub tagesgrenze: i64,
     pub plaetze: Semaphore,
+    /// Bis dahin ist die kostenlose Tagesmenge oder das Guthaben der Cloud leer.
+    pub leer_bis: AtomicI64,
     pub db: Arc<Db>,
     /// Wahr, solange jemand chattet: Dann pausieren die langen Aufträge auf dem eigenen KI-Rechner.
     pub vorrang: tokio::sync::watch::Sender<bool>,
     /// Letzte Anfrage; nach 5 Minuten Pause entlädt Ollama das Modell.
     pub benutzt: AtomicI64,
 }
+
+/// Cloudflare meldet damit das Ende der kostenlosen Tagesmenge, andere 429 gehen schnell vorbei.
+fn menge_leer(v: &Value) -> bool { let t = v.to_string(); t.contains("3036") || t.contains("daily free allocation") }
 
 fn hat_bild(nachrichten: &Value) -> bool {
     nachrichten.as_array().into_iter().flatten().any(|n| n["content"].as_array().into_iter().flatten().any(|t| t["type"] == "image_url"))
@@ -118,9 +144,14 @@ fn verbrauch(v: &Value, nachrichten: &Value, text: &str) -> (i64, i64) {
 impl Ki {
     pub fn eingerichtet(&self) -> bool { self.lokal.is_some() || self.cloud.is_some() }
 
+    /// Die Cloud, solange sie noch antwortet. Ist Tagesmenge oder Guthaben leer, springt der eigene KI-Rechner ein.
+    pub fn cloud_frei(&self) -> Option<&Anbieter> { self.cloud.as_ref().filter(|_| self.lokal.is_none() || jetzt() >= self.leer_bis.load(Relaxed)) }
+
     fn waehle(&self, nachrichten: &Value) -> K<&Anbieter> {
         let heft = lage().heft || hat_bild(nachrichten);
-        match (&self.cloud, &self.lokal) {
+        // Lange Aufträge würden die kostenlose Menge sofort aufbrauchen.
+        let cloud = self.cloud_frei().filter(|c| c.art != CLOUDFLARE || self.lokal.is_none() || matches!(lage().zweck, "chat" | "korrektur"));
+        match (cloud, &self.lokal) {
             (Some(c), _) if !heft || self.hefte_in_cloud => Ok(c),
             (_, Some(l)) => Ok(l),
             (Some(_), None) => Err(Unbrauchbar("Fotos und Heftseiten bleiben auf dem eigenen KI-Rechner, und der ist nicht eingerichtet.".into())),
@@ -141,8 +172,9 @@ impl Ki {
 
     /// Schickt die Anfrage. Bei der Cloud mit neuem Versuch, wenn der Fehler vorübergeht.
     async fn schicke(&self, a: &Anbieter, koerper: &Value) -> K<reqwest::Response> {
-        let cloud = a.art == Art::Mistral;
+        let cloud = a.art != Art::Connector;
         if cloud && self.heute_verbraucht() >= self.tagesgrenze { return Err(NichtDa("Das KI-Kontingent für heute ist aufgebraucht. Später geht es weiter.".into())); }
+        if a.art == CLOUDFLARE && jetzt() < self.leer_bis.load(Relaxed) { return Err(NichtDa(MENGE_LEER.into())); }
         let nicht_da = || NichtDa(if cloud { "Der KI-Dienst ist nicht erreichbar." } else { "Der KI-Server ist nicht erreichbar." }.into());
         for warten in if cloud { &[1000u64, 3000, 0][..] } else { &[0][..] } {
             let mut r = self.client.post(format!("{}/v1/chat/completions", a.url)).bearer_auth(&a.token).json(koerper);
@@ -153,6 +185,9 @@ impl Ki {
                     let status = r.status().as_u16();
                     let pause = r.headers().get("retry-after").and_then(|h| h.to_str().ok()?.parse::<u64>().ok()).map(|s| s * 1000);
                     let f = a.fehler(status, &r.json().await.unwrap_or_default());
+                    // Guthaben kann jederzeit aufgeladen werden, deshalb bald wieder versuchen.
+                    if status == 402 { self.leer_bis.store(jetzt() + 3600, Relaxed); }
+                    if f == NichtDa(MENGE_LEER.into()) { self.leer_bis.store((jetzt() / TAG + 1) * TAG, Relaxed); return Err(f); }
                     if !(status == 429 || status >= 500) || pause.is_some_and(|p| p > 20_000) { return Err(f); }
                     (f, pause)
                 }
@@ -166,7 +201,7 @@ impl Ki {
     }
 
     async fn platz(&self, a: &Anbieter) -> Option<tokio::sync::SemaphorePermit<'_>> {
-        if a.art == Art::Mistral { self.plaetze.acquire().await.ok() } else { None }
+        if a.art != Art::Connector { self.plaetze.acquire().await.ok() } else { None }
     }
 
     pub async fn frage(&self, inhalt: Value, laenge: u32) -> K<String> {
@@ -246,10 +281,16 @@ impl Ki {
     }
 
     pub async fn da(&self, a: &Anbieter) -> Result<(), String> {
-        let r = self.client.get(format!("{}/v1/models", a.url)).bearer_auth(&a.token).timeout(Duration::from_secs(5)).send().await.map_err(|_| "Nicht erreichbar.")?;
+        // Cloudflare hat keine Liste unter /v1/models, dafür eine Suche.
+        let pfad = if a.art == CLOUDFLARE { format!("models/search?search={}", a.modell.rsplit('/').next().unwrap_or_default()) } else { "v1/models".into() };
+        let r = self.client.get(format!("{}/{pfad}", a.url)).bearer_auth(&a.token).timeout(Duration::from_secs(5)).send().await.map_err(|_| "Nicht erreichbar.")?;
         if matches!(r.status().as_u16(), 401 | 403) { return Err("Der Zugang wird abgelehnt. Schlüssel prüfen.".into()); }
+        if a.art == CLOUDFLARE && r.status().is_client_error() { return Err("Der Zugang wird abgelehnt. Schlüssel und Konto-ID prüfen.".into()); }
         let v: Value = r.json().await.map_err(|_| "Antwortet nicht richtig.")?;
-        if v["data"].as_array().is_some_and(|d| d.iter().any(|m| m["id"] == a.modell.as_str())) { return Ok(()); }
+        let (liste, feld) = if a.art == CLOUDFLARE { ("result", "name") } else { ("data", "id") };
+        if v[liste].as_array().is_some_and(|d| d.iter().any(|m| m[feld] == a.modell.as_str())) {
+            return if a.art != Art::Connector && jetzt() < self.leer_bis.load(Relaxed) { Err(if a.art == CLOUDFLARE { MENGE_LEER } else { GUTHABEN_LEER }.into()) } else { Ok(()) };
+        }
         Err(if a.art == Art::Connector { "Der KI-Rechner ist aus. Aufträge warten, bis er läuft.".into() } else { format!("Das Modell {} gibt es dort nicht.", a.modell) })
     }
 
@@ -308,7 +349,7 @@ pub mod tests {
     pub fn anbieter(art: Art, url: &str) -> Anbieter { Anbieter { art, url: url.into(), token: "geheim-123".into(), geraet: String::new(), modell: "test".into() } }
 
     pub fn ki(lokal: Option<Anbieter>, cloud: Option<Anbieter>) -> Ki {
-        Ki { client: reqwest::Client::new(), lokal, cloud, hefte_in_cloud: false, tagesgrenze: 1_000_000, plaetze: Semaphore::new(ZUGLEICH), db: Arc::new(Db::speicher()), vorrang: Default::default(), benutzt: Default::default() }
+        Ki { client: reqwest::Client::new(), lokal, cloud, hefte_in_cloud: false, tagesgrenze: 1_000_000, plaetze: Semaphore::new(ZUGLEICH), leer_bis: Default::default(), db: Arc::new(Db::speicher()), vorrang: Default::default(), benutzt: Default::default() }
     }
 
     /// Falscher KI-Server auf einem freien Port.
@@ -321,6 +362,42 @@ pub mod tests {
 
     fn antwortet(text: &'static str) -> axum::Router {
         axum::Router::new().route("/v1/chat/completions", axum::routing::post(move || async move { axum::Json(json!({"choices": [{"message": {"content": text}}], "usage": {"prompt_tokens": 7, "completion_tokens": 3}})) }))
+    }
+
+    #[test]
+    fn cloud_nur_mit_schluessel_und_die_kostenlose_zuerst() {
+        let mit = |w: &'static [(&str, &str)]| Anbieter::cloud(|n| w.iter().find(|x| x.0 == n).map_or(String::new(), |x| x.1.into()));
+        assert!(mit(&[("CLOUDFLARE_KONTO", "k1")]).is_none());
+        let m = mit(&[("MISTRAL_API_KEY", "m")]).unwrap();
+        assert_eq!((m.name(), m.url.as_str(), m.token.as_str()), ("Mistral", "https://api.mistral.ai", "m"));
+        let c = mit(&[("MISTRAL_API_KEY", "m"), ("CLOUDFLARE_API_KEY", "c"), ("CLOUDFLARE_KONTO", "k1")]).unwrap();
+        assert_eq!((c.name(), c.url.as_str(), c.token.as_str(), c.modell.as_str()), ("Cloudflare", "https://api.cloudflare.com/client/v4/accounts/k1/ai", "c", "@cf/google/gemma-4-26b-a4b-it"));
+    }
+
+    #[tokio::test]
+    async fn kostenlose_menge_nur_fuer_wartende_und_danach_der_eigene_rechner() {
+        let zahl = Arc::new(AtomicU32::new(0));
+        let z = zahl.clone();
+        let wolke = server(axum::Router::new().route("/v1/chat/completions", axum::routing::post(move |axum::Json(v): axum::Json<Value>| { let z = z.clone(); async move {
+            assert_eq!(v["chat_template_kwargs"]["enable_thinking"], json!(false));
+            assert!(v["response_format"].is_null());
+            if z.fetch_add(1, SeqCst) == 0 { (axum::http::StatusCode::OK, axum::Json(json!({"choices": [{"message": {"content": "cloud"}}]}))) }
+            else { (axum::http::StatusCode::TOO_MANY_REQUESTS, axum::Json(json!({"errors": [{"code": 3036, "message": "You have used up your daily free allocation"}]}))) }
+        } })).route("/models/search", axum::routing::get(|| async { axum::Json(json!({"result": [{"name": "test"}]})) }))).await;
+        let l = server(antwortet("lokal")).await;
+        let mut k = ki(Some(anbieter(Art::Connector, &l)), Some(anbieter(CLOUDFLARE, &wolke)));
+        assert_eq!(k.da(k.cloud.as_ref().unwrap()).await, Ok(()));
+        assert_eq!(mit("hilfen", false, k.frage(json!("x"), 5)).await.unwrap(), "lokal", "lange Aufträge nicht");
+        assert_eq!(mit("chat", false, k.frage(json!(NUR_JSON), 5)).await.unwrap(), "cloud");
+        assert!(matches!(mit("chat", false, k.frage(json!("x"), 5)).await, Err(NichtDa(g)) if g == MENGE_LEER));
+        assert_eq!(zahl.load(SeqCst), 2, "eine leere Menge wird nicht wiederholt");
+        assert!(k.cloud_frei().is_none() && k.da(k.cloud.as_ref().unwrap()).await.is_err());
+        assert_eq!(mit("chat", false, k.frage(json!("x"), 5)).await.unwrap(), "lokal", "der eigene Rechner springt ein");
+        k.lokal = None;
+        assert!(matches!(mit("chat", false, k.frage(json!("x"), 5)).await, Err(NichtDa(g)) if g == MENGE_LEER));
+        assert_eq!(zahl.load(SeqCst), 2);
+        k.leer_bis.store(jetzt() - 1, Relaxed);
+        assert!(k.cloud_frei().is_some(), "am nächsten Tag geht es weiter");
     }
 
     #[test]
@@ -360,7 +437,7 @@ pub mod tests {
     #[tokio::test]
     async fn hefte_und_bilder_bleiben_auf_dem_eigenen_rechner() {
         let (l, c) = (server(antwortet("lokal")).await, server(antwortet("cloud")).await);
-        let mut k = ki(Some(anbieter(Art::Connector, &l)), Some(anbieter(Art::Mistral, &c)));
+        let mut k = ki(Some(anbieter(Art::Connector, &l)), Some(anbieter(Art::Cloud("Mistral"), &c)));
         let bild = json!([{"type": "text", "text": "x"}, {"type": "image_url", "image_url": {"url": "data:"}}]);
         assert_eq!(mit("chat", false, k.frage(json!("x"), 5)).await.unwrap(), "cloud");
         assert_eq!(mit("lesen", true, k.frage(json!("x"), 5)).await.unwrap(), "lokal");
@@ -377,6 +454,21 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn ohne_guthaben_springt_der_eigene_rechner_ein() {
+        let zahl = Arc::new(AtomicU32::new(0));
+        let z = zahl.clone();
+        let wolke = server(axum::Router::new().route("/v1/chat/completions", axum::routing::post(move || { let z = z.clone(); async move { z.fetch_add(1, SeqCst); axum::http::StatusCode::PAYMENT_REQUIRED } }))).await;
+        let l = server(antwortet("lokal")).await;
+        let mut k = ki(Some(anbieter(Art::Connector, &l)), Some(anbieter(Art::Cloud("Mistral"), &wolke)));
+        assert!(matches!(mit("chat", false, k.frage(json!("x"), 5)).await, Err(NichtDa(g)) if g == GUTHABEN_LEER));
+        assert_eq!(mit("chat", false, k.frage(json!("x"), 5)).await.unwrap(), "lokal");
+        assert_eq!(zahl.load(SeqCst), 1);
+        k.lokal = None;
+        assert!(matches!(mit("chat", false, k.frage(json!("x"), 5)).await, Err(NichtDa(g)) if g == GUTHABEN_LEER));
+        assert_eq!(zahl.load(SeqCst), 2, "ohne eigenen Rechner fragt die App weiter nach, falls jemand auflädt");
+    }
+
+    #[tokio::test]
     async fn mistral_wiederholt_und_haelt_die_tagesgrenze() {
         let zahl = Arc::new(AtomicU32::new(0));
         let z = zahl.clone();
@@ -390,7 +482,7 @@ pub mod tests {
                 _ => (axum::http::StatusCode::UNAUTHORIZED, [("x", "y")], axum::Json(json!({"message": "geheim-123"}))),
             }
         } }))).await;
-        let mut k = ki(None, Some(anbieter(Art::Mistral, &url)));
+        let mut k = ki(None, Some(anbieter(Art::Cloud("Mistral"), &url)));
         k.tagesgrenze = 100;
         assert_eq!(mit("chat", false, k.frage(json!(NUR_JSON), 5)).await.unwrap(), "{}");
         assert_eq!((zahl.load(SeqCst), k.heute_verbraucht()), (3, 100));
@@ -410,7 +502,7 @@ pub mod tests {
             j.fetch_sub(1, SeqCst);
             axum::Json(json!({"choices": [{"message": {"content": "ok"}}]}))
         } }))).await;
-        let k = Arc::new(ki(None, Some(anbieter(Art::Mistral, &url))));
+        let k = Arc::new(ki(None, Some(anbieter(Art::Cloud("Mistral"), &url))));
         let alle: Vec<_> = (0..20).map(|_| { let k = k.clone(); tokio::spawn(async move { mit("chat", false, k.frage(json!("x"), 5)).await.unwrap() }) }).collect();
         for a in alle { assert_eq!(a.await.unwrap(), "ok"); }
         assert_eq!(meist.load(SeqCst), 4);

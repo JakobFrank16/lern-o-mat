@@ -27,7 +27,7 @@ Ohne KI läuft alles außer Erstellen, Chat und Rückmeldung zur Probearbeit. Au
 Nötig: Rust mit Ziel `wasm32-unknown-unknown`, `trunk`, ein C-Compiler.
 
 - `gemeinsam/`: Datentypen, Regeln (Noten, Lernpfad) und Grafiken als SVG, die Server und Browser teilen
-- `backend/`: axum und SQLite; `anbieter.rs` Anbindung an KI-Rechner und Mistral, `ki.rs` Aufträge, `chat.rs` Chat, `verwaltung.rs` Anfragen, Gruppen und Freigaben, `bearbeiten.rs` Ändern von Hand, `quellen.rs` Bildungsplan und Fachseiten, `internet.rs` Wikipedia als Notbehelf, `post.rs` E-Mails, `pruefung.rs` Wörterbuch- und Formelprüfung, `fachbegriffe.txt` Fachwörter je Fach
+- `backend/`: axum und SQLite; `anbieter.rs` Anbindung an KI-Rechner, Cloudflare und Mistral, `ki.rs` Aufträge, `chat.rs` Chat, `verwaltung.rs` Anfragen, Gruppen und Freigaben, `bearbeiten.rs` Ändern von Hand, `quellen.rs` Bildungsplan und Fachseiten, `internet.rs` Wikipedia als Notbehelf, `post.rs` E-Mails, `pruefung.rs` Wörterbuch- und Formelprüfung, `fachbegriffe.txt` Fachwörter je Fach
 - `frontend/`: Leptos, läuft als WebAssembly im Browser
 - `ki/`: startet den ai-connector lokal
 - `handschrift-test/`: Versuche, mit denen Modell und Prüfung ausgewählt wurden
@@ -36,7 +36,7 @@ Nötig: Rust mit Ziel `wasm32-unknown-unknown`, `trunk`, ein C-Compiler.
 
 `make deploy`, Näheres in [deploy/README.md](deploy/README.md).
 
-Ohne Mistral rechnet die KI auch dann auf dem eigenen PC. Verbinden mit `make ki-verbinden`, siehe [docs/ki-verbindung.md](docs/ki-verbindung.md).
+Ohne Cloud-Dienst rechnet die KI auch dann auf dem eigenen PC. Verbinden mit `make ki-verbinden`, siehe [docs/ki-verbindung.md](docs/ki-verbindung.md).
 
 ## Einstellungen (Umgebungsvariablen)
 
@@ -52,10 +52,13 @@ Ohne Mistral rechnet die KI auch dann auf dem eigenen PC. Verbinden mit `make ki
 | `KI_GERAETE_TOKEN` oder `…_DATEI` | | Geräte-Token, löscht Bilder beim Connector |
 | `KI_MODELL` | `ollama/lern-o-mat-vl:8b` | Modell, nur lokale verwenden |
 | `KI_PAUSE` | `20` | Sekunden bis zum nächsten Versuch, wenn die KI fehlt |
+| `CLOUDFLARE_API_KEY` oder `…_DATEI` | | schaltet Cloudflare für den Chat ein (kostenlos, geht vor Mistral, siehe [docs/ki-verbindung.md](docs/ki-verbindung.md)) |
+| `CLOUDFLARE_KONTO` oder `…_DATEI` | | Konto-ID bei Cloudflare |
+| `CLOUDFLARE_MODELL` | `@cf/google/gemma-4-26b-a4b-it` | Modell bei Cloudflare |
 | `MISTRAL_API_KEY` oder `…_DATEI` | | schaltet Mistral ein (kostet Geld, siehe [docs/ki-verbindung.md](docs/ki-verbindung.md)) |
 | `MISTRAL_MODELL` | `mistral-small-latest` | Modell bei Mistral |
-| `MISTRAL_HEFTE` | `0` | `1`: auch Heftfotos und abgelesene Seiten an Mistral |
-| `MISTRAL_TOKEN_JE_TAG` | `1000000` | Grenze für 24 Stunden, danach wartet alles |
+| `MISTRAL_HEFTE` | `0` | `1`: auch Heftfotos und abgelesene Seiten in die Cloud, egal welcher Dienst |
+| `MISTRAL_TOKEN_JE_TAG` | `1000000` | Grenze für 24 Stunden, danach wartet alles, egal welcher Dienst |
 | `MISTRAL_URL` | `https://api.mistral.ai` | andere Adresse, etwa zum Testen |
 | `SMTP_HOST`, `SMTP_PORT` | , `465` | Postausgang; ohne ihn gibt es keine E-Mails |
 | `SMTP_NUTZER`, `SMTP_PASSWORT` oder `…_DATEI` | | Zugang dazu |

@@ -29,7 +29,7 @@ Environment=DATEN_DIR=/var/lib/lern-o-mat
 Environment=WOERTERBUCH_DIR=/opt/lern-o-mat/woerterbuch
 # KI_URL, KI_TOKEN, KI_GERAETE_TOKEN. Fehlt die Datei, läuft die App ohne KI.
 EnvironmentFile=-/etc/lern-o-mat/ki.env
-# MISTRAL_API_KEY und SMTP_…, von Hand angelegt. Eigene Datei, weil einrichten.sh ki.env schreibt.
+# CLOUDFLARE_…, MISTRAL_API_KEY und SMTP_…, von Hand angelegt. Eigene Datei, weil einrichten.sh ki.env schreibt.
 EnvironmentFile=-/etc/lern-o-mat/cloud.env
 Restart=always
 RestartSec=2

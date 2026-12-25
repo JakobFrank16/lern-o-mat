@@ -175,7 +175,7 @@ pub async fn letzte(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R
 }
 
 /// Nur auf dem eigenen KI-Rechner müssen lange Aufträge für den Chat Platz machen.
-fn auf_eigenem_rechner(m: &Mitte, bilder: bool) -> bool { m.ki.cloud.is_none() || (bilder && !m.ki.hefte_in_cloud) }
+fn auf_eigenem_rechner(m: &Mitte, bilder: bool) -> bool { m.ki.cloud_frei().is_none() || (bilder && !m.ki.hefte_in_cloud) }
 
 #[derive(Clone, Copy)]
 enum Arbeit { Frage { id: i64, chat: i64 }, Korrektur { auftrag: i64, ziel: i64 } }

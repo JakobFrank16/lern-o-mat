@@ -1,19 +1,37 @@
 # Verbindung zur KI
 
-Es gibt zwei Wege, einzeln oder zusammen: den eigenen KI-Rechner und Mistral.
+Es gibt zwei Wege, einzeln oder zusammen: den eigenen KI-Rechner und einen Cloud-Dienst (Cloudflare oder Mistral). Nur mit Cloud-Dienst antwortet der Chat auf jedem Gerät, auch wenn der PC aus ist.
 
-| Eingerichtet | Heftfotos und abgelesene Seiten | Alles andere (Chat, Tipps, Probearbeiten, Bewertung, Recherche) |
-|---|---|---|
-| nur KI-Rechner | KI-Rechner | KI-Rechner |
-| beide | KI-Rechner | Mistral |
-| nur Mistral | geht nicht | Mistral |
-| Mistral mit `MISTRAL_HEFTE=1` | Mistral | Mistral |
+| Eingerichtet | Heftfotos, abgelesene Seiten, Bilder im Chat | Chat und Korrektur | Alles andere (Tipps, Probearbeiten, Recherche) |
+|---|---|---|---|
+| nur KI-Rechner | KI-Rechner | KI-Rechner | KI-Rechner |
+| KI-Rechner und Cloudflare | KI-Rechner | Cloudflare | KI-Rechner |
+| KI-Rechner und Mistral | KI-Rechner | Mistral | Mistral |
+| nur Cloud-Dienst | geht nicht | Cloud-Dienst | Cloud-Dienst |
+
+Mit `MISTRAL_HEFTE=1` gehen auch Heftfotos in die Cloud, bei beiden Diensten. Sind beide Schlüssel da, gilt Cloudflare.
+
+## Cloudflare (kostenlos)
+
+Es antwortet Gemma 4 26B (Apache 2.0) über Workers AI. Geprüft am 25.12.2026 in den [Vertragsbedingungen](https://www.cloudflare.com/terms/), den [Regeln für KI-Dienste](https://www.cloudflare.com/service-specific-terms-other-terms/#cloudflare-ai-services-acceptable-use-policy), den [Preisen](https://developers.cloudflare.com/workers-ai/platform/pricing/) und den Angaben zum [Datenschutz](https://developers.cloudflare.com/workers-ai/platform/data-usage/):
+
+- Kosten: 10.000 „Neurons“ am Tag sind frei. Im kostenlosen Tarif („Workers Free“) wird danach gesperrt, nicht abgerechnet. Nie auf „Workers Paid“ umstellen, sonst kostet es.
+- Menge: Das reicht je nach Länge des Lernzettels für ungefähr 100 bis 200 Fragen am Tag, zusammen für alle. Die Menge beginnt um 0 Uhr UTC neu (1 oder 2 Uhr nachts). Ist sie leer, antwortet der KI-Rechner, sonst warten die Fragen.
+- Alter: Ein Mindestalter für die Nutzer einer App steht dort nicht. Bei Minderjährigen schließen die Eltern den Vertrag.
+- Daten: Cloudflare speichert Fragen und Antworten nicht und trainiert nicht damit. Es ist eine Firma aus den USA und rechnet weltweit, nicht nur in der EU. Der Vertrag zur Auftragsverarbeitung gehört dazu.
+- Pflicht: Nutzer müssen wissen, dass eine KI antwortet und wohin die Fragen gehen. Das steht im Chat.
+
+**An Cloudflare gehen dann:** Fragen aus dem Chat, das Schulprofil, der Text des Lernzettels, auch wenn er aus Heftseiten entstanden ist, und die Antworten aus Probearbeiten zur Korrektur. Nie Name oder E-Mail-Adresse.
+
+Einrichten: Konto auf https://dash.cloudflare.com/sign-up anlegen, ohne Zahlungsmittel. Dort unter „Workers AI“ → „Use REST API“ den API-Schlüssel erstellen und die Konto-ID kopieren. Beides auf dem Server eintragen, siehe [deploy/README.md](../deploy/README.md).
+
+Geprüft und verworfen: OVHcloud (EU, auch für Privatpersonen, kostet aber und braucht ein Zahlungsmittel). Ohne Schlüssel geht dort nur eine Frage je Modell und Jahr.
 
 ## Mistral
 
-Der Schlüssel steht nur auf dem Server, siehe [deploy/README.md](../deploy/README.md). Fällt Mistral aus oder ist die Tagesgrenze erreicht, warten Aufträge und Fragen. Kurze Störungen versucht die App dreimal.
+Der Schlüssel steht nur auf dem Server, siehe [deploy/README.md](../deploy/README.md). Fällt Mistral aus oder ist die Tagesgrenze erreicht, warten Aufträge und Fragen. Ist das Guthaben aufgebraucht, übernimmt der eigene KI-Rechner, und die App versucht Mistral jede Stunde wieder. Kurze Störungen versucht die App dreimal.
 
-**An Mistral gehen dann:** Fragen und Bilder aus dem Chat, das Schulprofil (Bundesland, Schulart, Klasse, Thema), der Text der Lernzettel, auch wenn er aus Heftseiten entstanden ist, und die Antworten aus Probearbeiten. Nie Name oder E-Mail-Adresse.
+**An Mistral gehen dann:** Fragen aus dem Chat, das Schulprofil (Bundesland, Schulart, Klasse, Thema), der Text der Lernzettel, auch wenn er aus Heftseiten entstanden ist, und die Antworten aus Probearbeiten. Nie Name oder E-Mail-Adresse.
 
 **Vor dem Einschalten klären:**
 

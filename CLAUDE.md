@@ -4,7 +4,7 @@ Regeln, die man dem Code nicht ansieht:
 
 - Anforderungen stehen in `docs/anforderungen.md`. Vor Änderungen am Verhalten lesen.
 - Deutsch für Code, Oberfläche und Doku. Einfache Sprache in der Oberfläche.
-- Heftfotos und abgelesene Seiten nur an lokale Modelle (`ollama/…`). Alles andere, auch Lernzettel aus Heften, darf an Mistral, wenn ein Schlüssel eingerichtet ist. Nie `claude-code/*`. Jede Person darf ihren Lernzettel selbst in ihre eigene KI kopieren.
+- Heftfotos und abgelesene Seiten nur an lokale Modelle (`ollama/…`). Alles andere, auch Lernzettel aus Heften, darf an Mistral, wenn ein Schlüssel eingerichtet ist. Chatfragen und Korrekturen samt Lernzettel dürfen auch an Cloudflare. Nie `claude-code/*`. Jede Person darf ihren Lernzettel selbst in ihre eigene KI kopieren.
 - Heftfotos und abgelesene Texte des Nutzers (`handschrift-test/fotos`, `handschrift-test/ergebnisse`, `daten/`) nicht ausgeben oder ansehen. Zum Testen künstliche Seiten verwenden.
 - Die Prüfung ändert Text nur bei eindeutigen Fällen und zeigt jede Änderung an.
 - Antworten, Ergebnisse und Fortschritt sieht nur die Person selbst, auch der Admin nicht. Musterlösungen erst nach der Abgabe.
