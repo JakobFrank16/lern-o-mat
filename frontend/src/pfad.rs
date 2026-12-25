@@ -1,5 +1,5 @@
-//! Startseite mit den Lernpfaden, neuer Pfad und der geführte Weg durch einen Pfad.
-use crate::{glas::{Lesewerkzeug, Symbol}, abfrage::{Abfrage, Konfetti, finde}, erstellen::{FAECHER, Regler, UmfangRegler, themen_aus, umfang_aus}, konto::{SchulFelder, Sicher}, netz::*, zettel::{note_schild, schritt}};
+//! Neuer Lernpfad und der geführte Weg durch einen Pfad.
+use crate::{glas::Lesewerkzeug, abfrage::{Abfrage, Konfetti, finde}, erstellen::{FAECHER, Regler, UmfangRegler, themen_aus, umfang_aus}, konto::{SchulFelder, Sicher}, netz::*, zettel::{note_schild, schritt}};
 use chrono::{Datelike, NaiveDate};
 use gemeinsam::lernpfad::{FrageRef, SchrittRef};
 use gemeinsam::*;
@@ -27,38 +27,8 @@ fn sterne(n: u8) -> impl IntoView {
     view! { <span class="sterne" role="img" aria-label=format!("{n} von 3 Sternen")>{(1..=3).map(|i| view! { <i class:voll=i <= n>"★"</i> }).collect_view()}</span> }
 }
 
-/// Fester Farbton je Fach für den Deckel der Kurskarte.
-fn farbton(fach: &str) -> u32 { fach.chars().fold(200, |h, c| (h * 31 + c as u32) % 360) }
-
-fn noch(tage: i64) -> String {
+pub fn noch(tage: i64) -> String {
     match tage { 0 => "Die Arbeit ist heute. Viel Erfolg!".into(), 1 => "Morgen ist die Arbeit".into(), t if t > 1 => format!("Noch {t} Tage"), _ => "Die Arbeit ist vorbei".into() }
-}
-
-#[component]
-pub fn Uebersicht(admin: bool) -> impl IntoView {
-    lade::<Vec<PfadKurz>>("/api/pfade").zeige(move |alle| {
-        let leer = alle.is_empty();
-        view! {
-            <h1>"Lernen"</h1>
-            {leer.then(|| view! { <div class="zettel"><p>"Schreibst du bald eine Arbeit? Gib Datum und Zielnote an, und du bekommst für jeden Tag eine passende Etappe."</p></div> })}
-            <div class="raster">{alle.into_iter().map(|p| view! {
-                <a class="zettel" href=format!("#/pfad/{}", p.id)>
-                    <h2>{p.titel}</h2>
-                    <p>{format!("{} · Ziel: Note {}", noch(p.tage), p.ziel)}</p>
-                    <div class="balken" role="img" aria-label=format!("{} Prozent geschafft", p.fortschritt)><i style=format!("width:{}%", p.fortschritt)></i></div>
-                    <p class="leise">{if p.tage <= 0 { format!("{} % geschafft", p.fortschritt) } else if p.heute_offen == 0 { "Für heute alles erledigt ✓".into() } else { if p.heute_offen == 1 { "Heute noch 1 Schritt".into() } else { format!("Heute noch {} Schritte", p.heute_offen) } }}</p>
-                    {(p.sterne_moeglich > 0).then(|| view! { <p class="leise"><span class="stern">"★"</span>{format!(" {} von {} Sternen", p.sterne, p.sterne_moeglich)}</p> })}
-                </a>
-            }).collect_view()}</div>
-            <a class="knopf" href="#/neuer-pfad">"Neuer Lernpfad"</a>
-            <div class="reihe-kopf"><h2>"Deine Lernzettel"</h2><a href="#/zettel">"Alle"</a></div>
-            {lade::<Vec<ZettelKurz>>("/api/zettel").zeige(move |l| if l.is_empty() { view! { <p class="leise">{if admin { "Noch keine Lernzettel. Tippe oben auf das Plus." } else { "Noch keine Lernzettel für dich freigegeben." }}</p> }.into_any() } else { view! {
-                <div class="kurse">{l.into_iter().map(|z| view! { <a class="kurs" style=format!("--farbe:{}", farbton(&z.fach)) href=format!("#/zettel/{}", z.id)>
-                    <span class="deckel"><span class="glas klar"><Symbol name="lernen"/>{z.fach.clone()}</span></span>
-                    <strong>{z.titel}</strong><span class="leise">{if z.kapitel.len() == 1 { "1 Thema".to_string() } else { format!("{} Themen", z.kapitel.len()) }}</span>
-                </a> }).collect_view()}</div> }.into_any() })}
-        }
-    })
 }
 
 #[component]
@@ -95,7 +65,8 @@ pub fn Neu(admin: bool) -> impl IntoView {
     let zettel = lade::<Vec<ZettelKurz>>("/api/zettel");
     view! {
         <form class="zettel" on:submit=los>
-            <h1>"Neuer Lernpfad"</h1>
+            <h1>"Arbeit planen"</h1>
+            <p class="leise">"Kommen in der Arbeit mehrere Lernzettel dran? Wähle sie aus, dann bekommst du einen gemeinsamen Lernpfad."</p>
             <label for="titel">"Welche Arbeit?"</label>
             <input id="titel" placeholder="Deutsch: Der gute Mensch von Sezuan" maxlength="80" bind:value=titel/>
             <label for="datum">"Wann schreibst du?"</label>
@@ -237,7 +208,7 @@ pub fn Seite(id: i64) -> impl IntoView {
             <button class:alt=!heute disabled=move || !geladen.get() on:click=move |_| zeige(Ansicht::Erklaeren { noch_mal: false })>{if heute { "Los geht’s" } else { "Trotzdem weitermachen" }}</button>
         }.into_any() } else { view! {
             <h2>"Du hast alle Stationen geschafft ✓"</h2>
-            <p>"Bis zur Arbeit wiederholst du, was fällig ist."</p>
+            <p>"Jetzt wiederholst du nur noch, was fällig ist."</p>
         }.into_any() };
 
         // Je Kapitel ein Stück Weg, das sich schlängelt.
@@ -270,13 +241,14 @@ pub fn Seite(id: i64) -> impl IntoView {
         let ziel_text = match (x.geschrieben, x.note) { (true, Some(n)) => format!("Deine letzte Note: {}", note_schild(Some(n)).trim_start_matches("Note ")), (true, None) => "Geschrieben ✓".into(), _ => String::new() };
         let probe = if !x.bereit { view! { <p class="leise">"Die Probearbeit wird noch geschrieben."</p> }.into_any() }
             else if x.frei { view! { <button class="alt" on:click=starte>{if x.geschrieben { "Probearbeit ✓ noch einmal" } else { "Probearbeit schreiben" }}</button> }.into_any() }
-            else { view! { <p>"🔒 Öffnet sich nach der letzten Station, spätestens am Tag vor der Arbeit."</p> }.into_any() };
+            else { view! { <p>{if k.termin { "🔒 Öffnet sich nach der letzten Station, spätestens am Tag vor der Arbeit." } else { "🔒 Öffnet sich nach der letzten Station." }}</p> }.into_any() };
         view! {
             <div class="zettel">
-                <h1>{k.titel}</h1>
-                <p>{format!("{} · {} · Ziel: Note {}", noch(k.tage), tag_text(k.datum), k.ziel)}</p>
+                <h1>{k.titel.clone()}</h1>
+                <p>{if k.termin { format!("{} · {} · Ziel: Note {}", noch(k.tage), tag_text(k.datum), k.ziel) } else { format!("Ohne Termin · Ziel: Note {}", k.ziel) }}</p>
                 <div class="balken" role="img" aria-label=format!("{} Prozent geschafft", k.fortschritt)><i style=format!("width:{}%", k.fortschritt)></i></div>
                 <p class="leise">{format!("{} % geschafft · ", k.fortschritt)}<span class="stern">"★"</span>{format!(" {} von {} Sternen", k.sterne, k.sterne_moeglich)}</p>
+                <Termin k=k.clone() g fehler/>
             </div>
             <p class="fehler" role="alert">{fehler}</p>
             <div class="zettel">{naechstes}</div>
@@ -303,8 +275,28 @@ pub fn Seite(id: i64) -> impl IntoView {
             <div class="zettel">
                 <h2>"Zum Nachschlagen"</h2>
                 {p.zettel.into_iter().map(|z| view! { <a class="zeile" href=format!("#/zettel/{}", z.id)><span>{z.titel}</span></a> }).collect_view()}
-                <Sicher text="Lernpfad löschen" klasse="alt weg" tu=move |()| spawn_local(async move { match sende::<()>("DELETE", &format!("/api/pfade/{id}"), &()).await { Ok(()) => gehe("/"), Err(e) => fehler.set(e) } })/>
+                <Sicher text=if p.kurz.auto.is_some() { "Lernpfad und Kartenstand löschen" } else { "Lernpfad löschen" } frage="Wirklich löschen? Dein Lernstand geht verloren." klasse="alt weg" tu=move |()| spawn_local(async move { match sende::<()>("DELETE", &format!("/api/pfade/{id}"), &()).await { Ok(()) => gehe("/lernen"), Err(e) => fehler.set(e) } })/>
             </div>
         }.into_any()
     })
+}
+
+/// Datum der Arbeit und Zielnote, eingeklappt.
+#[component]
+fn Termin(k: PfadKurz, g: Geladen<Pfad>, fehler: RwSignal<String>) -> impl IntoView {
+    let (datum, ziel) = (RwSignal::new(if k.termin { k.datum.to_string() } else { String::new() }), RwSignal::new(k.ziel.to_string()));
+    let morgen = heute().succ_opt().unwrap_or_default().to_string();
+    let id = k.id;
+    let speichern = move |ev: web_sys::SubmitEvent| {
+        ev.prevent_default();
+        let Ok(d) = datum.get_untracked().parse::<NaiveDate>() else { fehler.set("Wähle das Datum der Arbeit.".into()); return };
+        let t = PfadTermin { datum: d, ziel: ziel.get_untracked().parse().unwrap_or(2) };
+        spawn_local(async move { match sende::<()>("PUT", &format!("/api/pfade/{id}"), &t).await { Ok(()) => { fehler.set(String::new()); g.neu() } Err(e) => fehler.set(e) } });
+    };
+    view! { <details><summary>{if k.termin { "Datum oder Zielnote ändern" } else { "Schreibst du eine Arbeit? Datum eintragen" }}</summary><form on:submit=speichern>
+        <label for="tdatum">"Wann schreibst du?"</label><input id="tdatum" type="date" min=morgen required bind:value=datum/>
+        <label for="tziel">"Zielnote"</label>
+        <select id="tziel" on:change=move |ev| ziel.set(event_target_value(&ev))>{(1..=4).map(|n| view! { <option value=n.to_string() selected=k.ziel == n>{format!("Note {n}")}</option> }).collect_view()}</select>
+        <button>"Speichern"</button>
+    </form></details> }
 }

@@ -90,7 +90,7 @@ fn auf_fassung_2(c: &mut Connection) -> rusqlite::Result<()> {
     c.execute_batch("PRAGMA foreign_keys=ON;")
 }
 
-const FASSUNG: i64 = 6;
+const FASSUNG: i64 = 7;
 
 /// Fassung 3: Eine Probearbeit umfasst alle Themen und Stufen, im Lernpfad auch über mehrere Zettel. Grafiken im Chat, Sterne, Rückmeldung der KI.
 /// Ältere Arbeiten bleiben für alle, die sie schon bearbeitet haben.
@@ -145,6 +145,22 @@ const FASSUNG_6: &str = "BEGIN;
 ALTER TABLE chats ADD COLUMN oben INTEGER NOT NULL DEFAULT 0;
 PRAGMA user_version=6; COMMIT;";
 
+/// Fassung 7: Zu jedem Lernzettel gehört je Person ein eigener Lernpfad (`auto`). `lernstoff` merkt sich, wann sie zuletzt damit gelernt hat und ob alles weggeräumt ist.
+/// Vorhandene Pfade zu genau einem Lernzettel werden dessen Pfad, bei mehreren der neueste. Alle Fristen beginnen mit dem Umbau.
+/// `abschriften`: Fotos ausgefüllter Probearbeiten; Nummern werden nie wieder vergeben, damit kein Text bei einer anderen Arbeit landet.
+const FASSUNG_7: &str = "BEGIN;
+ALTER TABLE pfade ADD COLUMN auto INTEGER REFERENCES lernzettel ON DELETE CASCADE;
+ALTER TABLE pfade ADD COLUMN termin INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE pfade ADD COLUMN benutzt INTEGER NOT NULL DEFAULT 0;
+UPDATE pfade SET benutzt = unixepoch(), auto = (SELECT CASE WHEN count(DISTINCT k.ganz) = 1 THEN min(k.ganz) END FROM json_each(pfade.zettel) j JOIN zettel k ON k.id = j.value);
+UPDATE pfade SET auto = NULL WHERE EXISTS (SELECT 1 FROM pfade p WHERE p.nutzer = pfade.nutzer AND p.auto = pfade.auto AND p.id > pfade.id);
+CREATE UNIQUE INDEX pfade_auto ON pfade (nutzer, auto) WHERE auto IS NOT NULL;
+CREATE TABLE lernstoff (nutzer INTEGER NOT NULL REFERENCES nutzer ON DELETE CASCADE, zettel INTEGER NOT NULL REFERENCES lernzettel ON DELETE CASCADE, benutzt INTEGER NOT NULL, weg INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (nutzer, zettel));
+INSERT INTO lernstoff (nutzer, zettel, benutzt) SELECT k.nutzer, z.ganz, unixepoch() FROM karten k JOIN zettel z ON z.id = k.zettel WHERE z.ganz IS NOT NULL UNION SELECT nutzer, zettel, unixepoch() FROM quiz UNION SELECT nutzer, auto, unixepoch() FROM pfade WHERE auto IS NOT NULL;
+CREATE TABLE abschriften (id INTEGER PRIMARY KEY AUTOINCREMENT, bearbeitung INTEGER NOT NULL REFERENCES bearbeitungen ON DELETE CASCADE, text TEXT, fehler TEXT, am INTEGER NOT NULL);
+CREATE INDEX abschriften_bearbeitung ON abschriften (bearbeitung);
+PRAGMA user_version=7; COMMIT;";
+
 impl Db {
     pub fn oeffne(pfad: &Path) -> rusqlite::Result<Self> {
         let c = Connection::open(pfad)?;
@@ -173,6 +189,7 @@ impl Db {
         if version < 4 { c.execute_batch(FASSUNG_4)?; }
         if version < 5 { c.execute_batch(FASSUNG_5)?; }
         if version < 6 { c.execute_batch(FASSUNG_6)?; }
+        if version < 7 { c.execute_batch(FASSUNG_7)?; }
         // Beim letzten Beenden unterbrochene Aufträge laufen neu.
         c.execute("UPDATE auftraege SET status='wartet' WHERE status='laeuft'", [])?;
         Ok(Self(Mutex::new(c)))
@@ -230,6 +247,24 @@ pub fn als_json<T: serde::Serialize>(w: &T) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vorhandene_pfade_werden_zum_pfad_ihres_zettels() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        auf_fassung_2(&mut c).unwrap();
+        for f in [FASSUNG_3, FASSUNG_4, FASSUNG_5, FASSUNG_6] { c.execute_batch(f).unwrap(); }
+        c.execute_batch("INSERT INTO nutzer (id, name, passwort, admin, seit) VALUES (1, 'A', 'x', 1, 1);
+            INSERT INTO lernzettel (id, titel, fach, klasse, erstellt) VALUES (1, 'X', 'Physik', 9, 1), (2, 'Y', 'Physik', 9, 1);
+            INSERT INTO zettel (id, ganz, thema, fach, klasse, aus_aufschrieben, inhalt, erstellt) VALUES (11, 1, 'a', 'Physik', 9, 1, '{}', 1), (12, 1, 'b', 'Physik', 9, 1, '{}', 1), (21, 2, 'c', 'Physik', 9, 1, '{}', 1);
+            INSERT INTO pfade (id, nutzer, titel, datum, ziel, zettel, erstellt) VALUES (1, 1, 'alt', '2026-01-01', 2, '[11,12]', 1), (2, 1, 'neu', '2026-01-01', 2, '[11]', 1), (3, 1, 'beide', '2026-01-01', 2, '[12,21]', 1), (4, 1, 'leer', '2026-01-01', 2, '[99]', 1);
+            INSERT INTO karten VALUES (1, 21, 0, 2, '2026-01-01');").unwrap();
+        c.execute_batch(FASSUNG_7).unwrap();
+        let auto: Vec<Option<i64>> = c.prepare("SELECT auto FROM pfade ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+        assert_eq!(auto, [None, Some(1), None, None]);
+        let frisch: i64 = c.query_row("SELECT count(*) FROM lernstoff WHERE benutzt > 1000000 AND NOT weg", [], |r| r.get(0)).unwrap();
+        assert_eq!((frisch, c.query_row("SELECT count(*) FROM pfade WHERE benutzt > 1000000", [], |r| r.get::<_, i64>(0)).unwrap()), (2, 4), "nichts verschwindet gleich beim Umbau");
+    }
 
     #[test]
     fn alte_daten_bleiben_beim_umbau() {

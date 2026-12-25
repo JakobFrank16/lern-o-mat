@@ -7,6 +7,7 @@ mod chat;
 mod erstellen;
 mod glas;
 mod konto;
+mod lernen;
 mod lesen;
 mod netz;
 mod pfad;
@@ -59,10 +60,10 @@ fn App() -> impl IntoView {
         let Some(admin) = admin.get() else { if t(0) == "registrieren" { return view! { <konto::Registrieren/> }.into_any(); } return view! { <konto::Anmelden/> }.into_any() };
         match (t(0).as_str(), admin) {
             ("zettel", _) if id > 0 => view! { <zettel::Eins id/> }.into_any(),
-            ("zettel", _) => view! { <zettel::Liste/> }.into_any(),
             ("quiz", _) => view! { <abfrage::Seite id quiz=true/> }.into_any(),
             ("karten", _) if id > 0 => view! { <abfrage::Seite id quiz=false/> }.into_any(),
-            ("karten", _) => view! { <lesen::KartenWahl/> }.into_any(),
+            ("lernen", _) if id > 0 => view! { <lernen::Eins id/> }.into_any(),
+            ("lernen" | "karten", _) => view! { <lernen::Uebersicht/> }.into_any(),
             ("lesen", _) => view! { <lesen::Seite id/> }.into_any(),
             ("fortschritt", _) => view! { <lesen::Fortschritt/> }.into_any(),
             ("probe", _) => view! { <probe::Seite id/> }.into_any(),
@@ -77,13 +78,13 @@ fn App() -> impl IntoView {
             ("bearbeiten", true) => view! { <bearbeiten::Seite id/> }.into_any(),
             ("probe-bearbeiten", true) => view! { <bearbeiten::Probe id/> }.into_any(),
             ("konto" | "profil", _) => view! { <konto::Verwaltung admin/> }.into_any(),
-            _ => view! { <pfad::Uebersicht admin/> }.into_any(),
+            _ => view! { <zettel::Liste/> }.into_any(),
         }
     };
     let da = move || admin.get().is_some() && pfad.with(|p| p.first().is_none_or(|t| t != "link"));
     // Beim Lesen, Üben und Chatten macht die Tab-Leiste Platz für das Werkzeug.
     let vertieft = Memo::new(move |_| pfad.with(|p| matches!(p.first().map_or("", String::as_str), "lesen" | "quiz" | "probe") || (p.len() > 1 && matches!(p[0].as_str(), "karten" | "chat"))));
-    let wurzel = Memo::new(move |_| pfad.with(|p| p.is_empty() || (p.len() == 1 && matches!(p[0].as_str(), "karten" | "chat" | "fortschritt" | "profil"))));
+    let wurzel = Memo::new(move |_| pfad.with(|p| p.is_empty() || (p.len() == 1 && matches!(p[0].as_str(), "zettel" | "lernen" | "karten" | "chat" | "fortschritt" | "profil"))));
     let zurueck = move |_| { let h = window().history().ok(); if h.as_ref().and_then(|h| h.length().ok()).unwrap_or(0) > 1 { let _ = h.map(|h| h.back()); } else { gehe("/") } };
     view! {
         <main>

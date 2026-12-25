@@ -293,7 +293,8 @@ pub async fn konten(State(m): State<Mitte>, _: Admin) -> R<Json<Vec<Konto>>> {
 }
 
 pub async fn konto_loeschen(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> R<StatusCode> {
-    let bilder = crate::chat::bilder_von(&m, id)?;
+    let mut bilder = crate::chat::bilder_von(&m, id)?;
+    bilder.extend(crate::abschrift::bilder_von(&m, id)?);
     if m.db.tu("DELETE FROM nutzer WHERE id = ? AND NOT admin", [id])? == 0 {
         return Err(Fehler::eingabe("Dieses Konto lässt sich nicht löschen."));
     }

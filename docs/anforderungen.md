@@ -1,6 +1,6 @@
 # Lern-O-Mat: Anforderungen
 
-Stand: 24.12.2026. Version 1 ist mit dem Auftraggeber abgestimmt, die Erweiterung (Gruppen, Anfragen, Mistral, Recherche) folgt seinem Auftrag vom 24.12.2026.
+Stand: 25.12.2026. Version 1 ist mit dem Auftraggeber abgestimmt, die Erweiterung (Gruppen, Anfragen, Mistral, Recherche) folgt seinem Auftrag vom 24.12.2026.
 
 ## Personen und Zugang
 
@@ -37,7 +37,7 @@ Stand: 24.12.2026. Version 1 ist mit dem Auftraggeber abgestimmt, die Erweiterun
   - Webseiten gelten als fremder Text: nur erlaubte Adressen, keine Anweisungen daraus.
 - Der Admin kann Lernzettel, Quizfragen und Probearbeiten ändern. Das gilt sofort für alle. Je Kapitel bleiben die letzten 20 Fassungen. Hat jemand eine Probearbeit begonnen, bleiben Zahl und Punkte der Aufgaben fest.
 - Der abgelesene Text ist vor dem Erstellen prüfbar, der Schritt ist überspringbar.
-- Aufträge laufen im Hintergrund und warten, wenn der KI-Rechner aus ist.
+- Aufträge laufen im Hintergrund und warten, wenn der KI-Rechner aus ist. Sie lassen sich jederzeit abbrechen: Die KI hört dann sofort auf, fertige Teile bleiben.
 - Pro Fach gibt es einen Ordner mit Lernzetteln und abgelesenem Text. Fotos werden nach dem Ablesen gelöscht, auf dem KI-Rechner samt Verlauf nach spätestens 24 Stunden.
 
 ### Plausibilitätsprüfung
@@ -55,15 +55,21 @@ Eindeutige Fälle werden berichtigt und sichtbar gekennzeichnet, unklare dem Adm
 ## Lernen
 
 - Ein Auftrag ergibt **einen** Lernzettel. Seine Themen sind Abschnitte darin; Quiz, Karteikarten, Probearbeiten, Freigabe und Datei gelten für den ganzen Zettel.
-- Grafiken und Beispiele stehen direkt beim Erklärschritt, aber nur, wo sie das Verstehen erleichtern (je Thema höchstens 2 Grafiken und 3 Beispiele). Möglich sind Beziehungen, Ablauf, Kreislauf, Zeitstrahl, Mindmap, Vergleich, Säulen, Linien, Schaubild einer Funktion und Kräfte. Die KI liefert nur Daten, die App zeichnet. Aussagen und Zahlen werden mit dem Text verglichen, Unbelegtes fällt weg: Ein Pfeil bleibt nur, wenn beide Seiten in einem Satz vorkommen. Beispiele zur Lektüre dürfen keine Figuren nennen, weil das Modell sonst Szenen erfindet. Der Admin kann einzelne Grafiken und Beispiele entfernen.
+- Der Lernzettel zeigt zuerst nur das Wichtige: Überblick, Grafiken, Kernpunkte mit fettem Stichwort und Begriffe als Tabelle. „Schritt für Schritt erklärt“ und „Quellen und Hinweise“ öffnen sich erst beim Antippen, erkennbar am „i“. Was offen ist, darf nichts Wichtiges verschweigen: Die Herkunft (Heft, Internet, Wissen der KI) steht immer da.
+- Eine Mindmap aus den Begriffen zeichnet die App ohne KI, wenn es genug Begriffe gibt. Dazu kommen je Thema höchstens 4 Grafiken und 3 Beispiele von der KI, nur wo sie das Verstehen erleichtern. Möglich sind Beziehungen, Ablauf, Kreislauf, Zeitstrahl, Mindmap, Vergleich, Säulen, Linien, Schaubild einer Funktion und Kräfte. Die KI liefert nur Daten, die App zeichnet. Aussagen und Zahlen werden mit dem Text verglichen, Unbelegtes fällt weg: Ein Pfeil bleibt nur, wenn beide Seiten in einem Satz vorkommen. Beispiele zur Lektüre dürfen keine Figuren nennen, weil das Modell sonst Szenen erfindet. Der Admin kann einzelne Grafiken und Beispiele entfernen.
 - Je Zettel: Überblick, Erklärschritte, Begriffe, Quiz, Karteikarten, Probearbeiten mit Musterlösung.
 - Zettel sind privat, bis der Admin sie freigibt, und lassen sich als HTML-Datei weitergeben.
-- Mit dem Lernzettel entstehen zwei Probearbeiten: eine normale und eine schwere (nur mittlere und schwere Aufgaben).
+- Mit dem Lernzettel entstehen zwei gleichwertige Probearbeiten, jede mit leichten und schweren Aufgaben. Schwere sind aufwendig: in Mathe und Naturwissenschaften Textaufgaben mit Teilaufgaben, sonst zum Beispiel Vergleich oder Begründung.
+- In rechnenden Fächern löst die KI jede Aufgabe ein zweites Mal selbst. Falsche oder unstimmige Aufgaben werden ersetzt, höchstens zweimal, danach fallen sie weg. Sicher ist auch das nicht, deshalb bleibt der Hinweis, dass eine KI den Zettel erstellt hat.
+- **Mit der Hand schreiben:** Jede Probearbeit gibt es als PDF (A4, Linien oder Kästchen), zum Beispiel für GoodNotes oder OneNote. Ausgefüllte Seiten lädt man als PDF oder Fotos wieder hoch, höchstens 20 je Arbeit und 60 am Tag. Die KI fragt zuerst nur, welche Felder beschrieben sind, sonst löst sie leere Aufgaben selbst. Der Text landet in den Antwortfeldern. Abgeben muss die Person selbst, nachdem sie ihn geprüft hat.
+- Fotos ausgefüllter Seiten sind wie Heftfotos: nur an den eigenen KI-Rechner. Ist er aus, warten sie. Nach dem Ablesen werden sie gelöscht. PDFs zerlegt das Gerät selbst.
 - Im Quiz gibt es Tipps, einen nach dem anderen, und nach der Antwort eine Erklärung.
-- Eine normale Probearbeit umfasst alle Themen und enthält leichte, mittlere und schwere Aufgaben, das Leichte zuerst. Im Lernpfad mit mehreren Zetteln wird sie ohne KI aus deren Arbeiten zusammengesetzt. Ältere Arbeiten (ein Thema, eine Schwierigkeit) sieht nur noch, wer sie schon bearbeitet hat.
+- Eine Probearbeit umfasst alle Themen, das Leichte zuerst. Im Lernpfad mit mehreren Zetteln wird sie ohne KI aus deren Arbeiten zusammengesetzt. Ältere Arbeiten (ein Thema, eine Schwierigkeit) sieht nur noch, wer sie schon bearbeitet hat.
 - Nach dem Abgeben erscheinen Musterlösung und Rückmeldung: Die KI schlägt Punkte vor und sagt je Aufgabe, was gut ist und was fehlt. Oben stehen die grobe Note, was schon passt (ab 75 % der Punkte eines Themas) und was noch zu lernen ist. Die Person kann die Punkte ändern; selbst eingetragene überschreibt die KI nicht.
 - Der Lernpfad führt Schritt für Schritt durch Stationen: Erklärung lesen, dann die Fragen dazu. Die nächste Station öffnet sich erst, wenn mindestens zwei Drittel beim ersten Versuch richtig waren und der Rest danach richtig beantwortet ist; sonst kommt die Erklärung noch einmal. Fällige Wiederholungen kommen vor allem Neuen. Der Server prüft die Sperre. Die Probearbeit öffnet sich nach der letzten Station, spätestens am Tag vor der Arbeit.
 - Der Admin kann einen Lernpfad auch ohne Lernzettel beginnen (Regler „Internet“ mit Themen): Der Lernzettel entsteht ohne Nachfragen, danach legt die App den Pfad an.
+- **Bereich „Lernen“:** Zu jedem Lernzettel gibt es von selbst einen Lernpfad und Karten, geordnet nach Fach. Ohne Termin ist der Plan auf 10 Tage angelegt, ein Datum lässt sich nachtragen. Für Arbeiten über mehrere Zettel plant man einen eigenen Pfad.
+- **Nach 10 Tagen ohne Lernen** löscht die App Lernpfad und Kartenstand eines Zettels, um Speicher zu sparen. Ist ein Termin eingetragen, frühestens danach. Ab 3 Tagen vorher steht ein Hinweis da. Lernzettel, Probearbeiten und Noten bleiben, und „Neu erstellen“ legt Pfad und Karten ohne KI aus dem Lernzettel wieder an, dann von vorn.
 - Lernpfad: Aus Datum der Klassenarbeit, Zielnote und Zetteln entsteht ein Plan mit Tagesetappen, der den Stoff erklärt und abfragt. Er passt sich ohne KI an Ergebnisse und verpasste Tage an und zeigt „Heute dran“.
 - In jeder Station kommen bis zu 3 Fragen aus früheren Stationen dazu, bevorzugt aus anderen Kapiteln und was am schlechtesten sitzt.
 - Je Station gibt es Sterne nach dem ersten Versuch: 3 für alles richtig, 2 ab 80 %, 1 für geschafft. Man kann Stationen wiederholen, der beste Versuch zählt. Der Pfad ist als geschlängelter Weg gezeichnet, am Ende steht die Probearbeit.
@@ -89,7 +95,7 @@ Eindeutige Fälle werden berichtigt und sichtbar gekennzeichnet, unklare dem Adm
 ## Oberfläche
 
 - Stil „Liquid Glass“ nach den Richtlinien von Apple. Glas haben nur schwebende Bedienelemente (Tab-Leiste, Werkzeuge, Einstellungen, Suche, Bewertungsknöpfe), nie Karten oder Lesetext. Glas liegt nie in Glas. Vorbild sind Apples Bilder in den Human Interface Guidelines (Materials): haarfeine Lichtkante, Biegung erst ganz außen. Griffe von Reglern und Tab-Leiste werden nur beim Ziehen zur Linse. Über die Tab-Leiste kann man streichen. Hinter den Karten liegt weiche, ruhende Farbe, sonst wäre das Glas nicht zu sehen. Lesetext steht auf einer deckenden Fläche.
-- Tabs: Lernen (Lernpfade und Lernzettel), Karten, Chat, Fortschritt, Profil.
+- Tabs: Zettel (nur die Lernzettel, nach Fach), Lernen (je Zettel Lernpfad, Karten, Quiz und Probearbeiten), Chat, Fortschritt, Profil.
 - Lernzettel lassen sich Seite für Seite lesen: Fortschrittsbalken, Lesezeichen, Vorlesen, Schriftgröße. Lesezeichen und Lesestand bleiben auf dem Gerät.
 - Vorgelesen wird nur mit Stimmen auf dem Gerät. Andere Stimmen schicken den Text an ihren Hersteller.
 - Karteikarten: umdrehen, dann wischen (links nochmal, rechts gut) oder bewerten. Nochmal legt die Karte zurück auf Anfang, Schwer lässt sie stehen, Gut rückt sie ein Fach weiter, Einfach zwei. Vorrücken geht nur einmal am Tag. Es zählt die erste Bewertung je Durchgang.

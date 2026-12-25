@@ -1,4 +1,5 @@
 //! Lern-O-Mat: Server mit eingebettetem Frontend.
+mod abschrift;
 mod anbieter;
 mod api;
 mod auth;
@@ -8,6 +9,8 @@ mod db;
 mod export;
 mod internet;
 mod ki;
+mod lernen;
+mod pdf;
 mod post;
 mod pruefung;
 mod quellen;
@@ -85,7 +88,7 @@ async fn seite(uri: Uri) -> Response {
         None => match Seiten::get("index.html") { Some(d) => ("index.html", d), None => return (StatusCode::NOT_FOUND, "Frontend fehlt: make frontend").into_response() },
     };
     // Dateien mit Prüfsumme oder Fassung im Namen ändern sich nie, alles andere wird jedes Mal geprüft.
-    let fest = name.starts_with("frontend-") || name.starts_with("stil-") || name.starts_with("geraet-ki/");
+    let fest = name.starts_with("frontend-") || name.starts_with("stil-") || name.starts_with("geraet-ki/") || name.starts_with("pdf-leser/");
     let puffer = if fest { "public, max-age=31536000, immutable" } else { "no-cache" };
     ([(header::CONTENT_TYPE, datei.metadata.mimetype().to_string()), (header::CACHE_CONTROL, puffer.to_string())], datei.data).into_response()
 }
@@ -175,6 +178,7 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/zettel/{id}/freigabe", put(api::freigeben))
         .route("/api/zettel/{id}/export", get(api::export))
         .route("/api/zettel/{id}/quiz", post(api::quiz))
+        .route("/api/zettel/{id}/grafiken", post(api::grafiken_neu))
         .route("/api/zettel/{id}/probearbeit", post(api::probearbeit_neu))
         .route("/api/fortschritt", get(api::fortschritt))
         .route("/api/antwort", post(api::antwort))
@@ -185,8 +189,13 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/bearbeitungen/{id}/abgeben", post(api::abgeben))
         .route("/api/bearbeitungen/{id}/korrektur", post(api::korrektur))
         .route("/api/bearbeitungen/{id}/punkte", put(api::punkte))
+        .route("/api/bearbeitungen/{id}/pdf", get(api::probe_pdf))
+        .route("/api/bearbeitungen/{id}/abschrift", get(abschrift::stand).post(abschrift::hochladen).delete(abschrift::abbrechen).layer(bild()))
+        .route("/api/bearbeitungen/{id}/abschrift/uebernehmen", post(abschrift::uebernehmen))
+        .route("/api/lernen", get(lernen::liste))
+        .route("/api/lernen/{id}", get(lernen::eins).post(lernen::neu).delete(lernen::weg))
         .route("/api/pfade", get(api::pfade).post(api::pfad_neu))
-        .route("/api/pfade/{id}", get(api::pfad_eins).delete(api::pfad_weg))
+        .route("/api/pfade/{id}", get(api::pfad_eins).put(api::pfad_termin).delete(api::pfad_weg))
         .route("/api/pfade/{id}/probe", post(api::pfad_probe))
         .route("/api/pfade/{id}/station", post(api::station))
         .route("/api/chats", get(chat::liste).post(chat::neu))

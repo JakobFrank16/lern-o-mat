@@ -175,7 +175,7 @@ pub fn Seite(id: i64) -> impl IntoView {
         loop {
             gloo_timers::future::TimeoutFuture::new(3000).await;
             if lebt.try_get_value().is_none() { break; }
-            if g.wert.with_untracked(|w| matches!(w, Some(Ok(v)) if matches!(v.phase, Phase::Lesen | Phase::Zuordnen | Phase::Erstellen))) { g.neu(); }
+            if g.wert.with_untracked(|w| matches!(w, Some(Ok(v)) if matches!(v.phase, Phase::Lesen | Phase::Zuordnen | Phase::Erstellen) || (v.phase == Phase::Fertig && v.offen))) { g.neu(); }
         }
     });
     g.zeige(move |v| {
@@ -186,7 +186,10 @@ pub fn Seite(id: i64) -> impl IntoView {
             Phase::Hochladen => view! { <Hochladen v=v.clone() g fehler/> }.into_any(),
             Phase::Pruefen => view! { <Pruefen v=v.clone() g fehler/> }.into_any(),
             Phase::Themen => view! { <Themen v=v.clone() g fehler/> }.into_any(),
-            Phase::Fertig => view! { <div class="zettel"><h1>"Fertig"</h1><p>{if v.angaben.internet { "Der Inhalt kommt aus dem Internet. Vergleiche ihn mit dem, was ihr im Unterricht gemacht habt. " } else { "Prüfe die Inhalte kurz mit deinem Heft. " }}"Danach kannst du den Lernzettel freigeben. Grafiken, Beispiele und Probearbeiten kommen nach und nach dazu."</p></div> }.into_any(),
+            // Darunter steht, was nicht geklappt hat.
+            Phase::Fertig if v.zettel.is_none() => ().into_any(),
+            Phase::Fertig => view! { <div class="zettel"><h1>"Fertig"</h1><p>{if v.angaben.internet { "Der Inhalt kommt aus dem Internet. Vergleiche ihn mit dem, was ihr im Unterricht gemacht habt. " } else { "Prüfe die Inhalte kurz mit deinem Heft. " }}"Danach kannst du den Lernzettel freigeben."</p>
+                {v.offen.then(|| view! { <p class="leise" role="status">{if v.schritt.is_empty() { "Grafiken, Tipps und Probearbeiten kommen nach und nach dazu.".to_string() } else { v.schritt.clone() }}</p> })}</div> }.into_any(),
             p => view! { <div class="zettel"><h1>{match p { Phase::Lesen => "Deine Seiten werden abgelesen", Phase::Zuordnen => "Themen werden zugeordnet", _ => "Dein Lernzettel wird geschrieben" }}</h1>
                 <p role="status">{if v.schritt.is_empty() { "Gleich geht es los …".to_string() } else { v.schritt.clone() }}</p>
                 {(p == Phase::Erstellen).then(|| view! { <div class="balken"><i style=format!("width:{}%", 100 * v.kapitel.len() / v.themen.len().max(1))></i></div><p class="leise">{format!("{} von {} Themen fertig", v.kapitel.len(), v.themen.len())}</p> })}
@@ -201,7 +204,7 @@ pub fn Seite(id: i64) -> impl IntoView {
                 {v.seiten.iter().filter_map(|s| s.fehler.clone().map(|f| format!("Seite {}: {f}", s.nummer))).chain(v.fehler.clone()).map(|f| view! { <p>{f}</p> }).collect_view()}
                 <button class="alt" on:click=move |_| weiter(id, "nochmal", g, fehler)>"Noch einmal versuchen"</button></div> })}
             <p class="fehler" role="alert">{fehler}</p>
-            {(v.phase != Phase::Fertig).then(|| view! { <Sicher text="Auftrag abbrechen" klasse="alt weg" tu=move |()| spawn_local(async move { match sende::<()>("DELETE", &format!("/api/vorhaben/{id}"), &()).await { Ok(()) => gehe("/neu"), Err(e) => fehler.set(e) } })/> })}
+            {(v.phase != Phase::Fertig || v.offen || v.zettel.is_none()).then(|| view! { <Sicher text=if v.phase == Phase::Fertig && v.zettel.is_some() { "Rest abbrechen" } else if v.phase == Phase::Fertig { "Auftrag löschen" } else { "Erstellen abbrechen" } frage="Wirklich abbrechen?" klasse="alt weg" tu=move |()| spawn_local(async move { match sende::<()>("DELETE", &format!("/api/vorhaben/{id}"), &()).await { Ok(()) => gehe(&v.zettel.map_or("/neu".into(), |z| format!("/zettel/{z}"))), Err(e) => fehler.set(e) } })/> })}
         }
     })
 }

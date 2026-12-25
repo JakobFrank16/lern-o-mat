@@ -1,4 +1,4 @@
-//! Lernmodus: ein Lernzettel Seite für Seite, dazu Karten-Auswahl und Fortschritt.
+//! Lernmodus: ein Lernzettel Seite für Seite, dazu der Fortschritt.
 use crate::{abfrage::Konfetti, glas::{Lesewerkzeug, still}, netz::*, zettel::{note_schild, punkte, schritt}};
 use gemeinsam::*;
 use leptos::prelude::*;
@@ -53,21 +53,9 @@ pub fn Seite(id: i64) -> impl IntoView {
     })
 }
 
-fn stand_balken(s: &ZettelStand) -> impl IntoView + use<> {
+pub fn stand_balken(s: &ZettelStand) -> impl IntoView + use<> {
     let p = |x: u32| 100 * x / s.fragen.max(1);
     view! { <div class="balken doppelt" role="img" aria-label=format!("{} von {} Fragen gewusst, {} sicher", s.gewusst, s.fragen, s.sicher)><i class="blass" style=format!("width:{}%", p(s.gewusst))></i><i style=format!("width:{}%", p(s.sicher))></i></div> }
-}
-
-#[component]
-pub fn KartenWahl() -> impl IntoView {
-    view! { <h1>"Karteikarten"</h1>
-        {lade::<Vec<ZettelStand>>("/api/fortschritt").zeige(|mut l| { l.retain(|s| s.fragen > 0); if l.is_empty() { view! { <div class="zettel"><p>"Sobald du einen Lernzettel hast, findest du hier die Karteikarten dazu."</p></div> }.into_any() } else {
-            view! { <div class="raster">{l.into_iter().map(|s| view! { <a class="zettel" href=format!("#/karten/{}", s.id)>
-                <p class="leise">{s.fach.clone()}</p><h2>{s.titel.clone()}</h2>{stand_balken(&s)}
-                <p class="leise">{match s.faellig { _ if s.gewusst + s.faellig == 0 => format!("{} neue Karten", s.fragen), 0 => "Heute nichts zu wiederholen ✓".into(), 1 => "1 Karte wiederholen".into(), n => format!("{n} Karten wiederholen") }}</p>
-            </a> }).collect_view()}</div> }.into_any()
-        } })}
-    }
 }
 
 #[component]

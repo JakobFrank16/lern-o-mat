@@ -2,7 +2,7 @@
 
 Es gibt zwei Wege, einzeln oder zusammen: den eigenen KI-Rechner und einen Cloud-Dienst (Cloudflare oder Mistral). Nur mit Cloud-Dienst antwortet der Chat auf jedem Gerät, auch wenn der PC aus ist.
 
-| Eingerichtet | Heftfotos, abgelesene Seiten, Bilder im Chat | Chat und Korrektur | Alles andere (Tipps, Probearbeiten, Recherche) |
+| Eingerichtet | Heftfotos, ausgefüllte Probearbeiten, abgelesene Seiten, Bilder im Chat | Chat und Korrektur | Alles andere (Tipps, Probearbeiten, Recherche) |
 |---|---|---|---|
 | nur KI-Rechner | KI-Rechner | KI-Rechner | KI-Rechner |
 | KI-Rechner und Cloudflare | KI-Rechner | Cloudflare | KI-Rechner; ist er aus, Cloudflare |

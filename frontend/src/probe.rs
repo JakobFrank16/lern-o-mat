@@ -1,5 +1,5 @@
-//! Probearbeit schreiben, abgeben und selbst bewerten.
-use crate::{konto::Sicher, netz::*, zettel::note_schild};
+//! Probearbeit schreiben, in der App oder von Hand, abgeben und selbst bewerten.
+use crate::{bild, konto::Sicher, netz::*, zettel::note_schild};
 use gemeinsam::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -7,6 +7,8 @@ use leptos::task::spawn_local;
 #[component]
 pub fn Seite(id: i64) -> impl IntoView {
     let g = lade::<Bearbeitung>(format!("/api/bearbeitungen/{id}"));
+    // Überlebt das Neuzeichnen nach dem Einlesen.
+    let gelesen = RwSignal::new(None::<Vec<String>>);
     g.zeige(move |b| {
         let kopf = view! {
             <p class="leise">{format!("Klasse {}, etwa {} Minuten", b.klasse, b.minuten)}</p>
@@ -15,8 +17,8 @@ pub fn Seite(id: i64) -> impl IntoView {
         let zettel = b.zettel;
         let fehler = RwSignal::new(String::new());
         let hilfe = if b.abgegeben { "Besprich die Arbeit mit der KI" } else { "Tipp von der KI holen" };
-        let innen = if b.abgegeben { view! { <Bewerten b g/> }.into_any() } else { view! { <Schreiben b g/> }.into_any() };
-        view! { <div class="zettel">{kopf}{innen}<button class="alt" on:click=move |_| crate::chat::beginne(None, Some(id), fehler)>{hilfe}</button><p class="fehler" role="alert">{fehler}</p><a class="knopf alt" href=format!("#/zettel/{zettel}")>"Zurück zum Zettel"</a></div> }
+        let innen = if b.abgegeben { view! { <Bewerten b g/> }.into_any() } else { view! { <Schreiben b g gelesen/> }.into_any() };
+        view! { <div class="zettel">{kopf}{innen}<button class="alt" on:click=move |_| crate::chat::beginne(None, Some(id), fehler)>{hilfe}</button><p class="fehler" role="alert">{fehler}</p><a class="knopf alt" href=format!("#/lernen/{zettel}")>"Zurück zum Lernen"</a></div> }
     })
 }
 
@@ -27,8 +29,71 @@ fn art(a: &Aufgabe) -> impl IntoView + use<> {
     (!stufe.is_empty()).then(|| view! { <p class="leise"><span class="schild">{stufe}</span>" "{thema}</p> })
 }
 
+/// So viele Seiten nimmt der Server je Arbeit an.
+const SEITEN: u32 = 20;
+
+/// PDF zum Ausfüllen und der Rückweg: ausgefüllte Seiten hochladen, die KI liest sie ab. `sichern` speichert vorher Getipptes.
 #[component]
-fn Schreiben(b: Bearbeitung, g: Geladen<Bearbeitung>) -> impl IntoView {
+fn MitDerHand(id: i64, g: Geladen<Bearbeitung>, gelesen: RwSignal<Option<Vec<String>>>, sichern: Callback<(), std::pin::Pin<Box<dyn Future<Output = E<()>>>>>) -> impl IntoView {
+    let (stand, fehler, laedt) = (RwSignal::new(Abschrift::default()), RwSignal::new(String::new()), RwSignal::new(None::<String>));
+    let pfad = move || format!("/api/bearbeitungen/{id}/abschrift");
+    let verfolge = move || spawn_local(async move { loop {
+        if let Ok(a) = hole::<Abschrift>(&pfad()).await {
+            let (fertig, leer, probleme) = (a.fertig == a.gesamt, a.gesamt == 0, a.fehler.clone());
+            if stand.try_set(a).is_some() || leer { return; }
+            if fertig {
+                let r = match sichern.run(()).await { Ok(()) => sende::<Bearbeitung>("POST", &format!("{}/uebernehmen", pfad()), &()).await, Err(e) => Err(e) };
+                match r { Ok(b) => { let _ = gelesen.try_set(Some(probleme)); let _ = g.wert.try_set(Some(Ok(b))); } Err(e) => { let _ = fehler.try_set(e); } }
+                return;
+            }
+        }
+        gloo_timers::future::TimeoutFuture::new(2500).await;
+        if stand.try_get_untracked().is_none() { return; }
+    } });
+    verfolge();
+    let lade_hoch = move |ev: web_sys::Event| {
+        let dateien = bild::dateien(&ev);
+        if dateien.is_empty() || laedt.with_untracked(Option::is_some) { return; }
+        fehler.set(String::new());
+        gelesen.set(None);
+        laedt.set(Some("Seiten werden vorbereitet …".into()));
+        spawn_local(async move {
+            let mut n = 0;
+            'alle: for f in dateien {
+                let seiten = match bild::seiten(&f, SEITEN).await { Ok(s) => s, Err(e) => { let _ = fehler.try_set(e); continue; } };
+                for s in seiten {
+                    n += 1;
+                    let _ = laedt.try_set(Some(format!("Seite {n} wird hochgeladen …")));
+                    if let Err(e) = sende_bild::<()>(&pfad(), &s).await { let _ = fehler.try_set(e); break 'alle; }
+                }
+            }
+            if laedt.try_set(None).is_none() { verfolge(); }
+        });
+    };
+    let abbrechen = move |()| spawn_local(async move { match sende::<()>("DELETE", &pfad(), &()).await { Ok(()) => stand.set(Abschrift::default()), Err(e) => fehler.set(e) } });
+    let liest = Memo::new(move |_| stand.with(|s| s.gesamt > 0));
+    view! { <div class="box">
+        <strong>"Lieber mit der Hand schreiben?"</strong>
+        <p class="leise">"Lade die Arbeit als PDF herunter und öffne sie zum Beispiel in GoodNotes oder OneNote. Fülle sie aus und lade die Seiten hier wieder hoch, als PDF oder als Fotos."</p>
+        <a class="knopf alt" href=format!("/api/bearbeitungen/{id}/pdf") download="">"Als PDF herunterladen"</a>
+        <Show when=move || !liest.get() && laedt.with(Option::is_none)><label class="knopf alt">"Ausgefüllte Seiten einlesen"<input type="file" accept="image/*,application/pdf" multiple on:change=lade_hoch/></label></Show>
+        {move || laedt.get().map(|t| view! { <p role="status">{t}</p> })}
+        <Show when=move || liest.get()>
+            <p class="warnung" role="status">{move || stand.with(|s| format!("Die KI liest deine Schrift: {} von {} Seiten.{}", s.fertig, s.gesamt, if s.meldung.is_empty() { String::new() } else { format!(" {} Es geht weiter, sobald er an ist.", s.meldung) }))}</p>
+            <p class="leise">"Du kannst die App schließen. Der Text steht danach in den Feldern unten."</p>
+            <Sicher text="Einlesen abbrechen" klasse="alt klein weg" tu=abbrechen/>
+        </Show>
+        {move || gelesen.get().map(|f| view! {
+            <p class="warnung" role="status">"Eingelesen ✓ Prüfe die Antworten unten und verbessere, was falsch gelesen wurde. Gib dann ab: Du bekommst Punkte, eine Note und Tipps."</p>
+            {f.into_iter().map(|f| view! { <p class="fehler">{f}</p> }).collect_view()}
+        })}
+        <p class="fehler" role="alert">{fehler}</p>
+        <p class="leise">{move || if stand.with(|s| s.cloud) { "Deine Fotos liest der KI-Dienst, den der Admin eingerichtet hat. Hier werden sie danach gelöscht." } else { "Deine Fotos liest nur der KI-Rechner des Admins, kein Dienst im Internet. Danach werden sie gelöscht." }}</p>
+    </div> }
+}
+
+#[component]
+fn Schreiben(b: Bearbeitung, g: Geladen<Bearbeitung>, gelesen: RwSignal<Option<Vec<String>>>) -> impl IntoView {
     let id = b.id;
     let antworten = RwSignal::new(b.antworten.clone());
     let (stand, meldung) = (StoredValue::new(0u32), RwSignal::new("Deine Antworten werden automatisch gespeichert.".to_string()));
@@ -49,7 +114,9 @@ fn Schreiben(b: Bearbeitung, g: Geladen<Bearbeitung>) -> impl IntoView {
         if let Err(e) = speichere().await { meldung.set(format!("Nicht abgegeben: {e}")); return; }
         match sende::<Bearbeitung>("POST", &format!("/api/bearbeitungen/{id}/abgeben"), &()).await { Ok(b) => g.wert.set(Some(Ok(b))), Err(e) => meldung.set(e) }
     });
+    let sichern = Callback::new(move |()| { stand.update_value(|s| *s += 1); Box::pin(speichere()) as std::pin::Pin<Box<dyn Future<Output = E<()>>>> });
     view! {
+        <MitDerHand id g gelesen sichern/>
         {b.aufgaben.into_iter().enumerate().map(|(i, a)| view! {
             <h3>{format!("Aufgabe {} ({} Punkte)", i + 1, a.punkte)}</h3>
             {art(&a)}

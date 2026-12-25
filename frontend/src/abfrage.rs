@@ -23,7 +23,7 @@ pub fn Seite(id: i64, quiz: bool) -> impl IntoView {
         let fertig = Callback::new(move |(richtig, gesamt): (u32, u32)| {
             spawn_local(async move { let _ = sende::<()>("POST", &format!("/api/zettel/{id}/quiz"), &serde_json::json!({"richtig": richtig, "gesamt": gesamt})).await; });
         });
-        let zurueck = Callback::new(move |()| gehe(&if quiz { format!("/zettel/{id}") } else { "/karten".into() }));
+        let zurueck = Callback::new(move |()| gehe(&format!("/lernen/{id}")));
         view! { <p class="leise">{z.kurz.titel}</p>{if quiz { view! { <Abfrage fragen wiederholen=false fertig zurueck/> }.into_any() } else { view! { <Karten fragen zurueck/> }.into_any() }} }
     })
 }

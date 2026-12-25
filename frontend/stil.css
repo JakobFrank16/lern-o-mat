@@ -14,7 +14,7 @@ html{-webkit-text-size-adjust:100%;overflow-x:clip;background:var(--grund)}
 @supports(font:-apple-system-body) and (-webkit-touch-callout:none){html{font:-apple-system-body}}
 body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","Helvetica Neue",sans-serif;font-size:1.0625rem;line-height:1.5;color:var(--ink);min-height:100vh;overflow-x:clip}
 main{max-width:46rem;margin:auto;padding:calc(76px + env(safe-area-inset-top)) var(--rand) calc(var(--taste) + 76px + env(safe-area-inset-bottom))}
-main:has(.raster,.kurse){max-width:70rem}
+main:has(.raster){max-width:70rem}
 h1,h2,h3{line-height:1.2;letter-spacing:-.02em;text-wrap:balance;overflow-wrap:break-word}
 h1{font-size:2rem;margin:.1em 0 .5em}h2{font-size:1.4rem;margin:0 0 .5em}h3{font-size:1.12rem;margin:1.4em 0 .4em}
 p{margin:.6em 0;overflow-wrap:break-word}a{color:var(--blue)}
@@ -26,11 +26,6 @@ a.zettel{display:block;color:inherit;text-decoration:none}
 .lesetext{font-size:calc(1.08rem*var(--lese));line-height:1.62;transition:font-size .25s var(--ruhig)}
 .lesetext h1{font-size:1.65em}.lesetext h2{font-size:1.3em}.lesetext h3{font-size:1.1em}.lesetext .leise{font-size:.86em}
 .seite{background:var(--karte);border-radius:var(--r);padding:var(--innen);margin-bottom:18px;animation:rein .4s var(--ruhig) backwards}.lesekopf{margin-bottom:18px}.marken{margin-top:8px}
-.reihe-kopf{display:flex;justify-content:space-between;align-items:baseline;margin:30px 0 4px}
-.kurse{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x proximity;margin-inline:calc(50% - 50vw);--seite:max(var(--rand),calc(50vw - 35rem + var(--rand)));padding:6px var(--seite) 20px;scroll-padding-inline:var(--seite);scrollbar-width:none}
-.kurs{flex:none;width:min(15.5rem,72vw);display:flex;flex-direction:column;gap:2px;scroll-snap-align:start;background:var(--karte);border-radius:var(--r);padding:10px 10px 16px;color:inherit;text-decoration:none}
-.kurs>strong,.kurs>.leise{padding:0 8px}.kurs strong{margin-top:8px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.deckel{position:relative;display:flex;align-items:end;height:8rem;padding:10px;border-radius:calc(var(--r) - 10px);overflow:hidden;background:radial-gradient(circle at 20% 15%,hsl(var(--farbe) 60% 72%),transparent 55%),radial-gradient(circle at 85% 80%,hsl(calc(var(--farbe) + 50) 50% 45%),transparent 60%),hsl(var(--farbe) 45% 48%)}
 label{display:block;font-weight:600;margin:18px 0 6px}
 label.wahl{display:flex;gap:12px;align-items:center;font-weight:400;margin:10px 0;min-height:44px}
 label.wahl input{width:24px;height:24px;flex:none}
@@ -95,7 +90,7 @@ button.richtig:disabled,button.falsch:disabled{opacity:1}
 details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;font-weight:600}
 .link{font-family:ui-monospace,monospace;font-size:.85rem;overflow-wrap:anywhere;user-select:all;background:var(--paper);border-radius:12px;padding:10px}
 .antwort{border-radius:22px;font-weight:500}
-button+.zettel,.knopf+.zettel{margin-top:18px}
+button+.zettel,.knopf+.zettel,.fehler:empty+.zettel{margin-top:18px}
 .box,li,td{hyphens:auto}
 .regler{position:relative;display:grid;grid-template-columns:repeat(var(--n),1fr);align-items:center;padding:4px;margin:8px 0;min-height:max(52px,var(--taste));border-radius:999px;background:var(--paper);font-weight:600;font-size:.97rem;line-height:1.2;text-align:center;isolation:isolate;cursor:grab;touch-action:pan-y;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 .regler i{position:absolute;z-index:-1;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/var(--n));border-radius:999px;background:var(--griff);box-shadow:0 2px 8px rgb(0 0 0/.16);transition:transform .4s var(--feder),scale .3s var(--feder),background-color .2s}
@@ -130,8 +125,7 @@ input.schalter:checked{background:#2fb457}input.schalter:checked::after{translat
 .zieht>.tropfen,.schieber:active>.tropfen{z-index:2!important;background:rgb(255 255 255/.1)!important;box-shadow:0 0 0 .5px var(--glas-kante),inset 0 0 8px rgb(255 255 255/.25),0 6px 18px rgb(20 30 60/.22)!important}
 .zieht>.tropfen::before,.schieber:active>.tropfen::before{opacity:1}
 .linse .zieht>.tropfen,.linse .schieber:active>.tropfen{backdrop-filter:var(--linse,) saturate(140%)}
-.glas.klar{--glas-blur:5px;--glas-licht:rgb(255 255 255/.7);display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:6px 13px 6px 9px;color:#fff;font-weight:600;font-size:.9rem;background:rgb(0 0 0/.35);box-shadow:none}
-.symbol{width:1.5rem;height:1.5rem;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}.klar .symbol{width:1.1rem;height:1.1rem}.filter{position:absolute;width:0;height:0}
+.symbol{width:1.5rem;height:1.5rem;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}.filter{position:absolute;width:0;height:0}
 button.rund,a.rund{display:grid;place-items:center;flex:none;width:var(--taste);height:var(--taste);min-height:0;margin:0;padding:0;border-radius:50%;color:var(--ink);background:transparent;transition:scale .4s var(--feder),background-color .2s}
 .rund:active{scale:1.18}button.rund.an{color:var(--blue);background:var(--blau-bg)}.rund.an .symbol{fill:color-mix(in srgb,currentColor 25%,transparent)}button.rund.haupt{color:#fff;background:#0066d6}
 .oben{position:fixed;z-index:5;top:calc(10px + env(safe-area-inset-top));left:0;right:0;width:min(100%,70rem);margin:auto;padding:0 var(--rand);display:flex;justify-content:space-between;align-items:center;pointer-events:none}.oben>*{pointer-events:auto}
@@ -168,7 +162,7 @@ body:has(.werkzeug) .tabs{translate:0 130%;opacity:0;pointer-events:none}
 .voll .blatt-innen{padding-top:env(safe-area-inset-top)}.blatt-kopf{display:flex;justify-content:space-between;align-items:center}.blatt-kopf h2{margin:0}.probe-text{text-align:center;overflow-wrap:anywhere}
 @media(min-width:60rem) and (min-height:34rem){.tabs{bottom:auto;top:calc(8px + env(safe-area-inset-top))}.tabs a{flex-direction:row;gap:6px;min-height:calc(var(--taste) - 6px);font-size:.85rem}.tabs{width:36rem}.tabs .symbol{width:1.25rem;height:1.25rem}body:has(.werkzeug) .tabs{translate:0 -130%}}
 /* Stetige Ecken, wo der Browser sie kann; Kapseln bleiben rund. */
-@supports(corner-shape:squircle){.zettel,.kurs,.deckel,.box,figure,.warnung,.vorn,.hinten,.blatt,textarea,select,.inhalt,input:not([type=checkbox],[type=range],[type=search]){corner-shape:squircle}.zettel,.kurs,.vorn,.hinten{--r:42px}}
+@supports(corner-shape:squircle){.zettel,.box,figure,.warnung,.vorn,.hinten,.blatt,textarea,select,.inhalt,input:not([type=checkbox],[type=range],[type=search]){corner-shape:squircle}.zettel,.vorn,.hinten{--r:42px}}
 BE.abschnitt{text-align:center;margin:0;padding:8px 14px;border-radius:16px;background:var(--blau-bg)}
 ol.weg{position:relative;list-style:none;padding:0;margin:0 auto;max-width:360px}ol.weg svg{position:absolute;inset:0;width:100%;height:100%}
 ol.weg path{fill:none;stroke:var(--line);stroke-width:10;stroke-linecap:round}
@@ -198,3 +192,12 @@ details.zettel>summary{font-size:1.1rem}.quellen li{margin:8px 0;overflow-wrap:a
 .menue.hoch{top:auto;bottom:calc(50% + 22px);transform-origin:bottom right}
 .menue button{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0;padding:8px 14px;border-radius:16px;font-weight:500;text-align:left;color:var(--ink);background:none}.menue button.weg{color:var(--schlecht)}.menue button:active{background:var(--paper);scale:1}@media(hover:hover){.menue button:hover{background:var(--paper)}}
 .umbenennen{padding:10px 0}.umbenennen button{margin-top:12px}
+/* ── Lernzettel: das Wichtige sofort, alles Weitere hinter einem „i“ ── */
+.fach{margin:26px 4px 10px}.raster h3{margin:0 0 .4em}
+.merksatz{padding:14px 16px;border-radius:var(--r-in);background:var(--blau-bg)}
+.bildreihe{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:12px;margin:16px 0}.bildreihe:empty{display:none}.bildreihe figure{margin:0}
+.punkte{list-style:none;padding:0}.punkte li{position:relative;padding-left:1.4em}.punkte li::before{content:"";position:absolute;left:.2em;top:.55em;width:.5em;height:.5em;border-radius:50%;background:var(--blue)}
+.begriffe{margin:.5em 0}.begriffe>div{display:grid;grid-template-columns:minmax(7rem,1fr) 2fr;gap:4px 14px;padding:9px 0;border-top:1px solid var(--line)}.begriffe>div:first-child{border-top:0}.begriffe dt{font-weight:600;overflow-wrap:anywhere;hyphens:auto}.begriffe dd{margin:0;overflow-wrap:break-word}
+@media(max-width:26rem){.begriffe>div{grid-template-columns:1fr}}
+.mehrere{margin:18px 0 10px}details.mehr{border:0;padding:0;margin:8px 0;border-radius:var(--r-in);background:var(--paper)}
+.mehr>summary{display:flex;align-items:center;gap:10px;min-height:var(--taste);padding:8px 14px;list-style:none;border-radius:var(--r-in)}.mehr>summary::-webkit-details-marker{display:none}.mehr>summary .symbol{color:var(--blue)}.mehr>div{padding:0 16px 14px}

@@ -262,6 +262,9 @@ pub struct Vorhaben {
     pub zettel: Option<i64>,
     /// Der gewünschte Lernpfad, sobald er angelegt ist.
     pub pfad: Option<i64>,
+    /// Die KI hat noch etwas zu tun, auch wenn der Lernzettel schon da ist (Grafiken, Tipps, Probearbeiten).
+    #[serde(default)]
+    pub offen: bool,
     pub erstellt: i64,
 }
 
@@ -357,6 +360,13 @@ pub struct ZettelStand {
     pub noten: Vec<BearbeitungKurz>,
 }
 
+/// Stand beim Einlesen einer von Hand ausgefüllten Arbeit.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Abschrift {
+    /// Darf das Ablesen auch ein Cloud-Dienst übernehmen? Nur mit MISTRAL_HEFTE=1.
+    #[serde(default)]
+    pub cloud: bool, pub gesamt: u32, pub fertig: u32, pub meldung: String, pub fehler: Vec<String> }
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Bearbeitung {
     pub id: i64,
@@ -403,7 +413,30 @@ pub struct PfadKurz {
     pub heute_offen: u32,
     pub sterne: u32,
     pub sterne_moeglich: u32,
+    /// Gehört zu genau diesem Lernzettel und ist von selbst entstanden.
+    pub auto: Option<i64>,
+    /// Die Person hat ein Datum eingetragen.
+    pub termin: bool,
+    /// So viele Tage bleibt der Pfad noch, wenn niemand damit lernt.
+    pub bleibt: i64,
 }
+
+/// So lange bleiben Lernpfad, Karten und Quiz, ohne dass jemand damit lernt.
+pub const BEHALTEN_TAGE: i64 = 10;
+
+/// Alles zum Lernen zu einem Lernzettel.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LernStoff {
+    pub stand: ZettelStand,
+    pub klasse: u8,
+    /// Lernpfad und Karten sind weggeräumt und lassen sich neu erstellen.
+    pub weg: bool,
+    /// Fehlt auch, wenn Lernzettel oder Quiz nicht freigegeben sind.
+    pub pfad: Option<PfadKurz>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PfadTermin { pub datum: NaiveDate, pub ziel: u8 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PfadTag { pub tag: NaiveDate, pub lesen: u32, pub fragen: u32, pub probearbeiten: u32 }

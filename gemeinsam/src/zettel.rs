@@ -171,6 +171,11 @@ impl Frage {
     }
 }
 
+/// Teilt „Stichwort: Erklärung“. Ohne kurzes Stichwort vorn bleibt der Text ganz.
+pub fn stichwort(s: &str) -> (Option<&str>, &str) {
+    match s.split_once(": ") { Some((w, t)) if (2..=50).contains(&w.trim().chars().count()) && !t.trim().is_empty() => (Some(w.trim()), t.trim()), _ => (None, s) }
+}
+
 /// Für den Vergleich, ob zwei Texte dasselbe sagen: nur Buchstaben und Ziffern, klein.
 pub fn normal(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
@@ -265,6 +270,18 @@ impl Inhalt {
         Ok(())
     }
 
+    /// Übersicht aus den Begriffen, ohne KI: So hat jedes Thema wenigstens eine Grafik.
+    pub fn uebersicht(&self, thema: &str) -> Option<Grafik> {
+        if self.grafik.brauchbar() || self.abbildungen.len() > 1 || self.abbildungen.iter().any(|a| a.grafik.typ == GrafikTyp::Mindmap) { return None; }
+        let kurz = |v: &[String]| { let mut w: Vec<String> = v.iter().filter_map(|x| stichwort(x).0.map(String::from)).filter(|x| x.chars().count() <= 40).collect(); w.dedup(); w.truncate(8); w };
+        let (b, k) = (kurz(&self.begriffe), kurz(&self.kernpunkte));
+        let punkte = if b.len() >= 3 { b } else { k };
+        if punkte.len() < 3 { return None; }
+        let mitte = if thema.chars().count() > 45 { thema.chars().take(43).chain(['…']).collect() } else { thema.to_string() };
+        let g = Grafik { typ: GrafikTyp::Mindmap, titel: "Darum geht es".into(), mitte, punkte, ..Default::default() };
+        g.brauchbar().then_some(g)
+    }
+
     /// Welcher Erklärschritt eine Frage beantwortet, in der Reihenfolge der Fragen. Der Lernpfad fragt damit nur ab, was schon erklärt ist.
     pub fn schritt_je_frage(&self) -> Vec<u32> {
         let n = self.erklaerschritte.len().max(1);
@@ -316,11 +333,6 @@ pub fn stufen_fuer(thema: usize, themen: usize) -> &'static [u8] {
         (_, 1) => &[2],
         _ => &[3],
     }
-}
-
-/// Für die schwere Arbeit: kein reines Wiedergeben, mehr Übertragen und Begründen.
-pub fn schwere_stufen(thema: usize, themen: usize) -> &'static [u8] {
-    match themen { 0 | 1 => &[2, 2, 3, 3, 3], 2 | 3 => &[2, 3, 3], 4 | 5 => &[2, 3], _ => if thema.is_multiple_of(2) { &[3] } else { &[2] } }
 }
 
 /// Setzt aus den Probearbeiten mehrerer Lernzettel eine zusammen. Leichtes steht vorn.
@@ -416,6 +428,18 @@ mod tests {
         assert_eq!(Inhalt { fragen: i.fragen[..1].to_vec(), ..Default::default() }.schritt_je_frage(), [0]);
         let knapp = Inhalt { fragen: i.fragen[1..3].to_vec(), ..i.clone() }.schritt_je_frage();
         assert!(knapp.contains(&0) && knapp.iter().any(|s| *s > 0), "{knapp:?}");
+    }
+
+    #[test]
+    fn jedes_thema_bekommt_eine_uebersicht() {
+        let t = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut i = Inhalt { begriffe: t(&["ATP: Energieträger", "Glucose: Traubenzucker", "Mitochondrium: Kraftwerk der Zelle", "ohne Doppelpunkt"]), ..Default::default() };
+        assert_eq!(i.uebersicht("Zellatmung").unwrap().punkte, ["ATP", "Glucose", "Mitochondrium"]);
+        assert!(i.uebersicht(&"sehr langes Thema ".repeat(5)).unwrap().svg().is_some());
+        i.abbildungen = vec![Abbildung::default(), Abbildung { schritt: 1, grafik: Grafik { typ: GrafikTyp::Ablauf, ..Default::default() } }];
+        assert!(i.uebersicht("Zellatmung").is_none(), "genug eigene Grafiken");
+        assert!(Inhalt { kernpunkte: t(&["Das ist ein Satz."]), ..Default::default() }.uebersicht("X").is_none());
+        assert_eq!(stichwort("Um 12:30 Uhr"), (None, "Um 12:30 Uhr"));
     }
 
     #[test]

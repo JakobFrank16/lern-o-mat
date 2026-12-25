@@ -1,4 +1,4 @@
-//! Fotos im Browser verkleinern und als JPEG ausgeben.
+//! Fotos im Browser verkleinern und als JPEG ausgeben, PDFs Seite für Seite.
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Blob, CanvasRenderingContext2d, File, HtmlCanvasElement, ImageBitmap};
@@ -27,6 +27,17 @@ pub async fn verkleinere(f: &File, kante: f64) -> Result<Blob, String> {
     // Speicher sofort freigeben: Safari begrenzt ihn für Zeichenflächen.
     c.set_width(0);
     aus.dyn_into::<Blob>().map_err(|_| "Zu wenig Speicher für das Foto.".into())
+}
+
+/// Aus einem Foto wird ein Bild, aus einem PDF eins je Seite. Umgewandelt wird auf dem Gerät (oeffentlich/pdf-leser.js).
+pub async fn seiten(f: &File, hoechstens: u32) -> Result<Vec<Blob>, String> {
+    if f.type_() != "application/pdf" && !f.name().to_lowercase().ends_with(".pdf") { return Ok(vec![verkleinere(f, HEFT).await?]); }
+    let schlecht = |e: JsValue| { leptos::logging::warn!("PDF: {e:?}"); format!("„{}“ lässt sich nicht öffnen. Speichere die Seiten als Bilder und lade sie so hoch.", f.name()) };
+    let w = web_sys::window().ok_or("Kein Fenster")?;
+    let tu: js_sys::Function = js_sys::Reflect::get(&w, &"lomPdfSeiten".into()).ok().and_then(|x| x.dyn_into().ok()).ok_or("Lade die Seite neu und versuche es noch einmal.")?;
+    let p: js_sys::Promise = tu.call3(&JsValue::NULL, f, &HEFT.into(), &hoechstens.into()).map_err(schlecht)?.unchecked_into();
+    let bilder: js_sys::Array = JsFuture::from(p).await.map_err(schlecht)?.unchecked_into();
+    Ok(bilder.iter().filter_map(|b| b.dyn_into::<Blob>().ok()).collect())
 }
 
 pub fn dateien(ev: &web_sys::Event) -> Vec<File> {

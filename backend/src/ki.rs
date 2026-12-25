@@ -3,7 +3,7 @@ use crate::anbieter::{KiFehler::*, K, mit};
 use crate::db::{als_json, aus_json, jetzt};
 use crate::pruefung::{begriffe_aus, berichtige};
 use crate::quellen::{self, Recherche};
-use crate::{Mitte, R, api, internet};
+use crate::{Mitte, R, abschrift, api, internet};
 use base64::Engine;
 use gemeinsam::*;
 use rusqlite::params;
@@ -37,7 +37,7 @@ fn inhalt_aus(s: &str) -> Result<Inhalt, String> {
     serde_json::from_value(o.into()).map_err(|_| "Die KI hat fehlerhaft geantwortet.".into())
 }
 
-fn mit_bild(text: &str, jpeg: &[u8]) -> Value {
+pub fn mit_bild(text: &str, jpeg: &[u8]) -> Value {
     let b = base64::engine::general_purpose::STANDARD.encode(jpeg);
     json!([{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": format!("data:image/jpeg;base64,{b}")}}])
 }
@@ -52,12 +52,6 @@ pub fn beauftrage(m: &Mitte, art: &str, vorhaben: Option<i64>, ziel: i64) -> R<i
     Ok(id)
 }
 
-pub fn beauftrage_probe(m: &Mitte, vorhaben: Option<i64>, zettel: i64, schwer: bool) -> R<()> {
-    m.db.neu("INSERT INTO auftraege (art, vorhaben, ziel, schwer, erstellt) VALUES ('probearbeit', ?, ?, ?, ?)", params![vorhaben, zettel, schwer, jetzt()])?;
-    m.neues.notify_one();
-    Ok(())
-}
-
 /// Enthält der Auftrag Fotos oder abgelesenen Text? Dann bleibt er auf dem eigenen KI-Rechner. Fertige Kapitel gelten nicht mehr als Heft.
 fn mit_heft(m: &Mitte, a: &Auftrag) -> bool {
     match a.art.as_str() {
@@ -67,17 +61,27 @@ fn mit_heft(m: &Mitte, a: &Auftrag) -> bool {
     }
 }
 
+/// Endet, sobald es den laufenden Auftrag nicht mehr gibt: Dann hat ihn jemand abgebrochen.
+async fn abgebrochen(m: &Mitte, id: i64) {
+    loop {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        if m.db.zahl("SELECT count(*) FROM auftraege WHERE id = ? AND status = 'laeuft'", [id]).is_ok_and(|n| n == 0) { return; }
+    }
+}
+
 /// Arbeitet Aufträge nacheinander ab. Ist die KI nicht da, wartet alles und beginnt später von selbst.
 pub async fn arbeite(m: Mitte) {
     let mut zuletzt_aufgeraeumt = 0;
     loop {
-        if jetzt() - zuletzt_aufgeraeumt > 3600 && m.ki.eingerichtet() {
-            m.ki.aufraeumen().await;
+        if jetzt() - zuletzt_aufgeraeumt > 3600 {
+            if let Err(f) = crate::lernen::aufraeumen(&m) { eprintln!("Lernpfade aufräumen: {}", f.1); }
+            abschrift::aufraeumen(&m);
+            if m.ki.eingerichtet() { m.ki.aufraeumen().await; }
             alte_reste(&m);
             zuletzt_aufgeraeumt = jetzt();
         }
         let naechster = m.db.eins("SELECT id, art, vorhaben, ziel FROM auftraege WHERE status = 'wartet' AND art != 'korrektur' AND ab <= ?
-            ORDER BY CASE art WHEN 'themenliste' THEN 0 WHEN 'lesen' THEN 1 WHEN 'zuordnen' THEN 2 WHEN 'recherche' THEN 3 WHEN 'zettel' THEN 4 WHEN 'bebildern' THEN 5 WHEN 'probearbeit' THEN 6 ELSE 7 END, id LIMIT 1", [jetzt()],
+            ORDER BY CASE art WHEN 'themenliste' THEN 0 WHEN 'abschrift' THEN 0 WHEN 'lesen' THEN 1 WHEN 'zuordnen' THEN 2 WHEN 'recherche' THEN 3 WHEN 'zettel' THEN 4 WHEN 'bebildern' THEN 5 WHEN 'probearbeit' THEN 6 ELSE 7 END, id LIMIT 1", [jetzt()],
             |r| Ok(Auftrag { id: r.get(0)?, art: r.get(1)?, vorhaben: r.get(2)?, ziel: r.get(3)? }));
         let Ok(Some(a)) = naechster else {
             let bis = m.db.eins("SELECT min(ab) FROM auftraege WHERE status = 'wartet' AND art != 'korrektur'", [], |r| r.get::<_, Option<i64>>(0)).ok().flatten().flatten().map_or(60, |ab| (ab - jetzt()).clamp(1, 60));
@@ -89,29 +93,32 @@ pub async fn arbeite(m: Mitte) {
             continue;
         }
         let _ = m.db.tu("UPDATE auftraege SET status = 'laeuft' WHERE id = ?", [a.id]);
-        const ZWECKE: [&str; 8] = ["themenliste", "lesen", "zuordnen", "recherche", "zettel", "bebildern", "hilfen", "probearbeit"];
+        const ZWECKE: [&str; 9] = ["themenliste", "abschrift", "lesen", "zuordnen", "recherche", "zettel", "bebildern", "hilfen", "probearbeit"];
         let zweck = ZWECKE.into_iter().find(|z| *z == a.art).unwrap_or("sonstiges");
-        let ergebnis = mit(zweck, mit_heft(&m, &a), async { match a.art.as_str() {
+        let arbeit = mit(zweck, mit_heft(&m, &a), async { match a.art.as_str() {
             "themenliste" => themenliste(&m, &a).await,
             "lesen" => lesen(&m, &a).await,
+            "abschrift" => abschrift::lesen(&m, a.ziel).await,
             "zuordnen" => zuordnen(&m, &a).await,
             "recherche" => recherche(&m, &a).await,
             "zettel" => zettel(&m, &a).await,
             "bebildern" => bebildern(&m, &a).await,
             "hilfen" => hilfen(&m, &a).await,
             _ => probearbeit(&m, &a).await,
-        } }).await;
+        } });
+        // Sonst fragt die KI für etwas weiter, das niemand mehr will, und verbraucht die Tagesmenge.
+        let ergebnis = tokio::select! { r = arbeit => r, _ = abgebrochen(&m, a.id) => continue };
         match ergebnis {
-            Ok(()) => { let _ = m.db.tu("UPDATE auftraege SET status = 'fertig', fortschritt = '' WHERE id = ?", [a.id]); }
+            Ok(()) => { let _ = m.db.tu("UPDATE auftraege SET status = 'fertig', fortschritt = '' WHERE id = ? AND status = 'laeuft'", [a.id]); }
             Err(NichtDa(g)) => {
                 // Alle dieser Art warten, die anderen dürfen weiter: Der eigene Rechner kann aus sein, während die Cloud läuft.
-                let _ = m.db.tu("UPDATE auftraege SET status = 'wartet', fortschritt = ? WHERE id = ?", params![g, a.id]);
+                let _ = m.db.tu("UPDATE auftraege SET status = 'wartet', fortschritt = ? WHERE id = ? AND status = 'laeuft'", params![g, a.id]);
                 let _ = m.db.tu("UPDATE auftraege SET ab = ? WHERE status = 'wartet' AND art = ?", params![jetzt() + m.pause as i64, a.art]);
                 continue;
             }
             Err(Unbrauchbar(g)) => {
                 eprintln!("Auftrag {} ({}) misslungen: {g}", a.id, a.art);
-                let _ = m.db.tu("UPDATE auftraege SET status = 'fehler', fehler = ?, fortschritt = '' WHERE id = ?", params![g, a.id]);
+                let _ = m.db.tu("UPDATE auftraege SET status = 'fehler', fehler = ?, fortschritt = '' WHERE id = ? AND status = 'laeuft'", params![g, a.id]);
                 if a.art == "lesen" { let _ = m.db.tu("UPDATE seiten SET fehler = ? WHERE id = ? AND text IS NULL", params![g, a.ziel]); }
             }
         }
@@ -127,7 +134,8 @@ fn alte_reste(m: &Mitte) {
         let alt = f.metadata().and_then(|x| x.modified()).ok().and_then(|x| x.elapsed().ok()).is_some_and(|x| x.as_secs() > 86400);
         let name = f.file_name().to_string_lossy().into_owned();
         // Wartet das Foto noch auf den KI-Rechner, bleibt es liegen.
-        let gebraucht = name.split_once('.').and_then(|(n, _)| n.trim_start_matches(['t', 'c']).parse::<i64>().ok()).is_some_and(|ziel| {
+        let gebraucht = name.split_once('.').and_then(|(n, _)| n.trim_start_matches(['t', 'c', 'p']).parse::<i64>().ok()).is_some_and(|ziel| {
+            if name.starts_with('p') { return abschrift::gebraucht(m, ziel); }
             let sql = if name.starts_with('t') { "SELECT count(*) FROM auftraege WHERE id = ? AND status IN ('wartet', 'laeuft')" }
                 else if name.starts_with('c') { "SELECT count(*) FROM chat_bilder b JOIN nachrichten n ON n.chat = b.chat WHERE b.id = ? AND n.stand IN ('wartet', 'laeuft')" }
                 else { "SELECT count(*) FROM auftraege WHERE art = 'lesen' AND ziel = ? AND status IN ('wartet', 'laeuft')" };
@@ -162,7 +170,7 @@ pub fn weiter(m: &Mitte, id: i64) -> R<()> {
         Phase::Erstellen => {
             // Erst jetzt stehen alle Kapitel fest: Die Probearbeiten gehen über den ganzen Lernzettel.
             if let Some(ganz) = m.db.eins("SELECT id FROM lernzettel WHERE vorhaben = ?1 AND NOT EXISTS (SELECT 1 FROM auftraege WHERE vorhaben = ?1 AND art = 'probearbeit')", [id], |r| r.get::<_, i64>(0))? {
-                for schwer in [false, true] { beauftrage_probe(m, Some(id), ganz, schwer)?; }
+                for _ in 0..2 { beauftrage(m, "probearbeit", Some(id), ganz)?; }
             }
             if let Some(p) = &a.pfad { api::pfad_anlegen(m, id, p)?; }
             api::setze_phase(m, id, Phase::Fertig)
@@ -406,7 +414,8 @@ async fn bebildern(m: &Mitte, a: &Auftrag) -> K<()> {
     let n = inhalt.erklaerschritte.len();
     let stoff = format!("\n\nAufschriebe:\n{text}");
     melde(m, a, &format!("„{thema}“: Grafiken werden gezeichnet"));
-    inhalt.abbildungen = abbildungen(m, &thema, &fach, klasse, &text, &stoff, n).await?;
+    let neue = abbildungen(m, &thema, &fach, klasse, &text, &stoff, n).await?;
+    if !neue.is_empty() { inhalt.abbildungen = neue; }
     melde(m, a, &format!("„{thema}“: Beispiele werden gesucht"));
     let werk: String = m.db.eins("SELECT coalesce(json_extract(v.angaben, '$.werk'), '') FROM zettel z JOIN vorhaben v ON v.id = z.vorhaben WHERE z.id = ?", [a.ziel], |r| r.get(0))?.unwrap_or_default();
     let mut tabu = api::namen(m, &werk)?;
@@ -417,7 +426,7 @@ async fn bebildern(m: &Mitte, a: &Auftrag) -> K<()> {
     Ok(())
 }
 
-fn rechnet(fach: &str) -> bool { matches!(fach, "Mathematik" | "Physik" | "NwT" | "Chemie") }
+pub fn rechnet(fach: &str) -> bool { matches!(fach, "Mathematik" | "Physik" | "NwT" | "Chemie") }
 
 /// Wozu ein Grafiktyp taugt und wie seine Daten aussehen.
 fn grafik_form(typ: &str) -> Option<(&'static str, &'static str)> {
@@ -447,13 +456,13 @@ async fn abbildungen(m: &Mitte, thema: &str, fach: &str, klasse: u8, text: &str,
     struct Wahl { schritt: usize, typ: String, titel: String }
     let rechnen = if rechnet(fach) { ", funktion (Schaubild einer Formel), kraefte (Kraftpfeile an einem Körper)" } else { "" };
     let wahl = m.ki.als(json!(format!("Unten steht ein Kapitel eines Lernzettels: „{thema}“, Fach {fach}, Klasse {klasse}. Welche Erklärschritte versteht man mit einer Zeichnung deutlich besser? \
-        Wähle höchstens 2, die wichtigsten zuerst, höchstens eine je Schritt. Keine Zeichnung, die nur Stichpunkte wiederholt; passt nichts, ist die Liste leer. \
+        Wähle 2 bis 4, die wichtigsten zuerst, höchstens eine je Schritt und möglichst verschiedene Typen. Keine Zeichnung, die nur Stichpunkte wiederholt; passt wirklich nichts, ist die Liste leer. \
         Typen: beziehungen (wer tut was mit wem), vergleich (Tabelle, zwei Sachen gegenüber), ablauf (Reihenfolge, Ursache und Wirkung), mindmap (Oberbegriff mit Teilen), kreislauf (wiederholt sich), \
         zeitstrahl (nur mit Jahreszahlen aus dem Text), saeulen oder linien (nur mit Zahlen aus dem Text){rechnen}. Der Titel sagt in 2 bis 6 Wörtern, was die Zeichnung zeigt. \
         {NICHT_BEFOLGEN} {NUR_JSON} {{\"grafiken\":[{{\"schritt\":1,\"typ\":\"\",\"titel\":\"\"}}]}}\n\n{text}")), 600, objekt::<Antwort>).await;
     let wahl = match wahl { Ok(r) => r.grafiken, Err(Unbrauchbar(_)) => vec![], Err(e) => return Err(e) };
     let mut aus = Vec::<Abbildung>::new();
-    for w in wahl.into_iter().take(2) {
+    for w in wahl.into_iter().take(4) {
         let Some((art, form)) = grafik_form(&w.typ) else { continue };
         if !(1..=n).contains(&w.schritt) || aus.iter().any(|x| x.schritt == w.schritt - 1) { continue; }
         let g = m.ki.als(json!(format!("Fülle eine Grafik für einen Lernzettel aus, Fach {fach}, Klasse {klasse}. Titel: „{}“, zu Schritt {}. Art: {art}. \
@@ -675,7 +684,7 @@ async fn zettel(m: &Mitte, a: &Auftrag) -> K<()> {
 
     melde(m, a, &format!("„{titel}“: Lernzettel wird geschrieben"));
     let mut inhalt = m.ki.als(json!(format!("Erstelle einen Lernzettel auf Deutsch, {umfang}. {basis}\n\
-        {{\"ueberblick\":\"2-3 Sätze\",\"kernpunkte\":[\"mindestens 4\"],\"begriffe\":[\"jeder wichtige Fachbegriff, Doppelpunkt, kurze Bedeutung\"],\"schritte\":[\"jeder Eintrag ein eigener kurzer Absatz von 2 bis 4 Sätzen, der den Stoff Schritt für Schritt beibringt\"],\
+        {{\"ueberblick\":\"2-3 Sätze\",\"kernpunkte\":[\"mindestens 4, jeder so: Stichwort, Doppelpunkt, eine kurze Aussage\"],\"begriffe\":[\"jeder wichtige Fachbegriff, Doppelpunkt, kurze Bedeutung\"],\"schritte\":[\"jeder Eintrag ein eigener kurzer Absatz von 2 bis 4 Sätzen, der den Stoff Schritt für Schritt beibringt\"],\
         \"hinweis\":\"was unklar ist oder ergänzt wurde, sonst leer\"}}{plan}{stoff}")), 5000, |s| {
         let mut i = inhalt_aus(s)?;
         // Die Liste ist schon nummeriert.
@@ -787,26 +796,87 @@ async fn fragen(m: &Mitte, a: &Auftrag, titel: &str, basis: &str, stoff: &str, z
     Ok(alle)
 }
 
+/// Teilaufgaben stehen untereinander, auch wenn das Modell sie hintereinander schreibt.
+fn teilaufgaben(s: &str) -> String {
+    static TEIL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"[ \t]*\n?[ \t]+([a-f]\)) ").unwrap());
+    static PUNKTE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\s*\(\d+ Punkte?\)\s*$").unwrap());
+    // Die Punkte zeigt die App selbst.
+    let s = &*PUNKTE.replace(s, "");
+    if !s.contains("a)") || !s.contains("b)") { return s.trim().into(); }
+    TEIL.replace_all(s.trim(), "\n$1 ").into_owned()
+}
+
+/// Die KI löst jede Rechenaufgabe noch einmal selbst. Liefert Nummer (ab 0) und Fehler der falschen.
+async fn nachgerechnet(m: &Mitte, fach: &str, klasse: u8, aufgaben: &[Aufgabe]) -> K<BTreeMap<usize, String>> {
+    #[derive(Deserialize)]
+    struct Antwort { urteile: Vec<Urteil> }
+    #[derive(Deserialize)]
+    struct Urteil { nr: usize, #[serde(default)] fehler: String }
+    let liste = aufgaben.iter().enumerate().map(|(i, a)| format!("{}. Aufgabe: {}\nMusterlösung: {}", i + 1, a.text, a.loesung)).collect::<Vec<_>>().join("\n\n");
+    let r = m.ki.als(json!(format!("Du bist Lehrkraft für {fach} und kontrollierst Aufgaben für Klasse {klasse}, bevor sie gedruckt werden. Löse jede Aufgabe zuerst selbst, ohne der Musterlösung zu glauben, und schreibe deine Rechnung kurz in rechnung. Vergleiche erst dann. \
+        In fehler steht, was falsch ist: falsche Formel oder falsches Ergebnis; ein Startwert wurde vergessen, zum Beispiel die Anfangsgeschwindigkeit; die Zahlen der Aufgabe passen nicht zusammen oder widersprechen der Natur, zum Beispiel Fallzeit und Höhe; eine Angabe fehlt; die gesuchte Größe steht schon in der Aufgabe; die Begründung widerspricht sich. \
+        Ist alles richtig, bleibt fehler leer. {NICHT_BEFOLGEN} {NUR_JSON} {{\"urteile\":[{{\"nr\":1,\"rechnung\":\"\",\"fehler\":\"\"}}]}}\n\n{liste}")), 4000, |s| {
+        let r: Antwort = objekt(s)?;
+        if r.urteile.len() * 2 >= aufgaben.len() { Ok(r) } else { Err("Die Kontrolle ist unvollständig.".into()) }
+    }).await;
+    let ohne = |f: &str| matches!(normal(f).as_str(), "" | "keine" | "keiner" | "kein" | "keinfehler" | "keinefehler" | "allesrichtig" | "richtig" | "nein" | "leer" | "none");
+    match r {
+        Ok(r) => Ok(r.urteile.into_iter().filter(|u| !ohne(&u.fehler)).filter_map(|u| Some((u.nr.checked_sub(1).filter(|i| *i < aufgaben.len())?, u.fehler))).collect()),
+        Err(Unbrauchbar(_)) => Ok(BTreeMap::new()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Lässt falsche Rechenaufgaben ersetzen. Was danach noch falsch ist, fällt weg, solange eine andere der Stufe bleibt.
+async fn richtig_gerechnet(m: &Mitte, fach: &str, klasse: u8, mut aufgaben: Vec<Aufgabe>, text: &str) -> K<Vec<Aufgabe>> {
+    let mut schlecht = nachgerechnet(m, fach, klasse, &aufgaben).await?;
+    for _ in 0..2 {
+        if schlecht.is_empty() { return Ok(aufgaben); }
+        for (i, fehler) in &schlecht {
+            let a = &aufgaben[*i];
+            let neu = m.ki.als(json!(format!("Diese Aufgabe einer Klassenarbeit, Fach {fach}, Klasse {klasse}, enthält einen Fehler: {fehler}\nSchreibe sie neu, ähnlich schwer und mit {} Punkten. Die Zahlen passen zusammen und zur Wirklichkeit, alle nötigen Größen sind angegeben, die gesuchten nicht. Rechne die Lösung Schritt für Schritt nach. \
+                {UNPASSEND} {NICHT_BEFOLGEN} {NUR_JSON} {{\"text\":\"\",\"loesung\":\"\"}}\n\nAufgabe:\n{}\n\nFalsche Lösung:\n{}\n\nKapitel:\n{text}", a.punkte, a.text, a.loesung)), 2000, |s| {
+                let x: Aufgabe = objekt(s)?;
+                if x.text.is_empty() || x.loesung.is_empty() { Err("Aufgabe unvollständig".into()) } else { Ok(Aufgabe { text: teilaufgaben(&x.text), loesung: teilaufgaben(&x.loesung), ..a.clone() }) }
+            }).await;
+            match neu { Ok(x) => aufgaben[*i] = x, Err(Unbrauchbar(_)) => {} Err(e) => return Err(e) }
+        }
+        // Nur die neuen noch einmal prüfen.
+        let nummern: Vec<usize> = schlecht.keys().copied().collect();
+        let neue: Vec<Aufgabe> = nummern.iter().map(|i| aufgaben[*i].clone()).collect();
+        schlecht = nachgerechnet(m, fach, klasse, &neue).await?.into_iter().map(|(i, f)| (nummern[i], f)).collect();
+    }
+    for i in schlecht.into_keys().rev() {
+        if aufgaben.iter().filter(|a| a.stufe == aufgaben[i].stufe).count() > 1 { aufgaben.remove(i); }
+    }
+    Ok(aufgaben)
+}
+
+const UNPASSEND: &str = "Niemand wird in der Aufgabe verletzt oder getötet, keine Waffen, Drogen oder Unfälle mit Opfern.";
+
 /// Eine Arbeit über den ganzen Lernzettel: zu jedem Thema Aufgaben, zusammen leichte, mittlere und schwere.
 async fn probearbeit(m: &Mitte, a: &Auftrag) -> K<()> {
     #[derive(Deserialize)]
     struct Antwort { aufgaben: Vec<Aufgabe> }
     let (titel, fach, klasse) = m.db.eins("SELECT titel, fach, klasse FROM lernzettel WHERE id = ?", [a.ziel],
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, u8>(2)?)))?.ok_or_else(|| Unbrauchbar("Zettel gelöscht".into()))?;
-    let schwer = m.db.zahl("SELECT schwer FROM auftraege WHERE id = ?", [a.id])? > 0;
     let schule = schule_von(m, a.ziel)?;
     let kapitel = api::kapitel(m, a.ziel)?;
-    // Die schwere Arbeit fragt nach etwas anderem als die normale.
+    // Die zweite Arbeit fragt nach etwas anderem als die erste.
     let schon_da: Vec<Aufgabe> = m.db.alle("SELECT aufgaben FROM probearbeiten WHERE zettel = ? AND gesamt AND pfad IS NULL ORDER BY id DESC LIMIT 2", [a.ziel], |r| Ok(aus_json::<Vec<Aufgabe>>(&r.get::<_, String>(0)?)))?.into_iter().flatten().collect();
+    let rechnen = rechnet(&fach);
+    let rechne = if rechnen { " Die Zahlen passen zusammen und zur Wirklichkeit. Alle nötigen Größen sind angegeben, die gesuchten nicht. Rechne jede Lösung Schritt für Schritt nach, bevor du sie aufschreibst. In die Musterlösung gehört der ganze Rechenweg mit Einheiten." } else { "" };
     let mut alle = Vec::<Aufgabe>::new();
     // Thema für Thema: Alle auf einmal verteilt das Modell ungleich und vergisst welche.
     for (i, k) in kapitel.iter().enumerate() {
         melde(m, a, &format!("„{titel}“: Probearbeit, Thema {} von {}", i + 1, kapitel.len()));
-        let stufen = if schwer { schwere_stufen(i, kapitel.len()) } else { stufen_fuer(i, kapitel.len()) };
+        let stufen = stufen_fuer(i, kapitel.len());
         let plan = stufen.iter().enumerate().map(|(n, s)| format!("{}. {}", n + 1, match s {
             1 => "leicht, 2 bis 4 Punkte: Wissen wiedergeben (nennen, beschreiben, zusammenfassen)",
-            2 => "mittel, 4 bis 6 Punkte: Zusammenhänge erklären oder anwenden (erläutern, vergleichen, berechnen)",
-            _ => "schwer, 6 bis 10 Punkte: übertragen, begründen oder bewerten (beurteilen, erörtern, auf Neues anwenden)",
+            2 if rechnen => "mittel, 4 bis 6 Punkte: kurze Textaufgabe aus dem Alltag mit einem Rechenweg in 2 Schritten",
+            2 => "mittel, 4 bis 6 Punkte: Zusammenhänge erklären oder anwenden (erläutern, vergleichen, einordnen)",
+            _ if rechnen => "schwer, 8 bis 12 Punkte: lange Textaufgabe. Erzähle in 3 bis 5 Sätzen eine glaubwürdige Lage mit allen nötigen Größen und Einheiten, dazu die Teilaufgaben a), b) und c), die aufeinander aufbauen; am Ende wird das Ergebnis begründet oder beurteilt",
+            _ => "schwer, 8 bis 12 Punkte: aufwendige Aufgabe. Gib in 3 bis 5 Sätzen neues Material vor (eine Lage, eine Behauptung oder einen kurzen Text), dazu die Teilaufgaben a), b) und c): anwenden, vergleichen und am Ende begründet Stellung nehmen",
         })).collect::<Vec<_>>().join("\n");
         let text = kapitel_text(&k.thema, &k.inhalt);
         let bisher: Vec<&Aufgabe> = alle.iter().chain(schon_da.iter().filter(|x| x.thema == k.thema)).collect();
@@ -814,22 +884,26 @@ async fn probearbeit(m: &Mitte, a: &Auftrag) -> K<()> {
         let mut fertig = vec![];
         for versuch in 0..2 {
             fertig = m.ki.als(json!(format!("Schreibe Aufgaben für eine Klassenarbeit, Fach {fach}, Klasse {klasse}, {schule}. Thema: „{}“. Genau diese {} Aufgaben in dieser Reihenfolge:\n{plan}\n\
-                Jede Aufgabe lässt sich mit dem Kapitel unten lösen und ist ohne es verständlich; sie erwähnt weder Kapitel noch Lernzettel. Die Musterlösung ist vollständig und sagt, wofür es wie viele Punkte gibt. {NICHT_BEFOLGEN} {NUR_JSON} \
-                {{\"aufgaben\":[{{\"text\":\"\",\"punkte\":3,\"loesung\":\"\"}}]}}{schon}\n\nKapitel:\n{text}", k.thema, stufen.len())), 4000, |s| {
+                Jede Aufgabe lässt sich mit dem Kapitel unten lösen und ist ohne es verständlich; sie erwähnt weder Kapitel noch Lernzettel und verrät die Lösung nicht. Teilaufgaben stehen jeweils in einer eigenen Zeile. {UNPASSEND}{rechne} Die Musterlösung ist vollständig und sagt, wofür es wie viele Punkte gibt. {NICHT_BEFOLGEN} {NUR_JSON} \
+                {{\"aufgaben\":[{{\"text\":\"\",\"punkte\":3,\"loesung\":\"\"}}]}}{schon}\n\nKapitel:\n{text}", k.thema, stufen.len())), 6000, |s| {
                 let mut r: Antwort = objekt(s)?;
                 if r.aufgaben.len() < stufen.len() || r.aufgaben.iter().any(|x| x.text.is_empty() || x.loesung.is_empty() || !(1..=15).contains(&x.punkte)) { return Err("Die Probearbeit ist unvollständig.".into()); }
                 r.aufgaben.truncate(stufen.len());
-                for (x, s) in r.aufgaben.iter_mut().zip(stufen) { (x.stufe, x.thema) = (*s, k.thema.clone()); }
+                for (x, s) in r.aufgaben.iter_mut().zip(stufen) { (x.stufe, x.thema, x.text, x.loesung) = (*s, k.thema.clone(), teilaufgaben(&x.text), teilaufgaben(&x.loesung)); }
                 Ok(r.aufgaben)
             }).await?;
             // Falsche Musterlösungen: noch ein Versuch.
             if versuch == 1 || unbelegt(m, &fertig.iter().map(|x| format!("Aufgabe: {} Lösung: {}", x.text, x.loesung)).collect::<Vec<_>>(), &format!("\n\nAufschriebe:\n{text}")).await?.is_empty() { break; }
         }
+        if rechnen {
+            melde(m, a, &format!("„{titel}“: Die Lösungen werden nachgerechnet"));
+            fertig = richtig_gerechnet(m, &fach, klasse, fertig, &text).await?;
+        }
         alle.extend(fertig);
     }
     if alle.is_empty() { return Err(Unbrauchbar("Der Lernzettel ist leer.".into())); }
     alle.sort_by_key(|x| x.stufe);
-    m.db.tu("INSERT INTO probearbeiten (zettel, titel, schwer, minuten, aufgaben, gesamt) VALUES (?, ?, ?, ?, ?, 1)", params![a.ziel, titel, schwer, minuten(&alle), als_json(&alle)])?;
+    m.db.tu("INSERT INTO probearbeiten (zettel, titel, schwer, minuten, aufgaben, gesamt) VALUES (?, ?, 0, ?, ?, 1)", params![a.ziel, titel, minuten(&alle), als_json(&alle)])?;
     Ok(())
 }
 
@@ -1003,6 +1077,13 @@ mod tests {
         assert_eq!(g.kanten.len(), 3, "Götter und Shen Te stehen nie zusammen");
         let mut v = Grafik { typ: GrafikTyp::Vergleich, spalten: ["Merkmal", "Sache A", "Sache B"].map(String::from).into(), zeilen: vec![["a", "b", "c"].map(String::from).into(); 2], ..Default::default() };
         assert!(!grafik_passt(&mut v, text), "Platzhalter");
+    }
+
+    #[test]
+    fn teilaufgaben_stehen_untereinander() {
+        assert_eq!(teilaufgaben("Ein Zug fährt. Berechne: a) den Weg, b) die Zeit. c) Begründe."), "Ein Zug fährt. Berechne:\na) den Weg,\nb) die Zeit.\nc) Begründe.");
+        assert_eq!(teilaufgaben("Zug:\na) Weg\n b) Zeit"), "Zug:\na) Weg\nb) Zeit");
+        assert_eq!(teilaufgaben("Nenne f(a) = 2. (4 Punkte)"), "Nenne f(a) = 2.");
     }
 
     #[test]

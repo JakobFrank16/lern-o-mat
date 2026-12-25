@@ -137,7 +137,7 @@ pub fn Einstellungen() -> impl IntoView {
 // ── Leisten ───────────────────────────────────────────────────────────────
 
 const TABS: [(&str, &str, &str, &[&str]); 5] = [
-    ("#/", "Lernen", "lernen", &["", "pfad", "neuer-pfad", "zettel", "neu", "vorhaben", "aufschriebe", "bearbeiten", "probe-bearbeiten"]), ("#/karten", "Karten", "karten", &["karten"]), ("#/chat", "Chat", "chat", &["chat"]),
+    ("#/", "Zettel", "lernen", &["", "zettel", "lesen", "neu", "vorhaben", "aufschriebe", "bearbeiten", "probe-bearbeiten"]), ("#/lernen", "Lernen", "karten", &["lernen", "karten", "pfad", "neuer-pfad", "quiz"]), ("#/chat", "Chat", "chat", &["chat"]),
     ("#/fortschritt", "Fortschritt", "fortschritt", &["fortschritt", "probe"]), ("#/profil", "Profil", "profil", &["profil", "konto", "admin"]),
 ];
 

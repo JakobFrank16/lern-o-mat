@@ -1,5 +1,6 @@
 //! Liste der Lernzettel und die Ansicht eines Zettels.
 use crate::{Wer, glas::Symbol, konto::Sicher, netz::*};
+use gemeinsam::zettel::stichwort;
 use gemeinsam::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -9,10 +10,10 @@ pub fn Liste() -> impl IntoView {
     let wer = expect_context::<Wer>().0;
     let admin = move || wer.with(|w| w.as_ref().is_some_and(|i| i.admin));
     let suche = RwSignal::new(String::new());
-    view! { <h1>"Lernzettel"</h1><label class="suche glas"><Symbol name="suche"/><input type="search" placeholder="Suchen" aria-label="Lernzettel suchen" bind:value=suche/></label>
+    view! { <h1>"Zettel"</h1><label class="suche glas"><Symbol name="suche"/><input type="search" placeholder="Suchen" aria-label="Lernzettel suchen" bind:value=suche/></label>
     {lade::<Vec<ZettelKurz>>("/api/zettel").zeige(move |mut alle| {
         if alle.is_empty() {
-            return view! { <div class="zettel"><p>{if admin() { "Noch keine Zettel. Erstelle deinen ersten mit dem Plus auf der Seite „Lernen“." } else { "Noch keine Zettel für dich freigegeben. Öffne den Link, den du bekommen hast, oder schau später wieder vorbei." }}</p></div> }.into_any();
+            return view! { <div class="zettel"><p>{if admin() { "Noch keine Zettel. Erstelle deinen ersten mit dem Plus oben rechts." } else { "Noch keine Zettel für dich freigegeben. Öffne den Link, den du bekommen hast, oder schau später wieder vorbei." }}</p></div> }.into_any();
         }
         let wort = suche.get().trim().to_lowercase();
         alle.retain(|z| [&z.fach, &z.titel].into_iter().chain(&z.kapitel).any(|t| t.to_lowercase().contains(&wort)));
@@ -32,7 +33,27 @@ pub fn Liste() -> impl IntoView {
 }
 
 pub fn punkte(titel: &'static str, a: Vec<String>) -> impl IntoView {
-    (!a.is_empty()).then(|| view! { <h3>{titel}</h3><ul>{a.into_iter().map(|x| view! { <li>{x}</li> }).collect_view()}</ul> })
+    (!a.is_empty()).then(|| view! { <h3>{titel}</h3><ul class="punkte">{a.into_iter().map(|x| view! { <li>{hervor(&x)}</li> }).collect_view()}</ul> })
+}
+
+/// Das Stichwort vor dem Doppelpunkt fett, damit man beim Überfliegen hängen bleibt.
+fn hervor(s: &str) -> impl IntoView + use<> {
+    let (w, t) = stichwort(s);
+    let (w, t) = (w.map(|w| format!("{w}: ")), t.to_string());
+    view! { {w.map(|w| view! { <strong>{w}</strong> })}{t} }
+}
+
+/// Begriff links, Bedeutung rechts.
+fn begriffe(a: Vec<String>) -> impl IntoView {
+    (!a.is_empty()).then(|| view! { <h3>"Begriffe"</h3><dl class="begriffe">{a.into_iter().map(|x| { let (w, t) = stichwort(&x); match w {
+        Some(w) => view! { <div><dt>{w.to_string()}</dt><dd>{t.to_string()}</dd></div> }.into_any(),
+        None => view! { <div><dt>{t.to_string()}</dt></div> }.into_any(),
+    } }).collect_view()}</dl> })
+}
+
+/// Was nicht zum Kern gehört, steckt hinter einem „i“ und öffnet sich erst beim Antippen.
+fn aufdecken(titel: String, innen: impl IntoView + 'static) -> impl IntoView {
+    view! { <details class="mehr"><summary><Symbol name="info"/><span>{titel}</span></summary><div>{innen}</div></details> }
 }
 
 #[component]
@@ -59,28 +80,47 @@ pub fn schritt(i: &Inhalt, n: usize, weg: Option<Callback<(&'static str, usize)>
     }
 }
 
-fn kapitel(k: Kapitel, mehrere: bool, weg: Option<Callback<(i64, &'static str, usize)>>) -> impl IntoView {
+/// `weg`: entfernt eine Grafik oder ein Beispiel. Die Knöpfe dafür erscheinen erst, wenn `aendern` an ist.
+fn kapitel(k: Kapitel, mehrere: bool, aendern: RwSignal<bool>, weg: Callback<(i64, &'static str, usize)>) -> impl IntoView {
     let i = k.inhalt;
     let kid = k.id;
-    let weg = weg.map(|w| Callback::new(move |(art, n)| w.run((kid, art, n))));
-    let schritte = (0..i.erklaerschritte.len()).map(|n| view! { <li>{schritt(&i, n, weg)}</li> }).collect_view();
+    let knopf = move |art: &'static str, n: usize, text: &'static str| view! { <Show when=move || aendern.get()><Sicher text tu=move |()| weg.run((kid, art, n))/></Show> };
+    let herkunft = match (k.aus_aufschrieben, i.quellen.is_empty()) { (true, true) => "Aus Aufschrieben", (true, false) => "Aus Aufschrieben und Internet", (false, false) => "Aus dem Internet", _ => "Allgemeines Wissen der KI" };
+    let warnung = match (k.aus_aufschrieben, i.quellen.is_empty()) {
+        (true, true) => "",
+        (true, false) => "Aus Aufschrieben, mit Quellen aus dem Internet verglichen oder ergänzt.",
+        (false, false) => "Aus dem Internet, nicht aus deinem Unterricht. Vergleiche es mit dem, was ihr gemacht habt.",
+        _ => "Zu diesem Thema gab es keine Aufschriebe. Der Abschnitt beruht auf allgemeinem Wissen der KI.",
+    };
+    let bilder = {
+        let mut b: Vec<AnyView> = i.uebersicht(&k.thema).into_iter().map(|g| view! { <GrafikBild g/> }.into_any()).collect();
+        if i.abbildungen.is_empty() && i.grafik.brauchbar() { b.push(view! { <div><GrafikBild g=i.grafik.clone()/>{knopf("uebersicht", 0, "Grafik entfernen")}</div> }.into_any()); }
+        b.extend(i.abbildungen.iter().map(|a| view! { <div><GrafikBild g=a.grafik.clone()/>{knopf("grafik", a.schritt, "Grafik entfernen")}</div> }.into_any()));
+        b
+    };
+    let schritte = i.erklaerschritte.iter().enumerate().map(|(n, s)| view! { <li>{s.clone()}
+        {i.beispiele.iter().filter(|b| b.schritt == n).map(|b| view! { <p class="beispiel"><strong>"Beispiel: "</strong>{b.text.clone()}</p>{knopf("beispiel", n, "Beispiel entfernen")} }).collect_view()}
+    </li> }).collect_view();
+    let hinweise = i.pruefung.len() + usize::from(!i.hinweis.is_empty()) + usize::from(!i.empfehlungen.is_empty());
+    let quellen_titel = format!("{}{}", if i.quellen.is_empty() { "Hinweise" } else { "Quellen und Hinweise" }, if hinweise > 0 { format!(" ({hinweise})") } else { String::new() });
+    let mehr = (!warnung.is_empty() || hinweise > 0).then(|| aufdecken(quellen_titel, view! {
+        {(!warnung.is_empty()).then(|| view! { <p>{warnung}</p> })}
+        {(!i.hinweis.is_empty()).then(|| view! { <p>"Hinweis: "{i.hinweis}</p> })}
+        {(!i.pruefung.is_empty()).then(|| view! { <strong>"Geprüft"</strong><ul>{i.pruefung.into_iter().map(|x| view! { <li>{x}</li> }).collect_view()}</ul> })}
+        {(!i.empfehlungen.is_empty()).then(|| view! { <strong>"Laut Bildungsplan auch wichtig"</strong><p class="leise">"Das steht nicht in diesem Lernzettel. Frag nach, ob es drankommt."</p><ul>{i.empfehlungen.into_iter().map(|x| view! { <li>{x}</li> }).collect_view()}</ul> })}
+        {(!i.quellen.is_empty()).then(|| view! { <strong>"Quellen"</strong><ol class="quellen">{i.quellen.into_iter().map(|q| { let angaben = q.angaben(); view! { <li><a href=q.url target="_blank" rel="noreferrer">{q.titel}</a><br/><span class="leise">{angaben}</span></li> } }).collect_view()}</ol> })}
+    }));
     view! { <section id=format!("k{}", k.id)>
         {mehrere.then(|| view! { <h2>{k.thema}</h2> })}
-        {(!i.quellen.is_empty()).then(|| view! { <p class="warnung">{if k.aus_aufschrieben { "Aus Aufschrieben, mit Quellen aus dem Internet verglichen oder ergänzt." } else { "Aus dem Internet, nicht aus deinem Unterricht." }}</p> })}
-        {(!k.aus_aufschrieben && i.quellen.is_empty()).then(|| view! { <p class="warnung">"Nicht aus deinem Unterricht: Zu diesem Thema gab es keine Aufschriebe. Der Abschnitt beruht auf allgemeinem Wissen der KI."</p> })}
-        <p>{i.ueberblick}</p>
+        <p class="merksatz">{i.ueberblick}</p>
+        {(!bilder.is_empty()).then(|| view! { <div class="bildreihe">{bilder}</div> })}
         {punkte("Das Wichtigste", i.kernpunkte)}
-        {punkte("Begriffe", i.begriffe)}
-        {i.abbildungen.is_empty().then(|| {
-            let da = i.grafik.brauchbar();
-            view! { <GrafikBild g=i.grafik/>{weg.filter(|_| da).map(|w| view! { <Sicher text="Grafik entfernen" tu=move |()| w.run(("uebersicht", 0))/> })} }
-        })}
-        <h3>"Schritt für Schritt erklärt"</h3>
-        <ol>{schritte}</ol>
-        {(!i.hinweis.is_empty()).then(|| view! { <p class="leise">"Hinweis: "{i.hinweis}</p> })}
-        {(!i.pruefung.is_empty()).then(|| view! { <div class="box"><strong>"Geprüft"</strong><ul>{i.pruefung.into_iter().map(|x| view! { <li>{x}</li> }).collect_view()}</ul></div> })}
-        {(!i.empfehlungen.is_empty()).then(|| view! { <div class="box"><strong>"Empfehlung: Laut Bildungsplan auch wichtig"</strong><p class="leise">"Das steht nicht in diesem Lernzettel. Frag nach, ob es drankommt."</p><ul>{i.empfehlungen.into_iter().map(|x| view! { <li>{x}</li> }).collect_view()}</ul></div> })}
-        {(!i.quellen.is_empty()).then(|| view! { <h3>"Quellen"</h3><ol class="quellen">{i.quellen.into_iter().map(|q| { let angaben = q.angaben(); view! { <li><a href=q.url target="_blank" rel="noreferrer">{q.titel}</a><br/><span class="leise">{angaben}</span></li> } }).collect_view()}</ol> })}
+        {begriffe(i.begriffe)}
+        <div class="mehrere">
+            {(!i.erklaerschritte.is_empty()).then(|| aufdecken("Schritt für Schritt erklärt".into(), view! { <ol>{schritte}</ol> }))}
+            {mehr}
+        </div>
+        <p class="leise">{herkunft}</p>
     </section> }
 }
 
@@ -91,85 +131,56 @@ pub fn Eins(id: i64) -> impl IntoView {
     let wer = expect_context::<Wer>().0;
     let g = lade::<Zettel>(format!("/api/zettel/{id}"));
     let fehler = RwSignal::new(String::new());
-    // Solange die KI noch Grafiken oder Probearbeiten erstellt, ab und zu nachsehen.
+    // Solange die KI noch Grafiken zeichnet, ab und zu nachsehen.
     Effect::new(move |_| {
         if g.wert.with(|w| matches!(w, Some(Ok(z)) if z.in_arbeit > 0)) {
             set_timeout(move || g.neu(), std::time::Duration::from_secs(10));
         }
     });
-    let probe = move |pid: i64| spawn_local(async move {
-        match sende::<Bearbeitung>("POST", &format!("/api/probearbeiten/{pid}/start"), &()).await { Ok(b) => gehe(&format!("/probe/{}", b.id)), Err(e) => fehler.set(e) }
+    let aendern = RwSignal::new(false);
+    let tu = move |art: &'static str, pfad: String, daten: serde_json::Value| spawn_local(async move {
+        match sende::<()>(art, &pfad, &daten).await { Ok(()) => { fehler.set(String::new()); g.neu() } Err(e) => fehler.set(e) }
     });
     g.zeige(move |z| {
         let admin = wer.with_untracked(|w| w.as_ref().is_some_and(|i| i.admin));
-        let frei = z.kurz.freigegeben;
         let k = z.kurz;
+        let frei = k.freigegeben;
         let mehrere = z.kapitel.len() > 1;
         let titel = RwSignal::new(k.titel.clone());
-        let weg = admin.then(|| Callback::new(move |(k, art, n): (i64, &'static str, usize)| spawn_local(async move {
-            match sende::<()>("DELETE", &format!("/api/kapitel/{k}/{art}/{n}"), &()).await { Ok(()) => g.neu(), Err(e) => fehler.set(e) }
-        })));
-        let hat_arbeit = z.probearbeiten.iter().any(|p| !p.alt);
-        let nummern: Vec<usize> = z.probearbeiten.iter().enumerate().map(|(i, p)| z.probearbeiten[i..].iter().filter(|x| !x.alt && x.schwer == p.schwer).count()).collect();
-        let schwer_da = z.probearbeiten.iter().any(|p| !p.alt && p.schwer);
-        let arbeiten = z.probearbeiten.into_iter().zip(nummern).map(|(p, nr)| {
-            let pid = p.id;
-            let offen = p.bearbeitungen.iter().any(|b| !b.abgegeben);
-            let name = if p.alt { format!("Frühere Probearbeit „{}“", p.titel) } else { format!("{}{}", if p.schwer { "Schwere Probearbeit" } else { "Probearbeit" }, if nr > 1 { format!(" {nr}") } else { String::new() }) };
-            view! {
-                <button class="alt" on:click=move |_| probe(pid)>{format!("{name}{}", if offen { " fortsetzen" } else { "" })}</button>
-                {p.bearbeitungen.into_iter().filter(|b| b.abgegeben).map(|b| view! { <a class="zeile" href=format!("#/probe/{}", b.id)><span>{format!("Abgegeben am {}", datum(b.am))}</span><span class="schild">{note_schild(b.note)}</span></a> }).collect_view()}
-            }
-        }).collect_view();
+        let weg = Callback::new(move |(k, art, n): (i64, &'static str, usize)| tu("DELETE", format!("/api/kapitel/{k}/{art}/{n}"), serde_json::Value::Null));
         view! {
             <article class="zettel lesetext">
                 <p class="leise">{format!("{}, Klasse {}", k.fach, k.klasse)}</p>
                 <h1>{k.titel}</h1>
-                {k.lesen.then(|| view! { <a class="knopf" href=format!("#/lesen/{id}")>"Seite für Seite lesen"</a> })}
                 {(!k.lesen).then(|| view! { <p>"Für dich ist hier nur das Üben freigegeben."</p> })}
                 {(mehrere && k.lesen).then(|| view! { <div class="inhalt"><strong>"Inhalt"</strong><ol>{z.kapitel.iter().map(|k| {
                     let ziel = format!("k{}", k.id);
                     view! { <li><button class="verweis" on:click=move |_| if let Some(e) = document().get_element_by_id(&ziel) { e.scroll_into_view() }>{k.thema.clone()}</button></li> }
                 }).collect_view()}</ol></div> })}
-                {k.lesen.then(|| z.kapitel.into_iter().map(|k| kapitel(k, mehrere, weg)).collect_view())}
+                {k.lesen.then(|| z.kapitel.into_iter().map(|k| kapitel(k, mehrere, aendern, weg)).collect_view())}
+                {(z.in_arbeit > 0).then(|| view! { <p class="leise" role="status">"Die KI arbeitet noch an Grafiken, Tipps oder Probearbeiten …"</p> })}
                 <p class="leise">"Von einer KI erstellt. Vergleiche Wichtiges mit deinem Heft."</p>
             </article>
-            <div class="zettel">
-                <h2>"Üben"</h2>
-                <p class="fehler" role="alert">{fehler}</p>
-                {(!z.schwierig.is_empty()).then(|| view! { <p>{format!("{} schwierige Fragen kommen zuerst dran.", z.schwierig.len())}</p> })}
-                {(k.fragen > 0).then(|| view! { <a class="knopf alt" href=format!("#/karten/{id}")>"Karteikarten"</a><a class="knopf alt" href=format!("#/quiz/{id}")>"Quiz starten"</a> })}
-                <button class="alt" on:click=move |_| crate::chat::beginne(Some(id), None, fehler)>"Frag die KI dazu"</button>
-                {z.quiz.into_iter().map(|q| view! { <p class="leise">{format!("Quiz am {}: {} von {} richtig", datum(q.am), q.richtig, q.gesamt)}</p> }).collect_view()}
-                {arbeiten}
-                {hat_arbeit.then(|| view! { <p class="leise">{if schwer_da { "Die Probearbeiten gehen über alle Themen. Die normale hat leichte, mittlere und schwere Aufgaben, die schwere nur mittlere und schwere." } else { "Die Probearbeit geht über alle Themen und hat leichte, mittlere und schwere Aufgaben." }}</p> })}
-                {(z.in_arbeit > 0).then(|| view! { <p class="leise" role="status">{"Die KI erstellt noch Grafiken, Beispiele oder Probearbeiten …"}</p> })}
-            </div>
-            {(k.lesen || admin).then(|| view! { <div class="zettel">
-                {k.lesen.then(|| view! { <a class="knopf alt" href=format!("/api/zettel/{id}/export") download="">"Als HTML-Datei speichern"</a> })}
-                {admin.then(|| view! {
-                    <button class="alt" on:click=move |_| spawn_local(async move {
-                        if let Err(e) = sende::<()>("PUT", &format!("/api/zettel/{id}/freigabe"), &serde_json::json!({"freigegeben": !frei})).await { fehler.set(e) }
-                        g.neu();
-                    })>{if frei { "Nicht mehr für alle freigeben" } else { "Für alle Konten freigeben" }}</button>
-                    <a class="knopf alt" href="#/admin/freigaben">"Einzeln für Gruppen freigeben"</a>
-                    <a class="knopf alt" href=format!("#/bearbeiten/{id}")>"Inhalt bearbeiten"</a>
-                    <details><summary>"Titel ändern"</summary>
-                        <input aria-label="Titel" maxlength="120" bind:value=titel/>
-                        <button class="alt klein" on:click=move |_| spawn_local(async move {
-                            match sende::<()>("PUT", &format!("/api/zettel/{id}/titel"), &serde_json::json!({"titel": titel.get_untracked()})).await { Ok(()) => g.neu(), Err(e) => fehler.set(e) }
-                        })>"Speichern"</button>
-                    </details>
-                    {[(false, "Neue Probearbeit schreiben lassen"), (true, "Neue schwere Probearbeit schreiben lassen")].map(|(schwer, text)| view! { <button class="alt" on:click=move |_| spawn_local(async move {
-                        if let Err(e) = sende::<()>("POST", &format!("/api/zettel/{id}/probearbeit?schwer={schwer}"), &()).await { fehler.set(e) }
-                        g.neu();
-                    })>{text}</button> }).collect_view()}
-                    <Sicher text="Zettel löschen" frage="Wirklich löschen? Auch Ergebnisse gehen verloren." klasse="alt weg" tu=move |()| spawn_local(async move {
-                        match sende::<()>("DELETE", &format!("/api/zettel/{id}"), &()).await { Ok(()) => gehe("/zettel"), Err(e) => fehler.set(e) }
-                    })/>
-                })}
-            </div> })}
+            <a class="knopf" href=format!("#/lernen/{id}")>"Damit lernen"</a>
+            {k.lesen.then(|| view! {
+                <a class="knopf alt" href=format!("#/lesen/{id}")>"Seite für Seite lesen"</a>
+                <a class="knopf alt" href=format!("/api/zettel/{id}/export") download="">"Als HTML-Datei speichern"</a>
+            })}
+            <p class="fehler" role="alert">{fehler}</p>
+            {admin.then(|| view! { <details class="zettel"><summary>"Verwalten"</summary>
+                <button class="alt" on:click=move |_| tu("PUT", format!("/api/zettel/{id}/freigabe"), serde_json::json!({"freigegeben": !frei}))>{if frei { "Nicht mehr für alle freigeben" } else { "Für alle Konten freigeben" }}</button>
+                <a class="knopf alt" href="#/admin/freigaben">"Einzeln für Gruppen freigeben"</a>
+                <a class="knopf alt" href=format!("#/bearbeiten/{id}")>"Inhalt bearbeiten"</a>
+                <Sicher text="Grafiken neu zeichnen lassen" frage="Wirklich? Das ersetzt Grafiken und Beispiele." klasse="alt" tu=move |()| tu("POST", format!("/api/zettel/{id}/grafiken"), serde_json::Value::Null)/>
+                <label class="wahl"><input type="checkbox" class="schalter" role="switch" bind:checked=aendern/><span>"Knöpfe zum Entfernen von Grafiken und Beispielen zeigen"</span></label>
+                <details><summary>"Titel ändern"</summary>
+                    <input aria-label="Titel" maxlength="120" bind:value=titel/>
+                    <button class="alt klein" on:click=move |_| tu("PUT", format!("/api/zettel/{id}/titel"), serde_json::json!({"titel": titel.get_untracked()}))>"Speichern"</button>
+                </details>
+                <Sicher text="Zettel löschen" frage="Wirklich löschen? Auch Ergebnisse gehen verloren." klasse="alt weg" tu=move |()| spawn_local(async move {
+                    match sende::<()>("DELETE", &format!("/api/zettel/{id}"), &()).await { Ok(()) => gehe("/"), Err(e) => fehler.set(e) }
+                })/>
+            </details> })}
         }
     })
 }
-

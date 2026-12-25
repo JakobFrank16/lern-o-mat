@@ -1,10 +1,22 @@
 //! Lernzettel als einzelne HTML-Datei zum Weitergeben.
 use gemeinsam::grafik::maskiere as e;
+use gemeinsam::zettel::stichwort;
 use gemeinsam::*;
+
+/// Das Stichwort vor dem Doppelpunkt fett.
+fn hervor(s: &str) -> String { match stichwort(s) { (Some(w), t) => format!("<strong>{}:</strong> {}", e(w), e(t)), _ => e(s) } }
+
+fn begriffe(a: &[String]) -> String {
+    if a.is_empty() { return String::new(); }
+    format!("<h3>Begriffe</h3><dl class=\"begriffe\">{}</dl>", a.iter().map(|x| match stichwort(x) { (Some(w), t) => format!("<div><dt>{}</dt><dd>{}</dd></div>", e(w), e(t)), _ => format!("<div><dt>{}</dt></div>", e(x)) }).collect::<String>())
+}
+
+/// Nebensächliches ist eingeklappt wie in der App.
+fn aufdecken(titel: &str, innen: &str) -> String { if innen.is_empty() { String::new() } else { format!("<details class=\"mehr\"><summary>{titel}</summary><div>{innen}</div></details>") } }
 
 fn liste(titel: &str, a: &[String]) -> String {
     if a.is_empty() { return String::new(); }
-    format!("<h3>{titel}</h3><ul>{}</ul>", a.iter().map(|x| format!("<li>{}</li>", e(x))).collect::<String>())
+    format!("<h3>{titel}</h3><ul>{}</ul>", a.iter().map(|x| format!("<li>{}</li>", hervor(x))).collect::<String>())
 }
 
 fn grafik(g: &Grafik) -> String {
@@ -21,16 +33,19 @@ fn kapitel(k: &Kapitel) -> String {
     let warnung = if k.aus_aufschrieben { "" } else if !i.quellen.is_empty() { "<p class=\"warnung\">Aus dem Internet: Dieses Kapitel beruht nicht auf dem Unterricht.</p>" } else { "<p class=\"warnung\">Nicht aus dem Unterricht: Dieses Kapitel beruht auf allgemeinem Wissen der KI.</p>" };
     let hinweis = if i.hinweis.is_empty() { String::new() } else { format!("<p class=\"leise\">Hinweis: {}</p>", e(&i.hinweis)) };
     let schritte = i.erklaerschritte.iter().enumerate().map(|(n, s)| {
-        let bild = i.abbildungen.iter().filter(|a| a.schritt == n).map(|a| grafik(&a.grafik)).collect::<String>();
         let beispiel = i.beispiele.iter().filter(|b| b.schritt == n).map(|b| format!("<p class=\"beispiel\"><strong>Beispiel:</strong> {}</p>", e(&b.text))).collect::<String>();
-        format!("<li>{}{bild}{beispiel}</li>", e(s))
+        format!("<li>{}{beispiel}</li>", e(s))
     }).collect::<String>();
     let fragen = i.fragen.iter().map(|f| format!("<details><summary>{}</summary><p>{}</p></details>", e(&f.frage), e(&f.antwort))).collect::<String>();
-    let fragen = if fragen.is_empty() { fragen } else { format!("<h3>Abfrage: erst überlegen, dann antippen</h3>{fragen}") };
     let mehr = if i.empfehlungen.is_empty() { String::new() } else { format!("{}<p class=\"leise\">Steht nicht in den Aufschrieben. Frag nach, ob es drankommt.</p>", liste("Laut Bildungsplan auch wichtig", &i.empfehlungen)) };
     let quellen = if i.quellen.is_empty() { String::new() } else { format!("<h3>Quellen</h3><ul>{}</ul>", i.quellen.iter().map(|q| format!("<li><a href=\"{}\">{}</a><br><small>{}</small></li>", e(&q.url), e(&q.titel), e(&q.angaben()))).collect::<String>()) };
-    format!("<section class=\"zettel\"><h2>{}</h2>{warnung}<p>{}</p>{}{}{}<h3>Schritt für Schritt erklärt</h3><ol>{schritte}</ol>{fragen}{hinweis}{}{mehr}{quellen}</section>",
-        e(&k.thema), e(&i.ueberblick), liste("Das Wichtigste", &i.kernpunkte), liste("Begriffe", &i.begriffe), if i.abbildungen.is_empty() { grafik(&i.grafik) } else { String::new() }, liste("Geprüft", &i.pruefung))
+    let mut bilder = i.uebersicht(&k.thema).map(|g| grafik(&g)).unwrap_or_default();
+    if i.abbildungen.is_empty() { bilder += &grafik(&i.grafik); }
+    for a in &i.abbildungen { bilder += &grafik(&a.grafik); }
+    let schritte = if schritte.is_empty() { schritte } else { format!("<ol>{schritte}</ol>") };
+    format!("<section class=\"zettel\"><h2>{}</h2><p class=\"merksatz\">{}</p><div class=\"bildreihe\">{bilder}</div>{}{}<div class=\"mehrere\">{}{}{}</div></section>",
+        e(&k.thema), e(&i.ueberblick), liste("Das Wichtigste", &i.kernpunkte), begriffe(&i.begriffe), aufdecken("Schritt für Schritt erklärt", &schritte), aufdecken("Abfrage: erst überlegen, dann antippen", &fragen),
+        aufdecken("Quellen und Hinweise", &format!("{warnung}{hinweis}{}{mehr}{quellen}", liste("Geprüft", &i.pruefung))))
 }
 
 pub fn html(z: &ZettelKurz, alle: &[Kapitel]) -> String {

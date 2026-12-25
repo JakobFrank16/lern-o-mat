@@ -1,4 +1,4 @@
-.PHONY: hilfe dev frontend geraet-ki binary-local starten test pruefen woerterbuch ki-start ki-stop ki-status sauber \
+.PHONY: hilfe dev frontend geraet-ki pdf-leser binary-local starten test pruefen woerterbuch ki-start ki-stop ki-status sauber \
         binary deploy deploy-init deploy-upload deploy-dienst deploy-check deploy-rollback deploy-status deploy-logs deploy-restart \
         ki-server-binary ki-server-deploy ki-server-status ki-server-logs ki-verbinden
 
@@ -27,7 +27,7 @@ hilfe:
 	@echo "  make ki-server-deploy  ai-connector auf den vServer bringen"
 	@echo "  make woerterbuch   Wörterbücher für die Textprüfung laden"
 
-frontend: geraet-ki
+frontend: geraet-ki pdf-leser
 	cd frontend && trunk build
 
 # KI, die im Browser läuft (Apache 2.0). Nicht im Repo, dafür mit Prüfsumme. Zum Modell siehe frontend/oeffentlich/geraet-ki.js.
@@ -44,6 +44,16 @@ $(GKI)/qwen3.5-2b-031aa891.wasm:
 	curl -sSfL -o $@.neu $(WASM)/Qwen3.5-2B-q4f16_1_cs1k-webgpu.wasm
 	echo "f3b3c89c5040e600982320307bf15431d6db3f2b719f1d42240df808a1803fd3  $@.neu" | sha256sum -c - && mv $@.neu $@
 
+# Liest PDFs im Browser (pdf.js, Apache 2.0), damit ausgefüllte Probearbeiten auch als PDF eingelesen werden können.
+PDFJS := frontend/pdf-leser
+pdf-leser: $(PDFJS)/pdf-6.5.438.min.mjs
+$(PDFJS)/pdf-6.5.438.min.mjs:
+	mkdir -p $(PDFJS)
+	curl -sSfL -o $@.tgz https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz
+	echo "7461aefcd27c4ef0dd76f9ca5760f09466eb6b3f934432670c12132e7b3d6faa  $@.tgz" | sha256sum -c -
+	tar xzOf $@.tgz package/legacy/build/pdf.worker.min.mjs > $(PDFJS)/pdf.worker-6.5.438.min.mjs
+	tar xzOf $@.tgz package/legacy/build/pdf.min.mjs > $@.neu && rm $@.tgz && mv $@.neu $@
+
 binary-local: frontend
 	cargo build --release -p lern-o-mat
 	mkdir -p dist && cp target/release/lern-o-mat dist/
@@ -51,7 +61,7 @@ binary-local: frontend
 starten: binary-local woerterbuch
 	./dist/lern-o-mat
 
-dev: woerterbuch geraet-ki
+dev: woerterbuch geraet-ki pdf-leser
 	@mkdir -p frontend/dist
 	@trap 'kill 0' INT TERM; cargo run -p lern-o-mat & (cd frontend && trunk serve --cargo-profile dev) & wait
 
