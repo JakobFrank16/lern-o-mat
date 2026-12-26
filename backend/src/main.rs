@@ -17,12 +17,13 @@ mod quellen;
 #[cfg(test)]
 mod tests;
 mod verwaltung;
+mod vorschau;
 
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post, put};
+use axum::routing::{any, delete, get, post, put};
 use axum::{Json, Router};
 use std::path::PathBuf;
 use base64::Engine;
@@ -49,6 +50,8 @@ pub struct Innen {
     pub sicher: bool,
     /// Sekunden bis zum nächsten Versuch, wenn die KI nicht da ist.
     pub pause: u64,
+    /// Die gerade geöffnete Vorschau der Nutzeransicht.
+    pub vorschau: std::sync::Mutex<Option<Arc<vorschau::Buehne>>>,
 }
 
 pub type Mitte = Arc<Innen>;
@@ -98,7 +101,7 @@ async fn seite(uri: Uri) -> Response {
 fn inhaltsregeln(index: &str) -> String {
     let skript = regex::Regex::new(r"(?s)<script(?:\s[^>]*)?>(.*?)</script>").unwrap();
     let summen: String = skript.captures_iter(index).filter(|c| !c[1].trim().is_empty()).map(|c| format!(" 'sha256-{}'", base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(c[1].as_bytes())))).collect();
-    format!("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'{summen}; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' https://huggingface.co https://*.hf.co; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    format!("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'{summen}; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' https://huggingface.co https://*.hf.co; object-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
 }
 static REGELN: LazyLock<HeaderValue> = LazyLock::new(|| {
     let index = Seiten::get("index.html").map(|d| String::from_utf8_lossy(&d.data).into_owned()).unwrap_or_default();
@@ -110,7 +113,7 @@ async fn schutz(State(m): State<Mitte>, anfrage: Request, weiter: Next) -> Respo
     let fremd = !matches!(*anfrage.method(), Method::GET | Method::HEAD)
         && anfrage.headers().get("sec-fetch-site").is_some_and(|v| v != "same-origin" && v != "none");
     if fremd { return Fehler(StatusCode::FORBIDDEN, "Anfrage von fremder Seite.".into()).into_response(); }
-    let api = anfrage.uri().path().starts_with("/api/");
+    let api = ["/api/", "/vorschau/"].iter().any(|w| anfrage.uri().path().starts_with(w));
     let mut r = weiter.run(anfrage).await;
     let h = r.headers_mut();
     h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
@@ -205,6 +208,9 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/chats/{id}/einfuegen", post(chat::einfuegen))
         .route("/api/chats/{id}/bild", post(chat::bild).layer(bild()))
         .route("/api/chatbild/{id}", get(chat::bild_zeigen))
+        .route("/api/gestaltung", get(vorschau::gestaltung).put(vorschau::gestaltung_setzen))
+        .route("/api/vorschau", get(vorschau::personen).post(vorschau::starte).delete(vorschau::beende))
+        .route("/vorschau/{nr}/{*rest}", any(vorschau::weiter))
         .route("/api/{*rest}", get(|State(_): State<Mitte>| async { Fehler::fehlt() }))
         .fallback(get(seite))
         .layer(DefaultBodyLimit::max(NORMAL))
@@ -226,6 +232,7 @@ pub fn geheim(name: &str) -> String {
 async fn main() {
     let daten = PathBuf::from(umgebung("DATEN_DIR", "daten"));
     std::fs::create_dir_all(daten.join("fotos")).expect("Datenordner anlegen");
+    vorschau::aufraeumen(&daten);
     let db = Arc::new(db::Db::oeffne(&daten.join("lern-o-mat.db")).expect("Datenbank öffnen"));
     let adresse_von = |name: &str, sonst: &str| umgebung(name, sonst).trim_end_matches('/').to_string();
     let lokal = Some(anbieter::Anbieter { art: anbieter::Art::Connector, url: adresse_von("KI_URL", ""), token: geheim("KI_TOKEN"), geraet: geheim("KI_GERAETE_TOKEN"), modell: umgebung("KI_MODELL", "ollama/lern-o-mat-vl:8b") }).filter(|a| !a.url.is_empty());
@@ -257,6 +264,7 @@ async fn main() {
         leerer_hash: "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
         sicher: umgebung("COOKIE_SICHER", "0") == "1",
         pause: umgebung("KI_PAUSE", "20").parse().unwrap_or(20),
+        vorschau: Default::default(),
     });
     let adresse = format!("{}:{}", umgebung("HOST", "127.0.0.1"), umgebung("PORT", "3005"));
     if let Ok(Some(l)) = auth::einrichtungslink(&m) {

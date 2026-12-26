@@ -1,5 +1,5 @@
 //! Liste der Lernzettel und die Ansicht eines Zettels.
-use crate::{Wer, glas::Symbol, konto::Sicher, netz::*};
+use crate::{Wer, gestaltung::{gestalt, wort}, glas::Symbol, konto::Sicher, netz::*};
 use gemeinsam::zettel::stichwort;
 use gemeinsam::*;
 use leptos::prelude::*;
@@ -10,7 +10,7 @@ pub fn Liste() -> impl IntoView {
     let wer = expect_context::<Wer>().0;
     let admin = move || wer.with(|w| w.as_ref().is_some_and(|i| i.admin));
     let suche = RwSignal::new(String::new());
-    view! { <h1>"Zettel"</h1><label class="suche glas"><Symbol name="suche"/><input type="search" placeholder="Suchen" aria-label="Lernzettel suchen" bind:value=suche/></label>
+    view! { <h1>{move || wort("seite-zettel")}</h1><label class="suche glas"><Symbol name="suche"/><input type="search" placeholder="Suchen" aria-label="Lernzettel suchen" bind:value=suche/></label>
     {lade::<Vec<ZettelKurz>>("/api/zettel").zeige(move |mut alle| {
         if alle.is_empty() {
             return view! { <div class="zettel"><p>{if admin() { "Noch keine Zettel. Erstelle deinen ersten mit dem Plus oben rechts." } else { "Noch keine Zettel für dich freigegeben. Öffne den Link, den du bekommen hast, oder schau später wieder vorbei." }}</p></div> }.into_any();
@@ -20,6 +20,11 @@ pub fn Liste() -> impl IntoView {
         if alle.is_empty() { return view! { <p class="leise">"Nichts gefunden."</p> }.into_any(); }
         let mut faecher: Vec<String> = alle.iter().map(|z| z.fach.clone()).collect();
         faecher.dedup();
+        if gestalt().with(|g| g.liste == 1) {
+            return faecher.into_iter().map(|f| view! { <h2 class="fach">{f.clone()}</h2><div class="raster">{alle.iter().filter(|z| z.fach == f).map(|z| view! {
+                <a class="zettel" href=format!("#/zettel/{}", z.id)><h3>{z.titel.clone()}</h3><p class="leise">{if z.kapitel.len() > 1 { format!("Klasse {} · {}", z.klasse, z.kapitel.join(", ")) } else { format!("Klasse {}", z.klasse) }}</p></a>
+            }).collect_view()}</div> }).collect_view().into_any();
+        }
         faecher.into_iter().map(|f| {
             let zeilen = alle.iter().filter(|z| z.fach == f).map(|z| view! {
                 <a class="zeile" href=format!("#/zettel/{}", z.id)>
@@ -32,7 +37,7 @@ pub fn Liste() -> impl IntoView {
     })} }
 }
 
-pub fn punkte(titel: &'static str, a: Vec<String>) -> impl IntoView {
+pub fn punkte(titel: String, a: Vec<String>) -> impl IntoView {
     (!a.is_empty()).then(|| view! { <h3>{titel}</h3><ul class="punkte">{a.into_iter().map(|x| view! { <li>{hervor(&x)}</li> }).collect_view()}</ul> })
 }
 
@@ -45,7 +50,7 @@ fn hervor(s: &str) -> impl IntoView + use<> {
 
 /// Begriff links, Bedeutung rechts.
 fn begriffe(a: Vec<String>) -> impl IntoView {
-    (!a.is_empty()).then(|| view! { <h3>"Begriffe"</h3><dl class="begriffe">{a.into_iter().map(|x| { let (w, t) = stichwort(&x); match w {
+    (!a.is_empty()).then(|| view! { <h3>{wort("begriffe")}</h3><dl class="begriffe">{a.into_iter().map(|x| { let (w, t) = stichwort(&x); match w {
         Some(w) => view! { <div><dt>{w.to_string()}</dt><dd>{t.to_string()}</dd></div> }.into_any(),
         None => view! { <div><dt>{t.to_string()}</dt></div> }.into_any(),
     } }).collect_view()}</dl> })
@@ -110,14 +115,18 @@ fn kapitel(k: Kapitel, mehrere: bool, aendern: RwSignal<bool>, weg: Callback<(i6
         {(!i.empfehlungen.is_empty()).then(|| view! { <strong>"Laut Bildungsplan auch wichtig"</strong><p class="leise">"Das steht nicht in diesem Lernzettel. Frag nach, ob es drankommt."</p><ul>{i.empfehlungen.into_iter().map(|x| view! { <li>{x}</li> }).collect_view()}</ul> })}
         {(!i.quellen.is_empty()).then(|| view! { <strong>"Quellen"</strong><ol class="quellen">{i.quellen.into_iter().map(|q| { let angaben = q.angaben(); view! { <li><a href=q.url target="_blank" rel="noreferrer">{q.titel}</a><br/><span class="leise">{angaben}</span></li> } }).collect_view()}</ol> })}
     }));
+    let (mut bilder, mut kernpunkte, mut woerter) = (Some(bilder), Some(i.kernpunkte), Some(i.begriffe));
+    let teile = gestalt().with(|g| g.zettelseite.clone()).into_iter().map(|t| match t {
+        ZettelTeil::Grafiken => bilder.take().filter(|b| !b.is_empty()).map(|b| view! { <div class="bildreihe">{b}</div> }).into_any(),
+        ZettelTeil::Wichtigstes => punkte(wort("wichtigstes"), kernpunkte.take().unwrap_or_default()).into_any(),
+        ZettelTeil::Begriffe => begriffe(woerter.take().unwrap_or_default()).into_any(),
+    }).collect_view();
     view! { <section id=format!("k{}", k.id)>
         {mehrere.then(|| view! { <h2>{k.thema}</h2> })}
         <p class="merksatz">{i.ueberblick}</p>
-        {(!bilder.is_empty()).then(|| view! { <div class="bildreihe">{bilder}</div> })}
-        {punkte("Das Wichtigste", i.kernpunkte)}
-        {begriffe(i.begriffe)}
+        {teile}
         <div class="mehrere">
-            {(!i.erklaerschritte.is_empty()).then(|| aufdecken("Schritt für Schritt erklärt".into(), view! { <ol>{schritte}</ol> }))}
+            {(!i.erklaerschritte.is_empty()).then(|| aufdecken(wort("schritte"), view! { <ol>{schritte}</ol> }))}
             {mehr}
         </div>
         <p class="leise">{herkunft}</p>
@@ -161,10 +170,10 @@ pub fn Eins(id: i64) -> impl IntoView {
                 {(z.in_arbeit > 0).then(|| view! { <p class="leise" role="status">"Die KI arbeitet noch an Grafiken, Tipps oder Probearbeiten …"</p> })}
                 <p class="leise">"Von einer KI erstellt. Vergleiche Wichtiges mit deinem Heft."</p>
             </article>
-            <a class="knopf" href=format!("#/lernen/{id}")>"Damit lernen"</a>
+            <a class="knopf" href=format!("#/lernen/{id}")>{move || wort("damit-lernen")}</a>
             {k.lesen.then(|| view! {
-                <a class="knopf alt" href=format!("#/lesen/{id}")>"Seite für Seite lesen"</a>
-                <a class="knopf alt" href=format!("/api/zettel/{id}/export") download="">"Als HTML-Datei speichern"</a>
+                <a class="knopf alt" href=format!("#/lesen/{id}")>{move || wort("seitenweise")}</a>
+                <a class="knopf alt" href=adresse(&format!("/api/zettel/{id}/export")) download="">"Als HTML-Datei speichern"</a>
             })}
             <p class="fehler" role="alert">{fehler}</p>
             {admin.then(|| view! { <details class="zettel"><summary>"Verwalten"</summary>

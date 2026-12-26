@@ -394,7 +394,7 @@ pub mod tests {
     pub fn anbieter(art: Art, url: &str) -> Anbieter { Anbieter { art, url: url.into(), token: "geheim-123".into(), geraet: String::new(), modell: "test".into() } }
 
     pub fn ki(lokal: Option<Anbieter>, cloud: Option<Anbieter>) -> Ki {
-        Ki { client: reqwest::Client::new(), lokal, cloud, hefte_in_cloud: false, tagesgrenze: 1_000_000, plaetze: Semaphore::new(ZUGLEICH), leer_bis: Default::default(), db: Arc::new(Db::speicher()), vorrang: Default::default(), benutzt: Default::default() }
+        Ki { client: reqwest::Client::new(), lokal, cloud, hefte_in_cloud: false, tagesgrenze: 1_000_000, plaetze: Semaphore::new(ZUGLEICH), leer_bis: Default::default(), db: Arc::new(Db::speicher().unwrap()), vorrang: Default::default(), benutzt: Default::default() }
     }
 
     /// Falscher KI-Server auf einem freien Port.

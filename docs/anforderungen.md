@@ -95,7 +95,7 @@ Eindeutige Fälle werden berichtigt und sichtbar gekennzeichnet, unklare dem Adm
 ## Oberfläche
 
 - Stil „Liquid Glass“ nach den Richtlinien von Apple. Glas haben nur schwebende Bedienelemente (Tab-Leiste, Werkzeuge, Einstellungen, Suche, Bewertungsknöpfe), nie Karten oder Lesetext. Glas liegt nie in Glas. Vorbild sind Apples Bilder in den Human Interface Guidelines (Materials): haarfeine Lichtkante, Biegung erst ganz außen. Griffe von Reglern und Tab-Leiste werden nur beim Ziehen zur Linse. Über die Tab-Leiste kann man streichen. Hinter den Karten liegt weiche, ruhende Farbe, sonst wäre das Glas nicht zu sehen. Lesetext steht auf einer deckenden Fläche.
-- Tabs: Zettel (nur die Lernzettel, nach Fach), Lernen (je Zettel Lernpfad, Karten, Quiz und Probearbeiten), Chat, Fortschritt, Profil.
+- Tabs: Zettel (nur die Lernzettel, nach Fach), Lernen (je Zettel Lernpfad, Karten, Quiz und Probearbeiten), Chat, Fortschritt, Profil. So ist es üblich; für Mitschüler kann der Admin es ändern (siehe „Vorschau und Gestaltung“).
 - Lernzettel lassen sich Seite für Seite lesen: Fortschrittsbalken, Lesezeichen, Vorlesen, Schriftgröße. Lesezeichen und Lesestand bleiben auf dem Gerät.
 - Vorgelesen wird nur mit Stimmen auf dem Gerät. Andere Stimmen schicken den Text an ihren Hersteller.
 - Karteikarten: umdrehen, dann wischen (links nochmal, rechts gut) oder bewerten. Nochmal legt die Karte zurück auf Anfang, Schwer lässt sie stehen, Gut rückt sie ein Fach weiter, Einfach zwei. Vorrücken geht nur einmal am Tag. Es zählt die erste Bewertung je Durchgang.
@@ -103,6 +103,15 @@ Eindeutige Fälle werden berichtigt und sichtbar gekennzeichnet, unklare dem Adm
 - Einstellungen je Gerät: hell oder dunkel, Durchsichtigkeit, Größe des Lesetexts, extra große Knöpfe. Weniger Bewegung, weniger Durchsichtigkeit und mehr Kontrast kommen vom Gerät.
 - Echte Lichtbrechung am Glasrand können nur Chrome und Edge. Andere Browser zeigen Unschärfe und Lichtkanten.
 - Die Symbole sind selbst gezeichnet, weil Apples SF Symbols im Web nicht erlaubt sind.
+
+### Vorschau und Gestaltung
+
+- Der Admin kann im Admin-Bereich ein freigeschaltetes Konto wählen und die App so sehen, wie sie mit dessen Freigaben aussieht, als Handy, Tablet oder PC. Zur Wahl steht auch ein neues Konto ohne Freigaben. Es ist die echte Oberfläche, keine nachgebaute.
+- **Das ist keine Anmeldung als diese Person.** Der Server legt eine eigene Datenbank im Speicher an, mit einer künstlichen Testperson. Hinein kommen nur Material, Gruppen, Links ohne Geheimnis und Freigaben. Name, E-Mail, Passwort, Sitzungen, Profil, Gespräche, Antworten, Ergebnisse und eigene Lernpfade werden nicht einmal gelesen. Chat und Fortschritt zeigen künstliche Beispiele.
+- In der Vorschau gelten dieselben Rechteprüfungen wie für Mitschüler. Was man dort tut, bleibt in der Kopie und verschwindet mit ihr. Keine KI wird gefragt, keine E-Mail verschickt; Antworten und Korrekturen sind feste Beispiele.
+- Öffnen kann sie nur der Admin. Es gibt immer nur eine, sie endet beim Verlassen, spätestens nach etwa 2 Stunden ohne Benutzung. Oben steht immer „Admin-Vorschau – Nutzeransicht“ mit „Zurück zum Admin-Bereich“.
+- In der Vorschau ändert der Admin das Aussehen für **alle** Mitschüler: Hauptfarbe, Hintergrund, Abstände, Ecken, Größe von Schrift und Knöpfen, Begrüßung, Reihenfolge und Namen im Menü (der erste Eintrag ist die Startseite), Übersicht als Liste oder Karten, Reihenfolge der Blöcke im Lernzettel und beim Lernen, wichtige Beschriftungen. Änderungen sind erst ein Entwurf und gelten nach „Für alle übernehmen“, sobald jemand die App neu öffnet.
+- Die Gestaltung ändert nie Rechte, Inhalte, Konten oder die eigenen Einstellungen der Personen. Zettel, Chat und Profil lassen sich nicht ausblenden, und es gibt nur Farben mit genug Kontrast. Beim Admin bleibt das übliche Aussehen.
 
 ## Technik
 

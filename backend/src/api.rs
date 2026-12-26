@@ -345,6 +345,11 @@ pub fn sichtbare(m: &Mitte, n: &Nutzer) -> R<Vec<ZettelKurz>> {
     Ok(m.db.alle(&format!("SELECT {} FROM lernzettel z WHERE {SICHTBAR} ORDER BY z.fach, z.id DESC", kurz()), [n.0.id], kurz_aus)?)
 }
 
+/// Wie viele Probearbeiten für die Person freigegeben sind.
+pub fn sichtbare_proben(m: &Mitte, nutzer: i64) -> R<u32> {
+    Ok(m.db.zahl(&format!("SELECT count(*) FROM probearbeiten p JOIN lernzettel z ON z.id = p.zettel WHERE p.pfad IS NULL AND p.gesamt AND {}", probe_sichtbar("p")), [nutzer])? as u32)
+}
+
 pub async fn zettel_liste(State(m): State<Mitte>, n: Nutzer) -> R<Json<Vec<ZettelKurz>>> { Ok(Json(sichtbare(&m, &n)?)) }
 
 fn karten(m: &Mitte, nutzer: i64) -> R<BTreeMap<FrageRef, Kartenstand>> {

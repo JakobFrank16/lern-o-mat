@@ -5,6 +5,7 @@ mod bearbeiten;
 mod bild;
 mod chat;
 mod erstellen;
+mod gestaltung;
 mod glas;
 mod konto;
 mod lernen;
@@ -12,6 +13,7 @@ mod lesen;
 mod netz;
 mod pfad;
 mod probe;
+mod vorschau;
 mod zettel;
 
 use gemeinsam::Ich;
@@ -34,7 +36,9 @@ fn App() -> impl IntoView {
     let ich = RwSignal::new(None::<Ich>);
     let bereit = RwSignal::new(false);
     provide_context(Wer(ich));
+    let in_vorschau = vorschau().is_some();
     let stil = Stil::neu();
+    gestaltung::beginne();
     provide_context(stil);
     let pfad = RwSignal::new(weg());
     let zuhoeren = Closure::<dyn FnMut()>::new(move || { pfad.set(weg()); window().scroll_to_with_x_and_y(0.0, 0.0); });
@@ -48,8 +52,18 @@ fn App() -> impl IntoView {
         bereit.set(true);
     });
     wer_bin_ich();
+    // Erst mit der Gestaltung zeigen, sonst springt die Seite beim Laden um.
+    let person = Memo::new(move |_| ich.with(|i| i.as_ref().map(|i| (i.id, i.admin))));
+    let gestaltet = RwSignal::new(None::<(i64, bool)>);
+    Effect::new(move |_| { let p = person.get(); spawn_local(async move {
+        gestaltung::lade_fuer(p.is_none_or(|p| p.1)).await;
+        if person.try_get_untracked() != Some(p) { return; }
+        gestaltet.set(p);
+        if in_vorschau && p.is_some() { vorschau::hoere_zu(); }
+    }); });
 
     let admin = Memo::new(move |_| ich.with(|i| i.as_ref().map(|i| i.admin)));
+    let start = Memo::new(move |_| gestaltung::gestalt().with(gemeinsam::Gestaltung::start));
     let seite = move || {
         let p = pfad.get();
         let t = |n: usize| p.get(n).cloned().unwrap_or_default();
@@ -57,8 +71,11 @@ fn App() -> impl IntoView {
         if t(0) == "link" { return view! { <konto::Link token=t(1)/> }.into_any(); }
         if !bereit.get() { return view! { <p class="leise">"Lädt …"</p> }.into_any(); }
         if ohne_netz.get() { return view! { <div class="zettel"><h1>"Keine Verbindung"</h1><p>"Zum Lernen braucht die App Internet."</p><button on:click=move |_| wer_bin_ich()>"Noch einmal versuchen"</button></div> }.into_any(); }
+        if in_vorschau && admin.get().is_none() { return view! { <div class="zettel"><h1>"Vorschau beendet"</h1><p>"Öffne sie im Admin-Bereich neu."</p></div> }.into_any(); }
         let Some(admin) = admin.get() else { if t(0) == "registrieren" { return view! { <konto::Registrieren/> }.into_any(); } return view! { <konto::Anmelden/> }.into_any() };
-        match (t(0).as_str(), admin) {
+        if gestaltet.get() != person.get() { return view! { <p class="leise">"Lädt …"</p> }.into_any(); }
+        let seite = if p.is_empty() { start.get().weg().to_string() } else { t(0) };
+        match (seite.as_str(), admin) {
             ("zettel", _) if id > 0 => view! { <zettel::Eins id/> }.into_any(),
             ("quiz", _) => view! { <abfrage::Seite id quiz=true/> }.into_any(),
             ("karten", _) if id > 0 => view! { <abfrage::Seite id quiz=false/> }.into_any(),
@@ -97,6 +114,7 @@ fn App() -> impl IntoView {
                     </div>
                 </div>
             </Show>
+            <Show when=move || da() && pfad.with(Vec::is_empty) && gestaltet.get() == person.get()><gestaltung::Willkommen/></Show>
             {seite}
         </main>
         <Show when=move || da() && !vertieft.get()><TabLeiste pfad/></Show>
@@ -106,5 +124,7 @@ fn App() -> impl IntoView {
 
 fn main() {
     console_error_panic_hook::set_once();
+    // Nie ohne die Leiste, die sie als Vorschau kennzeichnet.
+    if vorschau().is_some() && !vorschau::im_rahmen() { let _ = window().location().replace("/#/admin/vorschau"); return; }
     mount_to_body(App);
 }

@@ -18,7 +18,7 @@ impl App {
             db: ki.db.clone(), ki, netz: quellen::Netz::neu(netz), post: None,
             pruefer: pruefung::Pruefer::lade(std::path::Path::new("gibt-es-nicht")),
             daten: ordner.clone(), neues: tokio::sync::Notify::new(), chat: tokio::sync::Notify::new(), bremse: Default::default(), zaehler: Default::default(), rechnen: tokio::sync::Semaphore::new(2),
-            leerer_hash: String::new(), sicher: true, pause: 20,
+            leerer_hash: String::new(), sicher: true, pause: 20, vorschau: Default::default(),
         });
         Self { m, ordner }
     }
@@ -1180,4 +1180,107 @@ async fn falsch_gerechnete_aufgaben_werden_ersetzt() {
     bis("Arbeit fertig", || async { a.m.db.zahl("SELECT count(*) FROM probearbeiten", []).unwrap() == 2 }).await;
     let auf = a.m.db.eins("SELECT aufgaben FROM probearbeiten ORDER BY id DESC LIMIT 1", [], |r| r.get::<_, String>(0)).unwrap().unwrap();
     assert!(!auf.contains("FALSCH") && auf.contains("BERICHTIGT") && auf.contains("gut 5"), "{auf}");
+}
+
+/// Alles, was in einer Datenbank steht, außer den angegebenen Tabellen.
+fn alles(db: &db::Db, ohne: &[&str]) -> String {
+    let tabellen = db.alle("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name", [], |r| r.get::<_, String>(0)).unwrap();
+    tabellen.iter().filter(|t| !ohne.contains(&t.as_str())).map(|t| {
+        let zeilen = db.alle(&format!("SELECT * FROM {t}"), [], |r| Ok((0..r.as_ref().column_count()).map(|i| format!("{:?}|", r.get_ref(i).unwrap())).collect::<String>())).unwrap();
+        format!("{t}: {zeilen:?}\n")
+    }).collect()
+}
+
+#[tokio::test]
+async fn vorschau_zeigt_rechte_aber_nichts_privates() {
+    let a = App::neu();
+    let (admin, kind, z, p) = a.klasse().await;
+    let geheim = a.zettel("Nur für den Admin", &json!({"ueberblick": "UNSICHTBAR"}));
+    // Kim darf über eine Gruppe das Quiz und die Arbeit, aber nicht lesen, und hat Privates angelegt.
+    let (_, g) = a.ruf("POST", "/api/gruppen", &admin, json!("10b")).await;
+    let g = g.as_i64().or_else(|| a.m.db.zahl("SELECT max(id) FROM gruppen", []).ok()).unwrap();
+    let kim = a.m.db.zahl("SELECT id FROM nutzer WHERE name = 'Kim'", []).unwrap();
+    assert!(a.ruf("PUT", &format!("/api/gruppen/{g}/nutzer"), &admin, json!([kim])).await.0 < 300);
+    for (art, probe) in [("quiz", json!(null)), ("probe", json!(p))] { assert!(a.ruf("POST", "/api/freigaben", &admin, json!({"gruppe": g, "zettel": z, "art": art, "probe": probe})).await.0 < 300); }
+    let (_, c) = a.ruf("POST", "/api/chats", &kind, json!({"zettel": null})).await;
+    a.m.db.tu("INSERT INTO nachrichten (chat, von_ki, text, am) VALUES (?, 0, 'PRIVATCHAT', 1)", [c.as_i64()]).unwrap();
+    a.m.db.tu("UPDATE chats SET titel = 'PRIVATTITEL'", []).unwrap();
+    let (_, b) = a.ruf("POST", &format!("/api/probearbeiten/{p}/start"), &kind, json!(null)).await;
+    a.ruf("PUT", &format!("/api/bearbeitungen/{}/antworten", b["id"]), &kind, json!(["PRIVATANTWORT"])).await;
+    let mut profil = a.ruf("GET", "/api/profil", &kind, json!(null)).await.1;
+    profil["thema"] = json!("PRIVATTHEMA");
+    assert_eq!(a.ruf("PUT", "/api/profil", &kind, profil).await.0, 204);
+    a.ruf("POST", "/api/antwort", &kind, json!({"frage": {"zettel": z + 100, "frage": 0}, "richtig": true})).await;
+
+    // Nur der Admin, und nur für freigeschaltete normale Konten.
+    for (art, w) in [("GET", "/api/vorschau"), ("POST", "/api/vorschau"), ("DELETE", "/api/vorschau"), ("GET", "/vorschau/x/api/zettel")] {
+        assert_eq!(a.ruf(art, w, &kind, json!(0)).await.0, 403, "{art} {w}");
+        assert_eq!(a.ruf(art, w, "", json!(0)).await.0, 401, "{art} {w}");
+    }
+    let chef = a.m.db.zahl("SELECT id FROM nutzer WHERE admin", []).unwrap();
+    for id in [chef, 999] { assert_eq!(a.ruf("POST", "/api/vorschau", &admin, json!(id)).await.0, 404); }
+    let (_, l) = a.ruf("GET", "/api/vorschau", &admin, json!(null)).await;
+    assert_eq!(l, json!([{"id": kim, "name": "Kim", "gruppen": ["10b"], "zettel": 0, "quiz": 1, "proben": 1}, {"id": 0, "name": "Neues Konto", "gruppen": [], "zettel": 0, "quiz": 0, "proben": 0}]));
+
+    let vorher = alles(&a.m.db, &[]);
+    let (_, v) = a.ruf("POST", "/api/vorschau", &admin, json!(kim)).await;
+    let nr = v["nr"].as_str().unwrap().to_string();
+    let w = |pfad: &str| format!("/vorschau/{nr}{pfad}");
+
+    // In der Kopie steht nichts Persönliches, kein Geheimnis und kein nicht freigegebenes Material.
+    let buehne = a.m.vorschau.lock().unwrap().clone().unwrap();
+    let kopie = alles(buehne.db(), &[]);
+    for wort in ["PRIVAT", "Kim", "Chef", "UNSICHTBAR", "argon2"] { assert!(!kopie.contains(wort), "{wort} in der Vorschau"); }
+    for h in a.m.db.alle("SELECT hash FROM links UNION SELECT hash FROM sitzungen", [], |r| r.get::<_, String>(0)).unwrap() { assert!(!kopie.contains(&h)); }
+
+    // Dieselben Rechte wie Kim, als Testperson.
+    let ich = a.ruf("GET", &w("/api/ich"), &admin, json!(null)).await.1;
+    assert_eq!((&ich["name"], &ich["admin"]), (&json!("Testperson"), &json!(false)));
+    assert_eq!(a.ruf("GET", &w("/api/zettel"), &admin, json!(null)).await.1, a.ruf("GET", "/api/zettel", &kind, json!(null)).await.1);
+    assert_eq!(a.ruf("GET", &w(&format!("/api/zettel/{geheim}")), &admin, json!(null)).await.0, 404);
+    assert_eq!(a.ruf("GET", &w(&format!("/api/zettel/{z}/export")), &admin, json!(null)).await.0, a.ruf("GET", &format!("/api/zettel/{z}/export"), &kind, json!(null)).await.0);
+    for (art, pfad) in [("GET", "/api/konten"), ("GET", "/api/vorhaben"), ("POST", "/api/gruppen"), ("GET", "/api/vorschau"), ("PUT", "/api/gestaltung"), ("POST", "/api/abmelden"), ("POST", "/api/anmelden"), ("GET", "/api/link/x")] {
+        assert_eq!(a.ruf(art, &w(pfad), &admin, json!({})).await.0, 403, "{art} {pfad}");
+    }
+
+    // Chat, Arbeit und Karten funktionieren mit Beispielen und ändern echte Daten nicht.
+    assert!(a.ruf("GET", &w("/api/chats"), &admin, json!(null)).await.1.to_string().contains("Beispiel"));
+    let (_, c) = a.ruf("POST", &w("/api/chats"), &admin, json!({"zettel": null})).await;
+    let r = a.roh("POST", &w(&format!("/api/chats/{c}")), &admin, Body::from(json!({"text": "Test", "bilder": []}).to_string()), "application/json").await;
+    assert_eq!((r.status().as_u16(), r.headers().get("set-cookie")), (204, None));
+    assert!(a.ruf("GET", &w(&format!("/api/chats/{c}")), &admin, json!(null)).await.1.to_string().contains("Beispielantwort"));
+    let (_, b) = a.ruf("POST", &w(&format!("/api/probearbeiten/{p}/start")), &admin, json!(null)).await;
+    assert_eq!(b["antworten"], json!([""]));
+    a.ruf("POST", &w(&format!("/api/bearbeitungen/{}/abgeben", b["id"])), &admin, json!(null)).await;
+    let (_, b) = a.ruf("GET", &w(&format!("/api/bearbeitungen/{}", b["id"])), &admin, json!(null)).await;
+    assert_eq!((&b["korrektur"], b["note"].is_number()), (&json!("fertig"), true), "{b}");
+    assert_eq!(alles(&a.m.db, &[]), vorher, "die Vorschau hat echte Daten geändert");
+
+    // Eine neue Vorschau beendet die alte; am Ende bleibt nichts liegen.
+    let (_, neu) = a.ruf("POST", "/api/vorschau", &admin, json!(0)).await;
+    assert_eq!(a.ruf("GET", &w("/api/zettel"), &admin, json!(null)).await.0, 410);
+    assert_eq!(a.ruf("GET", &format!("/vorschau/{}/api/zettel", neu["nr"].as_str().unwrap()), &admin, json!(null)).await.1, json!([]));
+    // Das Schließen der alten lässt die neue stehen.
+    for (n, danach) in [(json!(nr), 200), (neu["nr"].clone(), 410)] {
+        assert_eq!(a.ruf("DELETE", "/api/vorschau", &admin, n).await.0, 204);
+        assert_eq!(a.ruf("GET", &format!("/vorschau/{}/api/zettel", neu["nr"].as_str().unwrap()), &admin, json!(null)).await.0, danach);
+    }
+    drop(buehne);
+    assert_eq!(std::fs::read_dir(a.ordner.join("vorschau")).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn gestaltung_gilt_fuer_alle_und_aendert_nur_das_aussehen() {
+    let a = App::neu();
+    let (admin, kind, ..) = a.klasse().await;
+    let vorher = alles(&a.m.db, &["gestaltung"]);
+    assert_eq!(a.ruf("GET", "/api/gestaltung", "", json!(null)).await.0, 401);
+    assert_eq!(a.ruf("PUT", "/api/gestaltung", &kind, json!({"farbe": 2})).await.0, 403);
+    assert_eq!(a.ruf("GET", "/api/gestaltung", &kind, json!(null)).await.1["farbe"], json!(0));
+    assert_eq!(a.ruf("PUT", "/api/gestaltung", &admin, json!({"farbe": 2, "abstand": 77, "texte": {"quiz": "Los geht's"}})).await.0, 200);
+    let g = a.ruf("GET", "/api/gestaltung", &kind, json!(null)).await.1;
+    assert_eq!((&g["farbe"], &g["abstand"], &g["texte"]["quiz"]), (&json!(2), &json!(1), &json!("Los geht's")));
+    let (_, v) = a.ruf("POST", "/api/vorschau", &admin, json!(0)).await;
+    assert_eq!(a.ruf("GET", &format!("/vorschau/{}/api/gestaltung", v["nr"].as_str().unwrap()), &admin, json!(null)).await.1, g);
+    assert_eq!(alles(&a.m.db, &["gestaltung"]), vorher);
 }

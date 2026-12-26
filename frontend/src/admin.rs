@@ -1,11 +1,11 @@
-//! Admin-Bereich: Anfragen, Gruppen, Freigaben, Links, Konten und KI. Nur für den Admin; der Server prüft das bei jeder Anfrage noch einmal.
+//! Admin-Bereich: Anfragen, Gruppen, Freigaben, Links, Konten, KI und die Vorschau der Nutzeransicht. Nur für den Admin; der Server prüft das bei jeder Anfrage noch einmal.
 use crate::{konto::{Sicher, ZeigeLink}, netz::*};
 use gemeinsam::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
 
-const BEREICHE: [(&str, &str); 5] = [("anfragen", "Anfragen"), ("gruppen", "Gruppen"), ("freigaben", "Freigaben"), ("links", "Links"), ("ki", "KI")];
+const BEREICHE: [(&str, &str); 6] = [("anfragen", "Anfragen"), ("gruppen", "Gruppen"), ("freigaben", "Freigaben"), ("links", "Links"), ("ki", "KI"), ("vorschau", "Nutzeransicht testen")];
 
 /// Schickt eine Änderung und lädt danach neu.
 fn tu<D: Serialize + 'static>(art: &'static str, pfad: String, daten: D, fehler: RwSignal<String>, danach: impl Fn() + 'static) {
@@ -19,7 +19,7 @@ pub fn Seite(bereich: String) -> impl IntoView {
     view! {
         <h1>"Verwaltung"</h1>
         <nav class="chips bereiche" aria-label="Bereiche der Verwaltung">{BEREICHE.map(|(b, t)| view! { <a class="knopf klein" class:alt=b != hier href=format!("#/admin/{b}") aria-current=(b == hier).then_some("page")>{t}</a> }).collect_view()}</nav>
-        {match hier { "gruppen" => view! { <Gruppen/> }.into_any(), "freigaben" => view! { <Freigaben/> }.into_any(), "links" => view! { <Links/> }.into_any(), "ki" => view! { <KiSeite/> }.into_any(), _ => view! { <Personen/> }.into_any() }}
+        {match hier { "gruppen" => view! { <Gruppen/> }.into_any(), "freigaben" => view! { <Freigaben/> }.into_any(), "links" => view! { <Links/> }.into_any(), "ki" => view! { <KiSeite/> }.into_any(), "vorschau" => view! { <crate::vorschau::Auswahl/> }.into_any(), _ => view! { <Personen/> }.into_any() }}
     }
 }
 

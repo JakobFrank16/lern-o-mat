@@ -1,5 +1,6 @@
 //! Steuerungsebene: Symbole, Tab-Leiste, Lesewerkzeug und Einstellungen. Nur hier gibt es Liquid Glass.
-use crate::netz::*;
+use crate::{gestaltung::gestalt, netz::*};
+use gemeinsam::{Gestaltung, Tab};
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, prelude::wasm_bindgen};
 
@@ -136,17 +137,29 @@ pub fn Einstellungen() -> impl IntoView {
 
 // ── Leisten ───────────────────────────────────────────────────────────────
 
-const TABS: [(&str, &str, &str, &[&str]); 5] = [
-    ("#/", "Zettel", "lernen", &["", "zettel", "lesen", "neu", "vorhaben", "aufschriebe", "bearbeiten", "probe-bearbeiten"]), ("#/lernen", "Lernen", "karten", &["lernen", "karten", "pfad", "neuer-pfad", "quiz"]), ("#/chat", "Chat", "chat", &["chat"]),
-    ("#/fortschritt", "Fortschritt", "fortschritt", &["fortschritt", "probe"]), ("#/profil", "Profil", "profil", &["profil", "konto", "admin"]),
-];
+/// Symbol eines Tabs und die Seiten, die dazugehören.
+fn tab_info(t: Tab) -> (&'static str, &'static [&'static str]) {
+    match t {
+        Tab::Zettel => ("lernen", &["zettel", "lesen", "neu", "vorhaben", "aufschriebe", "bearbeiten", "probe-bearbeiten"]),
+        Tab::Lernen => ("karten", &["lernen", "karten", "pfad", "neuer-pfad", "quiz"]),
+        Tab::Chat => ("chat", &["chat"]),
+        Tab::Fortschritt => ("fortschritt", &["fortschritt", "probe"]),
+        Tab::Profil => ("profil", &["profil", "konto", "admin"]),
+    }
+}
 
+/// Der erste Tab ist die Startseite. Reihenfolge und Namen kommen aus der Gestaltung.
 #[component]
 pub fn TabLeiste(pfad: RwSignal<Vec<String>>) -> impl IntoView {
-    let hier = Memo::new(move |_| pfad.with(|p| { let t = p.first().map_or("", String::as_str); TABS.iter().position(|x| x.3.contains(&t)).unwrap_or(0) }));
-    view! { <nav class="tabs glas" aria-label="Hauptmenü" style=("--n", TABS.len().to_string()) style=("--i", move || hier.get().to_string())>
+    let tabs = Memo::new(move |_| gestalt().with(Gestaltung::sichtbare_tabs));
+    let hier = Memo::new(move |_| pfad.with(|p| tabs.with(|l| {
+        let Some(t) = p.first() else { return 0 };
+        // Gehört die Seite zu einem ausgeblendeten Tab, gilt der Zettel.
+        l.iter().position(|x| tab_info(x.tab).1.contains(&t.as_str())).or_else(|| l.iter().position(|x| x.tab == Tab::Zettel)).unwrap_or(0)
+    })));
+    view! { <nav class="tabs glas" aria-label="Hauptmenü" style=("--n", move || tabs.with(Vec::len).to_string()) style=("--i", move || hier.get().to_string())>
         <i class="tropfen" aria-hidden="true"></i>
-        {TABS.iter().enumerate().map(|(i, (ziel, text, symbol, _))| view! { <a href=*ziel draggable="false" aria-current=move || (hier.get() == i).then_some("page")><Symbol name=symbol/><span>{*text}</span></a> }).collect_view()}
+        {move || tabs.get().into_iter().enumerate().map(|(i, t)| view! { <a href=if i == 0 { "#/".to_string() } else { format!("#/{}", t.tab.weg()) } draggable="false" aria-current=move || (hier.get() == i).then_some("page")><Symbol name=tab_info(t.tab).0/><span>{t.name}</span></a> }).collect_view()}
     </nav> }
 }
 

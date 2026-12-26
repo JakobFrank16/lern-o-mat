@@ -8,6 +8,14 @@ pub type E<T> = Result<T, String>;
 
 pub const KEIN_NETZ: &str = "Keine Verbindung. Prüfe dein Internet und versuche es noch einmal.";
 
+/// Nummer der Vorschau, wenn die App im Rahmen des Admins läuft (`/?vorschau=…`).
+pub fn vorschau() -> Option<String> {
+    let s = window().location().search().ok()?;
+    s.trim_start_matches('?').split('&').find_map(|t| t.strip_prefix("vorschau=")).filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric())).map(String::from)
+}
+
+/// Adresse auf dem Server. In der Vorschau führt sie immer zur getrennten Kopie, nie zu echten Konten.
+pub fn adresse(pfad: &str) -> String { vorschau().map_or_else(|| pfad.into(), |n| format!("/vorschau/{n}{pfad}")) }
 
 async fn lies<T: DeserializeOwned>(r: Result<gloo_net::http::Response, gloo_net::Error>) -> E<T> {
     let r = r.map_err(|_| KEIN_NETZ.to_string())?;
@@ -20,17 +28,17 @@ async fn lies<T: DeserializeOwned>(r: Result<gloo_net::http::Response, gloo_net:
 }
 
 pub async fn hole<T: DeserializeOwned>(pfad: &str) -> E<T> {
-    lies(gloo_net::http::Request::get(pfad).send().await).await
+    lies(gloo_net::http::Request::get(&adresse(pfad)).send().await).await
 }
 
 pub async fn sende<T: DeserializeOwned>(art: &str, pfad: &str, daten: &impl Serialize) -> E<T> {
     let m = match art { "PUT" => Method::PUT, "DELETE" => Method::DELETE, _ => Method::POST };
-    let r = RequestBuilder::new(pfad).method(m).json(daten).map_err(|_| "Eingabe ungültig.".to_string())?;
+    let r = RequestBuilder::new(&adresse(pfad)).method(m).json(daten).map_err(|_| "Eingabe ungültig.".to_string())?;
     lies(r.send().await).await
 }
 
 pub async fn sende_bild<T: DeserializeOwned>(pfad: &str, bild: &web_sys::Blob) -> E<T> {
-    let r = RequestBuilder::new(pfad).method(Method::POST).header("Content-Type", "image/jpeg").body(bild.clone()).map_err(|_| "Foto ungültig.".to_string())?;
+    let r = RequestBuilder::new(&adresse(pfad)).method(Method::POST).header("Content-Type", "image/jpeg").body(bild.clone()).map_err(|_| "Foto ungültig.".to_string())?;
     lies(r.send().await).await
 }
 
@@ -83,5 +91,7 @@ pub fn mische<T>(v: &mut [T]) {
     for i in (1..v.len()).rev() { v.swap(i, (js_sys::Math::random() * (i + 1) as f64) as usize); }
 }
 
-pub fn merke(name: &str, wert: &str) { if let Ok(Some(s)) = window().local_storage() { let _ = s.set_item(name, wert); } }
-pub fn gemerkt(name: &str) -> Option<String> { window().local_storage().ok()??.get_item(name).ok()? }
+/// Die Vorschau merkt sich ihre Einstellungen getrennt von denen des Admins.
+fn schluessel(name: &str) -> String { if vorschau().is_some() { format!("vorschau-{name}") } else { name.into() } }
+pub fn merke(name: &str, wert: &str) { if let Ok(Some(s)) = window().local_storage() { let _ = s.set_item(&schluessel(name), wert); } }
+pub fn gemerkt(name: &str) -> Option<String> { window().local_storage().ok()??.get_item(&schluessel(name)).ok()? }

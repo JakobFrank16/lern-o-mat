@@ -107,7 +107,7 @@ impl FromRequestParts<Mitte> for Admin {
     }
 }
 
-fn beginne(m: &Mitte, nutzer: i64) -> R<String> {
+pub fn beginne(m: &Mitte, nutzer: i64) -> R<String> {
     let token = zufall();
     m.db.tu("DELETE FROM sitzungen WHERE bis < ?", [jetzt()])?;
     m.db.tu("INSERT INTO sitzungen VALUES (?, ?, ?)", params![fingerabdruck(&token), nutzer, jetzt() + SITZUNG])?;

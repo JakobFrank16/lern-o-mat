@@ -1,11 +1,11 @@
 // Seite: erst Netz, ohne Netz die letzte bekannte. Dateien mit Prüfsumme im Namen: Zwischenspeicher.
-// Die Schnittstelle /api wird nie gespeichert.
+// Die Schnittstelle (/api und /vorschau) wird nie gespeichert.
 const LAGER = "lern-o-mat-1";
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
+  if (e.request.method !== "GET" || url.origin !== location.origin || /^\/(api|vorschau)\//.test(url.pathname)) return;
   if (e.request.mode === "navigate") e.respondWith(seite(e.request));
   else if (/-[0-9a-f]{8,}/.test(url.pathname)) e.respondWith(datei(e.request));
 });

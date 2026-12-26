@@ -185,12 +185,12 @@ pub fn Link(token: String) -> impl IntoView {
     })
 }
 
-fn adresse(token: &str) -> String { format!("{}/#/link/{token}", window().location().origin().unwrap_or_default()) }
+fn link_adresse(token: &str) -> String { format!("{}/#/link/{token}", window().location().origin().unwrap_or_default()) }
 
 #[component]
 pub fn ZeigeLink(link: String) -> impl IntoView {
     let kopiert = RwSignal::new(false);
-    let a = StoredValue::new(adresse(&link));
+    let a = StoredValue::new(link_adresse(&link));
     view! {
         <p class="link">{a.get_value()}</p>
         <button class="alt klein" on:click=move |_| { let _ = window().navigator().clipboard().write_text(&a.get_value()); kopiert.set(true); }>
@@ -211,13 +211,15 @@ pub fn Sicher(text: &'static str, #[prop(default = "Wirklich?")] frage: &'static
 pub fn Verwaltung(admin: bool) -> impl IntoView {
     let wer = expect_context::<Wer>().0;
     let stil = expect_context::<crate::glas::Stil>();
+    let gesperrt = vorschau().is_some();
     let abmelden = move |_| spawn_local(async move { let _ = sende::<()>("POST", "/api/abmelden", &()).await; crate::chat::vergiss_offene_frage(); wer.set(None); gehe("/"); });
     view! {
         <div class="zettel">
             <h1>"Profil"</h1>
             <p>"Angemeldet als " <strong>{move || wer.get().map(|i| i.name)}</strong></p>
             <button class="alt" on:click=move |_| stil.blatt.set(true)>"Aussehen und Schriftgröße"</button>
-            <button class="alt" on:click=abmelden>"Abmelden"</button>
+            <button class="alt" disabled=gesperrt on:click=abmelden>"Abmelden"</button>
+            {gesperrt.then(|| view! { <p class="leise">"In der Vorschau ausgeschaltet."</p> })}
         </div>
         {admin.then(|| view! { <div class="zettel"><h2>"Verwaltung"</h2><p>"Anfragen, Gruppen, Freigaben, Links und KI."</p><a class="knopf" href="#/admin">"Verwaltung öffnen"</a></div> })}
         <MeineSchule/>

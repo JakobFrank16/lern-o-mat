@@ -90,7 +90,7 @@ fn auf_fassung_2(c: &mut Connection) -> rusqlite::Result<()> {
     c.execute_batch("PRAGMA foreign_keys=ON;")
 }
 
-const FASSUNG: i64 = 7;
+const FASSUNG: i64 = 8;
 
 /// Fassung 3: Eine Probearbeit umfasst alle Themen und Stufen, im Lernpfad auch über mehrere Zettel. Grafiken im Chat, Sterne, Rückmeldung der KI.
 /// Ältere Arbeiten bleiben für alle, die sie schon bearbeitet haben.
@@ -161,6 +161,11 @@ CREATE TABLE abschriften (id INTEGER PRIMARY KEY AUTOINCREMENT, bearbeitung INTE
 CREATE INDEX abschriften_bearbeitung ON abschriften (bearbeitung);
 PRAGMA user_version=7; COMMIT;";
 
+/// Fassung 8: Aussehen der App für Mitschüler, eine einzige Zeile.
+const FASSUNG_8: &str = "BEGIN;
+CREATE TABLE gestaltung (id INTEGER PRIMARY KEY CHECK (id = 1), inhalt TEXT NOT NULL, am INTEGER NOT NULL);
+PRAGMA user_version=8; COMMIT;";
+
 impl Db {
     pub fn oeffne(pfad: &Path) -> rusqlite::Result<Self> {
         let c = Connection::open(pfad)?;
@@ -173,10 +178,8 @@ impl Db {
         Self::bereite(c)
     }
 
-    #[cfg(test)]
-    pub fn speicher() -> Self {
-        Self::bereite(Connection::open_in_memory().unwrap()).unwrap()
-    }
+    /// Eigene, leere Datenbank nur im Speicher.
+    pub fn speicher() -> rusqlite::Result<Self> { Self::bereite(Connection::open_in_memory()?) }
 
     fn bereite(mut c: Connection) -> rusqlite::Result<Self> {
         c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON;")?;
@@ -190,6 +193,7 @@ impl Db {
         if version < 5 { c.execute_batch(FASSUNG_5)?; }
         if version < 6 { c.execute_batch(FASSUNG_6)?; }
         if version < 7 { c.execute_batch(FASSUNG_7)?; }
+        if version < 8 { c.execute_batch(FASSUNG_8)?; }
         // Beim letzten Beenden unterbrochene Aufträge laufen neu.
         c.execute("UPDATE auftraege SET status='wartet' WHERE status='laeuft'", [])?;
         Ok(Self(Mutex::new(c)))

@@ -532,7 +532,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "braucht Internet"]
     async fn echte_seiten() {
-        let (netz, db) = (Netz::neu(None), Db::speicher());
+        let (netz, db) = (Netz::neu(None), Db::speicher().unwrap());
         let g = geltung(&netz.hole(&db, &format!("{PLAN}{GELTUNG}")).await.unwrap());
         let jahr = schuljahr(heute());
         for f in ["Deutsch", "Mathematik", "Biologie", "Englisch als erste Fremdsprache", "Französisch als zweite Fremdsprache", "Latein als zweite Fremdsprache", "Spanisch als dritte Fremdsprache", "Geschichte", "Gemeinschaftskunde", "Informatik", "Wirtschaft", "Naturwissenschaft und Technik", "Bildende Kunst"] {

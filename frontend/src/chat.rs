@@ -1,5 +1,5 @@
 //! Chat mit der KI: Gespräche und die Ansicht eines Gesprächs.
-use crate::{bild, glas::Symbol, konto::Sicher, netz::*, zettel::GrafikBild};
+use crate::{bild, gestaltung::wort, glas::Symbol, konto::Sicher, netz::*, zettel::GrafikBild};
 use gemeinsam::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -44,7 +44,7 @@ pub fn Liste() -> impl IntoView {
     let gespraeche = lade::<Vec<ChatKurz>>("/api/chats");
     view! {
         <div class="zettel">
-            <div class="kopf"><h1>"Frag die KI"</h1>
+            <div class="kopf"><h1>{move || wort("seite-chat")}</h1>
                 <button type="button" class="rund" class:an=info aria-label="Infos zum Chat" aria-controls="chat-info" aria-expanded=move || info.get().to_string() on:click=move |_| info.update(|i| *i = !*i)><Symbol name="info"/></button></div>
             <div id="chat-info" class="box" hidden=move || !info.get()>
                 <p class="leise">"Deine Gespräche siehst nur du. Bilder werden nach 24 Stunden gelöscht. Die KI kann sich irren."</p>
@@ -59,7 +59,7 @@ pub fn Liste() -> impl IntoView {
                 {move || zettel.wert.get().and_then(Result::ok).unwrap_or_default().into_iter().map(|z| view! { <option value=z.id.to_string()>{format!("{}: {}", z.fach, z.titel)}</option> }).collect_view()}
             </select>
             <p class="fehler" role="alert">{fehler}</p>
-            <button on:click=move |_| beginne(wahl.get_untracked().parse().ok(), None, fehler)>"Neues Gespräch"</button>
+            <button on:click=move |_| beginne(wahl.get_untracked().parse().ok(), None, fehler)>{move || wort("gespraech")}</button>
         </div>
         <Gespraeche liste=gespraeche/>
     }
@@ -370,7 +370,7 @@ pub fn Seite(id: i64) -> impl IntoView {
                         AntwortStand::Fertig => view! { <p class="abschrift">{n.text}</p> }.into_any(),
                     };
                     view! { <div class=klasse>
-                        {(!n.bilder.is_empty()).then(|| view! { <div class="bilder">{n.bilder.iter().map(|b| view! { <img src=format!("/api/chatbild/{b}") alt="Dein Bild"/> }).collect_view()}</div> })}
+                        {(!n.bilder.is_empty()).then(|| view! { <div class="bilder">{n.bilder.iter().map(|b| view! { <img src=adresse(&format!("/api/chatbild/{b}")) alt="Dein Bild"/> }).collect_view()}</div> })}
                         {innen}
                         {n.grafik.map(|g| view! { <GrafikBild g/><p class="leise">"Von der KI gezeichnet. Prüfe, ob alles stimmt."</p> })}
                         {(n.stand == AntwortStand::Wartet && !gefragt.with_value(String::is_empty)).then(|| view! { <button class="alt klein" disabled=move || stoff.wert.with(Option::is_none) on:click=move |_| ohne_pc(gefragt.get_value())>"Ohne PC antworten"</button> })}
@@ -395,7 +395,7 @@ pub fn Seite(id: i64) -> impl IntoView {
                     if !v.is_empty() { ev.prevent_default(); nimm(v) }
                 }></textarea>
             {move || (!bilder.with(Vec::is_empty) || laedt.get() > 0).then(|| view! { <div class="bilder">
-                {bilder.get().into_iter().map(|b| view! { <button type="button" class="bildweg" aria-label="Bild entfernen" on:click=move |_| bilder.update(|x| x.retain(|y| *y != b))><img src=format!("/api/chatbild/{b}") alt=""/><span aria-hidden="true">"✕"</span></button> }).collect_view()}
+                {bilder.get().into_iter().map(|b| view! { <button type="button" class="bildweg" aria-label="Bild entfernen" on:click=move |_| bilder.update(|x| x.retain(|y| *y != b))><img src=adresse(&format!("/api/chatbild/{b}")) alt=""/><span aria-hidden="true">"✕"</span></button> }).collect_view()}
                 {(laedt.get() > 0).then(|| view! { <span class="leise" role="status">"Bild wird geladen …"</span> })}
             </div> })}
             <p class="fehler" role="alert">{fehler}</p>

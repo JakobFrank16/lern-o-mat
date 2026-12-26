@@ -75,7 +75,7 @@ fn MitDerHand(id: i64, g: Geladen<Bearbeitung>, gelesen: RwSignal<Option<Vec<Str
     view! { <div class="box">
         <strong>"Lieber mit der Hand schreiben?"</strong>
         <p class="leise">"Lade die Arbeit als PDF herunter und öffne sie zum Beispiel in GoodNotes oder OneNote. Fülle sie aus und lade die Seiten hier wieder hoch, als PDF oder als Fotos."</p>
-        <a class="knopf alt" href=format!("/api/bearbeitungen/{id}/pdf") download="">"Als PDF herunterladen"</a>
+        <a class="knopf alt" href=adresse(&format!("/api/bearbeitungen/{id}/pdf")) download="">"Als PDF herunterladen"</a>
         <Show when=move || !liest.get() && laedt.with(Option::is_none)><label class="knopf alt">"Ausgefüllte Seiten einlesen"<input type="file" accept="image/*,application/pdf" multiple on:change=lade_hoch/></label></Show>
         {move || laedt.get().map(|t| view! { <p role="status">{t}</p> })}
         <Show when=move || liest.get()>

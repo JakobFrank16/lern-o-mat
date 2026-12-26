@@ -1,5 +1,5 @@
 //! Lernmodus: ein Lernzettel Seite für Seite, dazu der Fortschritt.
-use crate::{abfrage::Konfetti, glas::{Lesewerkzeug, still}, netz::*, zettel::{note_schild, punkte, schritt}};
+use crate::{gestaltung::wort, abfrage::Konfetti, glas::{Lesewerkzeug, still}, netz::*, zettel::{note_schild, punkte, schritt}};
 use gemeinsam::*;
 use leptos::prelude::*;
 
@@ -43,7 +43,7 @@ pub fn Seite(id: i64) -> impl IntoView {
                 view! { <article class="lesetext seite">
                     <p class="leise">{if s == 0 { "Überblick".to_string() } else { format!("Schritt {s} von {}", x.erklaerschritte.len()) }}</p>
                     <h1>{thema}</h1>
-                    {if s == 0 { view! { <p>{x.ueberblick.clone()}</p>{punkte("Das Wichtigste", x.kernpunkte.clone())}{punkte("Begriffe", x.begriffe.clone())} }.into_any() } else { view! { <div>{schritt(x, s - 1, None)}</div> }.into_any() }}
+                    {if s == 0 { view! { <p>{x.ueberblick.clone()}</p>{punkte(wort("wichtigstes"), x.kernpunkte.clone())}{punkte(wort("begriffe"), x.begriffe.clone())} }.into_any() } else { view! { <div>{schritt(x, s - 1, None)}</div> }.into_any() }}
                 </article> }.into_any()
             }/>
             {move || { let m = marken.get(); (!m.is_empty()).then(|| view! { <details class="marken"><summary>{format!("Lesezeichen ({})", m.len())}</summary>
@@ -60,7 +60,7 @@ pub fn stand_balken(s: &ZettelStand) -> impl IntoView + use<> {
 
 #[component]
 pub fn Fortschritt() -> impl IntoView {
-    view! { <h1>"Fortschritt"</h1>
+    view! { <h1>{move || wort("seite-fortschritt")}</h1>
         {lade::<Vec<PfadKurz>>("/api/pfade").zeige(|l| (!l.is_empty()).then(|| view! { <div class="zettel"><h2>"Lernpfade"</h2>{l.into_iter().map(|p| view! { <a class="zeile" href=format!("#/pfad/{}", p.id)>
             <span class="breit"><strong>{p.titel}</strong><span class="balken"><i style=format!("width:{}%", p.fortschritt)></i></span><span class="leise">{format!("{} % · ", p.fortschritt)}<span class="stern">"★"</span>{format!(" {} von {}", p.sterne, p.sterne_moeglich)}</span></span></a> }).collect_view()}</div> }))}
         {lade::<Vec<ZettelStand>>("/api/fortschritt").zeige(|mut l| { l.retain(|s| s.fragen > 0 || !s.noten.is_empty()); if l.is_empty() { view! { <div class="zettel"><p>"Hier siehst du, wie viel du schon kannst, sobald du lernst."</p></div> }.into_any() } else {
