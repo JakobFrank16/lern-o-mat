@@ -90,7 +90,7 @@ fn auf_fassung_2(c: &mut Connection) -> rusqlite::Result<()> {
     c.execute_batch("PRAGMA foreign_keys=ON;")
 }
 
-const FASSUNG: i64 = 8;
+const FASSUNG: i64 = 9;
 
 /// Fassung 3: Eine Probearbeit umfasst alle Themen und Stufen, im Lernpfad auch über mehrere Zettel. Grafiken im Chat, Sterne, Rückmeldung der KI.
 /// Ältere Arbeiten bleiben für alle, die sie schon bearbeitet haben.
@@ -166,6 +166,25 @@ const FASSUNG_8: &str = "BEGIN;
 CREATE TABLE gestaltung (id INTEGER PRIMARY KEY CHECK (id = 1), inhalt TEXT NOT NULL, am INTEGER NOT NULL);
 PRAGMA user_version=8; COMMIT;";
 
+/// Fassung 9: Freigaben merken sich ihre Empfänger. Geltende bekommen die Mitglieder, die die Gruppe gerade hat; niemand verliert oder gewinnt dabei Zugriff.
+/// `art` alles: der ganze Lernzettel für ausgewählte Personen, höchstens einmal je Zettel. `ziel` ist der Name der Gruppe bei der Freigabe, falls es sie nicht mehr gibt.
+const FASSUNG_9: &str = "BEGIN;
+CREATE TABLE neu_freigaben (id INTEGER PRIMARY KEY, gruppe INTEGER REFERENCES gruppen ON DELETE SET NULL, ziel TEXT NOT NULL, art TEXT NOT NULL, zettel INTEGER NOT NULL REFERENCES lernzettel ON DELETE CASCADE,
+  probe INTEGER REFERENCES probearbeiten ON DELETE CASCADE, erstellt INTEGER NOT NULL, bearbeitet INTEGER, zurueck INTEGER);
+INSERT INTO neu_freigaben (id, gruppe, ziel, art, zettel, probe, erstellt, zurueck) SELECT f.id, f.gruppe, g.name, f.art, f.zettel, f.probe, f.erstellt, f.zurueck FROM freigaben f JOIN gruppen g ON g.id = f.gruppe;
+DROP TABLE freigaben;
+ALTER TABLE neu_freigaben RENAME TO freigaben;
+CREATE UNIQUE INDEX freigaben_aktiv ON freigaben (coalesce(gruppe, -id), art, zettel, coalesce(probe, 0)) WHERE zurueck IS NULL;
+CREATE UNIQUE INDEX freigaben_ganz ON freigaben (zettel) WHERE zurueck IS NULL AND art = 'alles';
+CREATE INDEX freigaben_zettel ON freigaben (zettel) WHERE zurueck IS NULL;
+CREATE TABLE freigabe_nutzer (freigabe INTEGER NOT NULL REFERENCES freigaben ON DELETE CASCADE, nutzer INTEGER NOT NULL REFERENCES nutzer ON DELETE CASCADE, einzeln INTEGER NOT NULL, seit INTEGER NOT NULL, PRIMARY KEY (freigabe, nutzer));
+CREATE INDEX freigabe_nutzer_nutzer ON freigabe_nutzer (nutzer);
+CREATE TABLE freigabe_herkunft (freigabe INTEGER NOT NULL, nutzer INTEGER NOT NULL, gruppe INTEGER REFERENCES gruppen ON DELETE SET NULL, name TEXT NOT NULL, PRIMARY KEY (freigabe, nutzer, name),
+  FOREIGN KEY (freigabe, nutzer) REFERENCES freigabe_nutzer ON DELETE CASCADE);
+INSERT INTO freigabe_nutzer SELECT f.id, x.nutzer, 0, f.erstellt FROM freigaben f JOIN gruppen_nutzer x ON x.gruppe = f.gruppe WHERE f.zurueck IS NULL;
+INSERT INTO freigabe_herkunft SELECT f.id, x.nutzer, f.gruppe, f.ziel FROM freigaben f JOIN gruppen_nutzer x ON x.gruppe = f.gruppe WHERE f.zurueck IS NULL;
+PRAGMA user_version=9; COMMIT;";
+
 impl Db {
     pub fn oeffne(pfad: &Path) -> rusqlite::Result<Self> {
         let c = Connection::open(pfad)?;
@@ -194,6 +213,7 @@ impl Db {
         if version < 6 { c.execute_batch(FASSUNG_6)?; }
         if version < 7 { c.execute_batch(FASSUNG_7)?; }
         if version < 8 { c.execute_batch(FASSUNG_8)?; }
+        if version < 9 { c.execute_batch(FASSUNG_9)?; }
         // Beim letzten Beenden unterbrochene Aufträge laufen neu.
         c.execute("UPDATE auftraege SET status='wartet' WHERE status='laeuft'", [])?;
         Ok(Self(Mutex::new(c)))
@@ -268,6 +288,25 @@ mod tests {
         assert_eq!(auto, [None, Some(1), None, None]);
         let frisch: i64 = c.query_row("SELECT count(*) FROM lernstoff WHERE benutzt > 1000000 AND NOT weg", [], |r| r.get(0)).unwrap();
         assert_eq!((frisch, c.query_row("SELECT count(*) FROM pfade WHERE benutzt > 1000000", [], |r| r.get::<_, i64>(0)).unwrap()), (2, 4), "nichts verschwindet gleich beim Umbau");
+    }
+
+    #[test]
+    fn geltende_gruppenfreigaben_behalten_ihre_personen() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch(&format!("PRAGMA foreign_keys=ON; {SCHEMA}")).unwrap();
+        auf_fassung_2(&mut c).unwrap();
+        for f in [FASSUNG_3, FASSUNG_4, FASSUNG_5, FASSUNG_6, FASSUNG_7, FASSUNG_8] { c.execute_batch(f).unwrap(); }
+        c.execute_batch("INSERT INTO nutzer (id, name, passwort, admin, seit) VALUES (1, 'A', 'x', 1, 1), (2, 'B', 'x', 0, 1), (3, 'C', 'x', 0, 1);
+            INSERT INTO lernzettel (id, titel, fach, klasse, erstellt) VALUES (1, 'X', 'Physik', 9, 1);
+            INSERT INTO gruppen VALUES (5, '10a', 1); INSERT INTO gruppen_nutzer VALUES (5, 2), (5, 3);
+            INSERT INTO freigaben (id, gruppe, art, zettel, erstellt, zurueck) VALUES (7, 5, 'lesen', 1, 100, NULL), (8, 5, 'quiz', 1, 100, 200);").unwrap();
+        c.execute_batch("PRAGMA user_version=8").unwrap();
+        let d = Db::bereite(c).unwrap();
+        assert_eq!(d.alle("SELECT freigabe, nutzer, seit FROM freigabe_nutzer ORDER BY nutzer", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))).unwrap(), [(7, 2, 100), (7, 3, 100)]);
+        assert_eq!(d.zahl("SELECT count(*) FROM freigaben WHERE ziel = '10a' AND (zurueck = 200 OR id = 7)", []).unwrap(), 2);
+        // Ohne die Gruppe bleibt die Freigabe samt Herkunft stehen.
+        d.tu("DELETE FROM gruppen", []).unwrap();
+        assert_eq!(d.zahl("SELECT count(*) FROM freigabe_herkunft WHERE name = '10a' AND gruppe IS NULL", []).unwrap(), 2);
     }
 
     #[test]

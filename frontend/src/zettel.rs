@@ -1,5 +1,5 @@
 //! Liste der Lernzettel und die Ansicht eines Zettels.
-use crate::{Wer, gestaltung::{gestalt, wort}, glas::Symbol, konto::Sicher, netz::*};
+use crate::{Wer, freigabe::{FreigabeBlatt, LangDruck}, gestaltung::{gestalt, wort}, glas::Symbol, konto::Sicher, netz::*};
 use gemeinsam::zettel::stichwort;
 use gemeinsam::*;
 use leptos::prelude::*;
@@ -10,8 +10,13 @@ pub fn Liste() -> impl IntoView {
     let wer = expect_context::<Wer>().0;
     let admin = move || wer.with(|w| w.as_ref().is_some_and(|i| i.admin));
     let suche = RwSignal::new(String::new());
+    let liste = lade::<Vec<ZettelKurz>>("/api/zettel");
+    let auf = RwSignal::new(None::<i64>);
+    let lang = LangDruck::neu(move |id| auf.set(Some(id)));
     view! { <h1>{move || wort("seite-zettel")}</h1><label class="suche glas"><Symbol name="suche"/><input type="search" placeholder="Suchen" aria-label="Lernzettel suchen" bind:value=suche/></label>
-    {lade::<Vec<ZettelKurz>>("/api/zettel").zeige(move |mut alle| {
+    {move || (admin() && liste.wert.with(|l| matches!(l, Some(Ok(l)) if !l.is_empty()))).then(|| view! { <p class="leise">"Halte einen Zettel länger gedrückt, um ihn freizugeben. Am PC geht auch ein Rechtsklick."</p> })}
+    {move || auf.get().map(|id| view! { <FreigabeBlatt id zu=move |neu: bool| { auf.set(None); if neu { liste.neu() } }/> })}
+    {liste.zeige(move |mut alle| {
         if alle.is_empty() {
             return view! { <div class="zettel"><p>{if admin() { "Noch keine Zettel. Erstelle deinen ersten mit dem Plus oben rechts." } else { "Noch keine Zettel für dich freigegeben. Öffne den Link, den du bekommen hast, oder schau später wieder vorbei." }}</p></div> }.into_any();
         }
@@ -26,12 +31,13 @@ pub fn Liste() -> impl IntoView {
             }).collect_view()}</div> }).collect_view().into_any();
         }
         faecher.into_iter().map(|f| {
-            let zeilen = alle.iter().filter(|z| z.fach == f).map(|z| view! {
-                <a class="zeile" href=format!("#/zettel/{}", z.id)>
-                    <span><strong>{z.titel.clone()}</strong><br/><span class="leise">{format!("Klasse {} · {} · {}", z.klasse, if z.kapitel.len() == 1 { "1 Thema".into() } else { format!("{} Themen", z.kapitel.len()) }, if !z.quiz { "ohne Quiz".into() } else if z.fragen == 1 { "1 Frage".into() } else { format!("{} Fragen", z.fragen) })}</span></span>
-                    {admin().then(|| if z.freigegeben { view! { <span class="schild gut">"für alle"</span> }.into_any() } else { ().into_any() })}
+            let zeilen = alle.iter().filter(|z| z.fach == f).map(|z| { let (id, stand) = (z.id, z.freigabe); let an = stand.is_some(); view! {
+                <a class="zeile" class:druck=an draggable="false" href=format!("#/zettel/{id}") aria-haspopup=an.then_some("dialog")
+                    on:pointerdown=move |ev| if an { lang.runter(&ev, id) } on:pointermove=move |ev| lang.bewegt(&ev) on:pointerup=move |_| lang.weg() on:pointercancel=move |_| lang.weg() on:pointerleave=move |_| lang.weg()
+                    on:contextmenu=move |ev| if an { lang.menue(&ev, id) } on:click=move |ev| lang.klick(&ev)>
+                    <span><strong>{z.titel.clone()}</strong><br/><span class="leise">{format!("Klasse {} · {} · {}", z.klasse, if z.kapitel.len() == 1 { "1 Thema".into() } else { format!("{} Themen", z.kapitel.len()) }, if !z.quiz { "ohne Quiz".into() } else if z.fragen == 1 { "1 Frage".into() } else { format!("{} Fragen", z.fragen) })}</span>{stand.map(|s| view! { <br/><span class="schild" class:gut=s.frei()>{s.text()}</span> })}</span>
                 </a>
-            }).collect_view();
+            } }).collect_view();
             view! { <div class="zettel"><h2>{f}</h2>{zeilen}</div> }
         }).collect_view().into_any()
     })} }
@@ -147,10 +153,12 @@ pub fn Eins(id: i64) -> impl IntoView {
         }
     });
     let aendern = RwSignal::new(false);
+    let freigabe = RwSignal::new(false);
     let tu = move |art: &'static str, pfad: String, daten: serde_json::Value| spawn_local(async move {
         match sende::<()>(art, &pfad, &daten).await { Ok(()) => { fehler.set(String::new()); g.neu() } Err(e) => fehler.set(e) }
     });
-    g.zeige(move |z| {
+    view! { {move || freigabe.get().then(|| view! { <FreigabeBlatt id zu=move |neu: bool| { freigabe.set(false); if neu { g.neu() } }/> })}
+    {g.zeige(move |z| {
         let admin = wer.with_untracked(|w| w.as_ref().is_some_and(|i| i.admin));
         let k = z.kurz;
         let frei = k.freigegeben;
@@ -178,7 +186,8 @@ pub fn Eins(id: i64) -> impl IntoView {
             <p class="fehler" role="alert">{fehler}</p>
             {admin.then(|| view! { <details class="zettel"><summary>"Verwalten"</summary>
                 <button class="alt" on:click=move |_| tu("PUT", format!("/api/zettel/{id}/freigabe"), serde_json::json!({"freigegeben": !frei}))>{if frei { "Nicht mehr für alle freigeben" } else { "Für alle Konten freigeben" }}</button>
-                <a class="knopf alt" href="#/admin/freigaben">"Einzeln für Gruppen freigeben"</a>
+                <button class="alt" on:click=move |_| freigabe.set(true)>"Für Personen oder Gruppen freigeben"</button>
+                <a class="knopf alt" href="#/admin/freigaben">"Nur einzelne Teile freigeben"</a>
                 <a class="knopf alt" href=format!("#/bearbeiten/{id}")>"Inhalt bearbeiten"</a>
                 <Sicher text="Grafiken neu zeichnen lassen" frage="Wirklich? Das ersetzt Grafiken und Beispiele." klasse="alt" tu=move |()| tu("POST", format!("/api/zettel/{id}/grafiken"), serde_json::Value::Null)/>
                 <label class="wahl"><input type="checkbox" class="schalter" role="switch" bind:checked=aendern/><span>"Knöpfe zum Entfernen von Grafiken und Beispielen zeigen"</span></label>
@@ -191,5 +200,5 @@ pub fn Eins(id: i64) -> impl IntoView {
                 })/>
             </details> })}
         }
-    })
+    })} }
 }

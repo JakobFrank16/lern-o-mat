@@ -5,6 +5,7 @@ mod bearbeiten;
 mod bild;
 mod chat;
 mod erstellen;
+mod freigabe;
 mod gestaltung;
 mod glas;
 mod konto;

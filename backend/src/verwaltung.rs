@@ -1,6 +1,7 @@
 //! Zugang ohne Einladungslink, eigenes Profil, Gruppen und Freigaben.
 use crate::auth::{Admin, Nutzer, name_pruefen, passwort_hash, passwort_pruefen};
 use crate::db::{als_json, aus_json, jetzt};
+use crate::freigabe::{mitglieder_festhalten, teil};
 use crate::{Fehler, Mitte, R};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -126,31 +127,39 @@ pub async fn gruppe_nutzer(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>
 
 // ── Freigaben ─────────────────────────────────────────────────────────────
 
-fn teil(s: &str) -> Teil { match s { "lesen" => Teil::Lesen, "quiz" => Teil::Quiz, _ => Teil::Probe } }
-
 /// Alle Wege, auf denen jemand Material sieht; zurückgenommene Freigaben an Gruppen stehen zum Nachsehen hinten.
 pub async fn freigaben(State(m): State<Mitte>, _: Admin) -> R<Json<Vec<Freigabe>>> {
-    let mut alle = m.db.alle("SELECT f.id, z.id, coalesce(p.titel, z.titel), f.art, f.probe, g.id, g.name, f.erstellt, f.zurueck,
-        (SELECT json_group_array(n.name ORDER BY n.name) FROM gruppen_nutzer x JOIN nutzer n ON n.id = x.nutzer WHERE x.gruppe = g.id AND n.status = 'aktiv')
-        FROM freigaben f JOIN gruppen g ON g.id = f.gruppe JOIN lernzettel z ON z.id = f.zettel LEFT JOIN probearbeiten p ON p.id = f.probe
+    let mut alle = m.db.alle("SELECT f.id, z.id, coalesce(p.titel, z.titel), f.art, f.probe, g.id, coalesce(g.name, f.ziel), f.erstellt, f.zurueck,
+        (SELECT json_group_array(n.name ORDER BY n.name) FROM freigabe_nutzer x JOIN nutzer n ON n.id = x.nutzer WHERE x.freigabe = f.id), f.bearbeitet,
+        (SELECT group_concat(DISTINCT coalesce(q.name, h.name)) FROM freigabe_herkunft h LEFT JOIN gruppen q ON q.id = h.gruppe WHERE h.freigabe = f.id)
+        FROM freigaben f LEFT JOIN gruppen g ON g.id = f.gruppe JOIN lernzettel z ON z.id = f.zettel LEFT JOIN probearbeiten p ON p.id = f.probe
         WHERE f.zurueck IS NULL OR f.id IN (SELECT id FROM freigaben WHERE zurueck IS NOT NULL ORDER BY zurueck DESC LIMIT 100) ORDER BY f.zurueck IS NOT NULL, f.zurueck DESC, f.id DESC", [],
-        |r| Ok(Freigabe { weg: FreigabeWeg::Gruppe, id: r.get(0)?, zettel: r.get(1)?, titel: r.get(2)?, art: Some(teil(&r.get::<_, String>(3)?)), probe: r.get(4)?, gruppe: r.get(5)?, ziel: r.get(6)?,
-            personen: if r.get::<_, Option<i64>>(8)?.is_some() { vec![] } else { aus_json(&r.get::<_, String>(9)?) }, erstellt: r.get(7)?, zurueck: r.get(8)? }))?;
+        |r| { let art: String = r.get(3)?; let ganz = art == "alles"; Ok(Freigabe { weg: if ganz { FreigabeWeg::Personen } else { FreigabeWeg::Gruppe }, id: r.get(0)?, zettel: r.get(1)?, titel: r.get(2)?, art: (!ganz).then(|| teil(&art)), probe: r.get(4)?, gruppe: r.get(5)?,
+            ziel: if ganz { r.get::<_, Option<String>>(11)?.map_or("Einzelne Personen".into(), |g| format!("Ausgewählt über {}", g.replace(',', ", "))) } else { r.get(6)? }, bearbeitet: r.get(10)?,
+            personen: if r.get::<_, Option<i64>>(8)?.is_some() { vec![] } else { aus_json(&r.get::<_, String>(9)?) }, erstellt: r.get(7)?, zurueck: r.get(8)? }) })?;
     let breit = |weg, r: &rusqlite::Row| Ok(Freigabe { weg, id: r.get(0)?, zettel: r.get(1)?, titel: r.get(2)?, art: None, probe: None, gruppe: None,
-        ziel: if weg == FreigabeWeg::Alle { "Alle Konten".into() } else { format!("Link {}", r.get::<_, i64>(0)?) }, personen: aus_json(&r.get::<_, String>(3)?), erstellt: None, zurueck: None });
+        ziel: if weg == FreigabeWeg::Alle { "Alle Konten".into() } else { format!("Link {}", r.get::<_, i64>(0)?) }, personen: aus_json(&r.get::<_, String>(3)?), erstellt: None, bearbeitet: None, zurueck: None });
     alle.extend(m.db.alle("SELECT l.link, z.id, z.titel, (SELECT json_group_array(n.name ORDER BY n.name) FROM link_nutzer x JOIN nutzer n ON n.id = x.nutzer WHERE x.link = l.link AND n.status = 'aktiv')
         FROM link_zettel l JOIN lernzettel z ON z.id = l.zettel ORDER BY l.link DESC, z.titel", [], |r| breit(FreigabeWeg::Link, r))?);
     alle.extend(m.db.alle("SELECT z.id, z.id, z.titel, (SELECT json_group_array(name ORDER BY name) FROM nutzer WHERE status = 'aktiv' AND NOT admin) FROM lernzettel z WHERE z.freigegeben ORDER BY z.titel", [], |r| breit(FreigabeWeg::Alle, r))?);
     Ok(Json(alle))
 }
 
+/// Einzelne Teile für eine Gruppe. Es gilt für die Mitglieder, die sie jetzt hat.
 pub async fn freigabe_neu(State(m): State<Mitte>, _: Admin, Json(f): Json<NeueFreigabe>) -> Leer {
     let art = match f.art { Teil::Lesen => "lesen", Teil::Quiz => "quiz", Teil::Probe => "probe" };
     if (f.art == Teil::Probe) != f.probe.is_some() { return Err(Fehler::eingabe("Wähle genau eine Probearbeit.")); }
     let da = m.db.zahl("SELECT EXISTS (SELECT 1 FROM gruppen WHERE id = ?1) AND EXISTS (SELECT 1 FROM lernzettel WHERE id = ?2) AND (?3 IS NULL OR EXISTS (SELECT 1 FROM probearbeiten WHERE id = ?3 AND zettel = ?2 AND pfad IS NULL))", params![f.gruppe, f.zettel, f.probe])?;
     if da == 0 { return Err(Fehler::fehlt()); }
     // Schon freigegeben: nichts zu tun.
-    m.db.tu("INSERT OR IGNORE INTO freigaben (gruppe, art, zettel, probe, erstellt) VALUES (?, ?, ?, ?, ?)", params![f.gruppe, art, f.zettel, f.probe, jetzt()])?;
+    let am = jetzt();
+    let mut c = m.db.sperre();
+    let t = c.transaction()?;
+    if t.execute("INSERT OR IGNORE INTO freigaben (gruppe, ziel, art, zettel, probe, erstellt) SELECT id, name, ?, ?, ?, ? FROM gruppen WHERE id = ?", params![art, f.zettel, f.probe, am, f.gruppe])? > 0 {
+        let neu = t.last_insert_rowid();
+        if mitglieder_festhalten(&t, neu, f.gruppe, am)? == 0 { return Err(Fehler::eingabe("In dieser Gruppe ist noch niemand. Nimm zuerst Personen auf.")); }
+    }
+    t.commit()?;
     OK
 }
 

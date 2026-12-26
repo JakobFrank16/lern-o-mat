@@ -1,11 +1,11 @@
-//! Admin-Bereich: Anfragen, Gruppen, Freigaben, Links, Konten, KI und die Vorschau der Nutzeransicht. Nur für den Admin; der Server prüft das bei jeder Anfrage noch einmal.
+//! Admin-Bereich: Anfragen, Personengruppen, Freigaben, Links, Konten, KI und die Vorschau der Nutzeransicht. Nur für den Admin; der Server prüft das bei jeder Anfrage noch einmal.
 use crate::{konto::{Sicher, ZeigeLink}, netz::*};
 use gemeinsam::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
 
-const BEREICHE: [(&str, &str); 6] = [("anfragen", "Anfragen"), ("gruppen", "Gruppen"), ("freigaben", "Freigaben"), ("links", "Links"), ("ki", "KI"), ("vorschau", "Nutzeransicht testen")];
+const BEREICHE: [(&str, &str); 6] = [("anfragen", "Anfragen"), ("gruppen", "Personengruppen"), ("freigaben", "Freigaben"), ("links", "Links"), ("ki", "KI"), ("vorschau", "Nutzeransicht testen")];
 
 /// Schickt eine Änderung und lädt danach neu.
 fn tu<D: Serialize + 'static>(art: &'static str, pfad: String, daten: D, fehler: RwSignal<String>, danach: impl Fn() + 'static) {
@@ -42,7 +42,7 @@ fn Personen() -> impl IntoView {
         view! { <div class="eintrag">
             <p><strong>{k.name}</strong><br/><span class="leise">{format!("{} · {}", k.email, datum(k.seit))}</span></p>
             {(!k.nachricht.is_empty()).then(|| view! { <p class="box abschrift">{k.nachricht}</p> })}
-            {move || gruppen.wert.get().and_then(Result::ok).filter(|g| !g.is_empty()).map(|g| view! { <p>"In welche Gruppen?"</p>{wahl(g.into_iter().map(|g| (g.id, g.name)).collect(), auswahl)} })}
+            {move || gruppen.wert.get().and_then(Result::ok).filter(|g| !g.is_empty()).map(|g| view! { <p>"In welche Gruppen?"<br/><span class="leise">"Schon freigegebene Zettel kommen dadurch nicht von selbst dazu."</span></p>{wahl(g.into_iter().map(|g| (g.id, g.name)).collect(), auswahl)} })}
             <div class="leiste"><button class="klein" on:click=move |_| entscheide(true)>"Annehmen"</button><Sicher text="Ablehnen" frage="Wirklich? Die Anfrage wird gelöscht." tu=move |()| entscheide(false)/></div>
         </div> }
     };
@@ -84,12 +84,24 @@ fn Personen() -> impl IntoView {
 #[component]
 fn Gruppen() -> impl IntoView {
     let (gruppen, konten) = (lade::<Vec<Gruppe>>("/api/gruppen"), lade::<Vec<Konto>>("/api/konten"));
-    let (neu, fehler) = (RwSignal::new(String::new()), RwSignal::new(String::new()));
+    let (neu, dabei, fehler) = (RwSignal::new(String::new()), RwSignal::new(Vec::<i64>::new()), RwSignal::new(String::new()));
+    let personen = move || konten.wert.get().and_then(Result::ok).map(|k| k.into_iter().filter(|k| !k.admin && k.stand != KontoStand::Wartet).map(|k| (k.id, k.name)).collect::<Vec<_>>());
+    let anlegen = move |ev: web_sys::SubmitEvent| {
+        ev.prevent_default();
+        fehler.set(String::new());
+        spawn_local(async move {
+            let r = match sende::<i64>("POST", "/api/gruppen", &neu.get_untracked()).await { Ok(id) => sende::<()>("PUT", &format!("/api/gruppen/{id}/nutzer"), &dabei.get_untracked()).await, Err(e) => Err(e) };
+            match r { Ok(()) => { neu.set(String::new()); dabei.set(vec![]); } Err(e) => { let _ = fehler.try_set(e); } }
+            gruppen.neu();
+        });
+    };
     view! {
-        <form class="zettel" on:submit=move |ev| { ev.prevent_default(); tu("POST", "/api/gruppen".into(), neu.get_untracked(), fehler, move || { neu.set(String::new()); gruppen.neu(); }) }>
+        <p class="leise">"Mit Gruppen wählst du beim Freigeben mehrere Personen auf einmal aus. Eine Person darf in mehreren Gruppen sein. Ändert sich eine Gruppe, bleiben schon freigegebene Zettel, wie sie sind."</p>
+        <form class="zettel" on:submit=anlegen>
             <h2>"Neue Gruppe"</h2>
             <label for="gruppe">"Name"</label>
-            <input id="gruppe" required maxlength="60" placeholder="Klasse 10b" bind:value=neu/>
+            <input id="gruppe" required maxlength="60" placeholder="Team 1" bind:value=neu/>
+            {move || personen().filter(|p| !p.is_empty()).map(|p| view! { <details><summary>{move || match dabei.with(Vec::len) { 0 => "Personen auswählen".into(), 1 => "1 Person ausgewählt".to_string(), n => format!("{n} Personen ausgewählt") }}</summary>{wahl(p, dabei)}</details> })}
             <button>"Gruppe anlegen"</button>
             <p class="fehler" role="alert">{fehler}</p>
         </form>
@@ -99,17 +111,17 @@ fn Gruppen() -> impl IntoView {
             let zahl = g.nutzer.len();
             view! { <div class="zettel">
                 <h2>{g.name}</h2>
-                <p class="leise">{if zahl == 1 { "1 Mitglied".to_string() } else { format!("{zahl} Mitglieder") }}</p>
-                <details><summary>"Mitglieder ändern"</summary>
-                    {move || konten.wert.get().and_then(Result::ok).map(|k| { let k: Vec<_> = k.into_iter().filter(|k| !k.admin && k.stand != KontoStand::Wartet).map(|k| (k.id, k.name)).collect();
+                <p class="leise">{if zahl == 1 { "1 Person".to_string() } else { format!("{zahl} Personen") }}{let drin = g.nutzer; move || personen().map(|p| p.into_iter().filter(|p| drin.contains(&p.0)).map(|p| p.1).collect::<Vec<_>>().join(", ")).filter(|t| !t.is_empty()).map(|t| format!(": {t}"))}</p>
+                <details><summary>"Personen ändern"</summary>
+                    {move || personen().map(|k| {
                         if k.is_empty() { view! { <p class="leise">"Es gibt noch keine anderen Konten."</p> }.into_any() } else { wahl(k, mitglieder).into_any() } })}
                     <button class="alt klein" on:click=move |_| tu("PUT", format!("/api/gruppen/{id}/nutzer"), mitglieder.get_untracked(), fehler, move || { stand.set("Gespeichert ✓"); gruppen.neu(); })>"Speichern"</button>
                     <span class="leise" role="status">{stand}</span></details>
                 <details><summary>"Umbenennen oder löschen"</summary>
                     <input aria-label="Name der Gruppe" maxlength="60" bind:value=name/>
                     <button class="alt klein" on:click=move |_| tu("PUT", format!("/api/gruppen/{id}"), name.get_untracked(), fehler, move || gruppen.neu())>"Umbenennen"</button>
-                    <Sicher text="Gruppe löschen" frage="Wirklich? Auch ihre Freigaben enden." tu=move |()| tu("DELETE", format!("/api/gruppen/{id}"), (), fehler, move || gruppen.neu())/></details>
-                <a class="knopf alt" href="#/admin/freigaben">"Material freigeben"</a>
+                    <Sicher text="Gruppe löschen" frage="Wirklich? Freigegebene Zettel bleiben sichtbar." tu=move |()| tu("DELETE", format!("/api/gruppen/{id}"), (), fehler, move || gruppen.neu())/></details>
+                <a class="knopf alt" href="#/admin/freigaben">"Einzelne Teile freigeben"</a>
             </div> }
         }).collect_view())}
     }
@@ -124,6 +136,7 @@ fn Freigaben() -> impl IntoView {
     let (alle, gruppen, zettel) = (lade::<Vec<Freigabe>>("/api/freigaben"), lade::<Vec<Gruppe>>("/api/gruppen"), lade::<Vec<ZettelKurz>>("/api/zettel"));
     let (gruppe, welcher, fehler) = (RwSignal::new(None::<i64>), RwSignal::new(None::<i64>), RwSignal::new(String::new()));
     let ganz = RwSignal::new(None::<Zettel>);
+    let offen = RwSignal::new(None::<i64>);
     Effect::new(move |_| {
         let Some(z) = welcher.get() else { ganz.set(None); return };
         spawn_local(async move { match hole::<Zettel>(&format!("/api/zettel/{z}")).await { Ok(x) if welcher.try_get_untracked() == Some(Some(z)) => ganz.set(Some(x)), Ok(_) => {} Err(e) => { let _ = fehler.try_set(e); } } });
@@ -142,7 +155,7 @@ fn Freigaben() -> impl IntoView {
     let zurueck = move |f: &Freigabe| {
         let (id, z) = (f.id, f.zettel);
         let (art, pfad, daten) = match f.weg {
-            FreigabeWeg::Gruppe => ("DELETE", format!("/api/freigaben/{id}"), serde_json::Value::Null),
+            FreigabeWeg::Gruppe | FreigabeWeg::Personen => ("DELETE", format!("/api/freigaben/{id}"), serde_json::Value::Null),
             FreigabeWeg::Link => ("DELETE", format!("/api/einladungen/{id}/zettel/{z}"), serde_json::Value::Null),
             FreigabeWeg::Alle => ("PUT", format!("/api/zettel/{z}/freigabe"), serde_json::json!({"freigegeben": false})),
         };
@@ -151,11 +164,12 @@ fn Freigaben() -> impl IntoView {
     let waehle = |s: RwSignal<Option<i64>>| move |ev| s.set(event_target_value(&ev).parse().ok());
     view! {
         <div class="zettel">
-            <h2>"Material freigeben"</h2>
+            <h2>"Einzelne Teile freigeben"</h2>
+            <p class="leise">"Einen ganzen Zettel gibst du schneller unter „Zettel“ frei: länger gedrückt halten."</p>
             <label for="fgruppe">"Gruppe"</label>
             <select id="fgruppe" on:change=waehle(gruppe)><option value="">"Bitte wählen"</option>
                 {move || gruppen.wert.get().and_then(Result::ok).unwrap_or_default().into_iter().map(|g| view! { <option value=g.id.to_string()>{g.name}</option> }).collect_view()}</select>
-            {move || gruppen.wert.with(|g| matches!(g, Some(Ok(g)) if g.is_empty())).then(|| view! { <p class="leise">"Lege zuerst unter „Gruppen“ eine Gruppe an."</p> })}
+            {move || gruppen.wert.with(|g| matches!(g, Some(Ok(g)) if g.is_empty())).then(|| view! { <p class="leise">"Lege zuerst unter „Personengruppen“ eine Gruppe an."</p> })}
             <label for="fzettel">"Lernzettel"</label>
             <select id="fzettel" on:change=waehle(welcher)><option value="">"Bitte wählen"</option>
                 {move || zettel.wert.get().and_then(Result::ok).unwrap_or_default().into_iter().map(|z| view! { <option value=z.id.to_string()>{format!("{}: {}", z.fach, z.titel)}</option> }).collect_view()}</select>
@@ -164,20 +178,21 @@ fn Freigaben() -> impl IntoView {
                 {schalter(g, id, Teil::Lesen, None, "Lernzettel lesen".into())}
                 {(z.kurz.fragen > 0).then(|| schalter(g, id, Teil::Quiz, None, "Quiz und Karteikarten".into()))}
                 {z.probearbeiten.into_iter().map(|p| schalter(g, id, Teil::Probe, Some(p.id), format!("{}Probearbeit: {}", if p.schwer { "Schwere " } else { "" }, p.titel))).collect_view()}
-                <p class="leise">"Gilt sofort. Der Lernpfad braucht Lernzettel und Quiz."</p>
+                <p class="leise">"Gilt sofort, für die Personen, die jetzt in der Gruppe sind. Der Lernpfad braucht Lernzettel und Quiz."</p>
                 {z.kurz.freigegeben.then(|| view! { <p class="warnung">"Dieser Lernzettel ist für alle Konten freigegeben. Einzelne Schalter wirken erst, wenn du das unten zurücknimmst."</p> })}
             } })}
             <p class="fehler" role="alert">{fehler}</p>
         </div>
+        {move || offen.get().map(|id| view! { <crate::freigabe::FreigabeBlatt id zu=move |neu: bool| { offen.set(None); if neu { alle.neu() } }/> })}
         {alle.zeige(move |l| {
             let (jetzt, frueher): (Vec<_>, Vec<_>) = l.into_iter().partition(|f| f.zurueck.is_none());
             view! {
                 <div class="zettel"><h2>"Wer sieht was?"</h2>
                     {jetzt.is_empty().then(|| view! { <p class="leise">"Noch nichts freigegeben."</p> })}
                     {jetzt.into_iter().map(|f| { let weg = zurueck(&f); let n = f.personen.len(); view! { <div class="eintrag">
-                        <p><strong>{f.titel}</strong>" "<span class="schild">{teil_text(f.art)}</span><br/><span class="leise">{f.ziel}{f.erstellt.map(|e| format!(" · seit {}", datum(e)))}" · aktiv"</span></p>
+                        <p><strong>{f.titel}</strong>" "<span class="schild">{teil_text(f.art)}</span><br/><span class="leise">{f.ziel}{f.erstellt.map(|e| format!(" · seit {}", datum(e)))}{f.bearbeitet.map(|b| format!(" · bearbeitet am {}", datum(b)))}" · aktiv"</span></p>
                         <details><summary>{if n == 1 { "1 Person".to_string() } else { format!("{n} Personen") }}</summary><p>{if n == 0 { "Niemand".into() } else { f.personen.join(", ") }}</p></details>
-                        <Sicher text="Zurücknehmen" tu=weg/>
+                        <div class="leiste">{(f.weg == FreigabeWeg::Personen).then(|| { let z = f.zettel; view! { <button class="alt klein" on:click=move |_| offen.set(Some(z))>"Bearbeiten"</button> } })}<Sicher text="Zurücknehmen" tu=weg/></div>
                     </div> } }).collect_view()}</div>
                 {(!frueher.is_empty()).then(|| view! { <div class="zettel"><details><summary>"Zurückgenommen"</summary>
                     {frueher.into_iter().map(|f| view! { <p class="leise">{format!("{} ({}) für {}: {} bis {}", f.titel, teil_text(f.art), f.ziel, f.erstellt.map(datum).unwrap_or_default(), f.zurueck.map(datum).unwrap_or_default())}</p> }).collect_view()}</details></div> })}

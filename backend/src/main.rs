@@ -7,6 +7,7 @@ mod bearbeiten;
 mod chat;
 mod db;
 mod export;
+mod freigabe;
 mod internet;
 mod ki;
 mod lernen;
@@ -178,7 +179,7 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/kapitel/{id}/versionen/{version}", post(bearbeiten::zurueckholen))
         .route("/api/hilfe/{id}/{frage}", get(bearbeiten::hilfe))
         .route("/api/zettel/{id}/titel", put(api::umbenennen))
-        .route("/api/zettel/{id}/freigabe", put(api::freigeben))
+        .route("/api/zettel/{id}/freigabe", get(freigabe::zeige).put(api::freigeben).post(freigabe::setze).delete(freigabe::beende))
         .route("/api/zettel/{id}/export", get(api::export))
         .route("/api/zettel/{id}/quiz", post(api::quiz))
         .route("/api/zettel/{id}/grafiken", post(api::grafiken_neu))

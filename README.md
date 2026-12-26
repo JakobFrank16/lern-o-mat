@@ -27,7 +27,7 @@ Ohne KI läuft alles außer Erstellen, Chat und Rückmeldung zur Probearbeit. Au
 Nötig: Rust mit Ziel `wasm32-unknown-unknown`, `trunk`, ein C-Compiler.
 
 - `gemeinsam/`: Datentypen, Regeln (Noten, Lernpfad) und Grafiken als SVG, die Server und Browser teilen
-- `backend/`: axum und SQLite; `anbieter.rs` Anbindung an KI-Rechner, Cloudflare und Mistral, `ki.rs` Aufträge, `chat.rs` Chat, `vorschau.rs` getrennte Vorschau der Nutzeransicht und Gestaltung, `verwaltung.rs` Anfragen, Gruppen und Freigaben, `bearbeiten.rs` Ändern von Hand, `quellen.rs` Bildungsplan und Fachseiten, `internet.rs` Wikipedia als Notbehelf, `post.rs` E-Mails, `pruefung.rs` Wörterbuch- und Formelprüfung, `fachbegriffe.txt` Fachwörter je Fach
+- `backend/`: axum und SQLite; `anbieter.rs` Anbindung an KI-Rechner, Cloudflare und Mistral, `ki.rs` Aufträge, `chat.rs` Chat, `freigabe.rs` Freigaben an Personen und Gruppen, `vorschau.rs` getrennte Vorschau der Nutzeransicht und Gestaltung, `verwaltung.rs` Anfragen, Gruppen und Freigaben, `bearbeiten.rs` Ändern von Hand, `quellen.rs` Bildungsplan und Fachseiten, `internet.rs` Wikipedia als Notbehelf, `post.rs` E-Mails, `pruefung.rs` Wörterbuch- und Formelprüfung, `fachbegriffe.txt` Fachwörter je Fach
 - `frontend/`: Leptos, läuft als WebAssembly im Browser
 - `ki/`: startet den ai-connector lokal
 - `handschrift-test/`: Versuche, mit denen Modell und Prüfung ausgewählt wurden

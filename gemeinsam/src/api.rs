@@ -76,7 +76,14 @@ pub struct NeueFreigabe { pub gruppe: i64, pub zettel: i64, pub art: Teil, #[ser
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum FreigabeWeg { Gruppe, Link, Alle }
+pub enum FreigabeWeg {
+    /// Einzelne Teile für eine Gruppe.
+    Gruppe,
+    /// Der ganze Lernzettel für ausgewählte Personen.
+    Personen,
+    Link,
+    Alle,
+}
 
 /// Zeile der Freigabeverwaltung. `id` ist je nach `weg` die Freigabe, der Link oder der Lernzettel.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -94,9 +101,56 @@ pub struct Freigabe {
     /// Wer darüber Zugriff hat.
     pub personen: Vec<String>,
     pub erstellt: Option<i64>,
+    pub bearbeitet: Option<i64>,
     /// None, solange sie gilt.
     pub zurueck: Option<i64>,
 }
+
+/// Kurzer Status eines Lernzettels für den Admin.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FreigabeStand {
+    pub alle: bool,
+    /// Ein Einladungslink enthält den Zettel.
+    pub link: bool,
+    pub personen: u32,
+    /// Größer als 0 nur, wenn alle Personen über Gruppen ausgewählt wurden.
+    pub gruppen: u32,
+}
+impl FreigabeStand {
+    pub fn frei(self) -> bool { self.alle || self.link || self.personen > 0 }
+    pub fn text(self) -> String {
+        match self {
+            Self { alle: true, .. } => "Freigegeben für alle".into(),
+            Self { gruppen: 1, personen: 1.., .. } => "Freigegeben für 1 Gruppe".into(),
+            Self { gruppen: n @ 2.., personen: 1.., .. } => format!("Freigegeben für {n} Gruppen"),
+            Self { personen: 1, .. } => "Freigegeben für 1 Person".into(),
+            Self { personen: n @ 2.., .. } => format!("Freigegeben für {n} Personen"),
+            Self { link: true, .. } => "Freigegeben".into(),
+            _ => "Noch nicht freigegeben".into(),
+        }
+    }
+}
+
+/// Wer einen Lernzettel sieht und warum.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Empfaenger {
+    pub id: i64,
+    pub name: String,
+    pub seit: Option<i64>,
+    pub einzeln: bool,
+    /// Gruppen, über die die Person ausgewählt wurde, auch wenn sie nicht mehr darin ist.
+    pub gruppen: Vec<String>,
+    pub link: Option<i64>,
+    /// Leer: alles. Sonst nur diese Teile.
+    pub teile: Vec<Teil>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ZettelFreigabe { pub titel: String, pub stand: FreigabeStand, pub alle: bool, pub links: Vec<i64>, pub erstellt: Option<i64>, pub bearbeitet: Option<i64>, pub empfaenger: Vec<Empfaenger> }
+
+/// Die geprüfte Auswahl. Es gilt `personen`; `einzeln` und `gruppen` sagen nur, woher sie kommen.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FreigabeWahl { pub personen: Vec<i64>, #[serde(default)] pub einzeln: Vec<i64>, #[serde(default)] pub gruppen: Vec<i64> }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -281,6 +335,9 @@ pub struct ZettelKurz {
     /// 0, wenn das Quiz nicht freigegeben ist.
     pub fragen: u32,
     pub erstellt: i64,
+    /// Nur für den Admin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freigabe: Option<FreigabeStand>,
     /// Was die Person davon sehen darf.
     pub lesen: bool,
     pub quiz: bool,

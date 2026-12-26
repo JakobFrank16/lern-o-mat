@@ -294,17 +294,18 @@ pub async fn ki_hinweis(State(m): State<Mitte>, n: Nutzer) -> Json<KiHinweis> { 
 
 // ── Zettel ────────────────────────────────────────────────────────────────
 
-/// `z` ist der Lernzettel, `?1` die Person. Alles daran sehen der Admin, bei „für alle“ jeder, und wer einen Link dafür benutzt hat.
-macro_rules! voll { () => { "z.freigegeben OR EXISTS (SELECT 1 FROM nutzer a WHERE a.id = ?1 AND a.admin) OR EXISTS (SELECT 1 FROM link_nutzer n JOIN link_zettel l ON l.link = n.link WHERE n.nutzer = ?1 AND l.zettel = z.id)" } }
-/// Gruppen bekommen einzelne Teile. Zurückgenommenes gilt ab der nächsten Anfrage nicht mehr.
-macro_rules! gruppe { () => { "EXISTS (SELECT 1 FROM freigaben f JOIN gruppen_nutzer g ON g.gruppe = f.gruppe WHERE g.nutzer = ?1 AND f.zettel = z.id AND f.zurueck IS NULL" } }
+/// `z` ist der Lernzettel, `?1` die Person. Alles daran sehen der Admin, bei „für alle“ jeder, wer einen Link dafür benutzt hat und wem der ganze Zettel freigegeben ist.
+macro_rules! voll { () => { "z.freigegeben OR EXISTS (SELECT 1 FROM nutzer a WHERE a.id = ?1 AND a.admin) OR EXISTS (SELECT 1 FROM link_nutzer n JOIN link_zettel l ON l.link = n.link WHERE n.nutzer = ?1 AND l.zettel = z.id)
+    OR EXISTS (SELECT 1 FROM freigaben f JOIN freigabe_nutzer e ON e.freigabe = f.id WHERE e.nutzer = ?1 AND f.zettel = z.id AND f.zurueck IS NULL AND f.art = 'alles')" } }
+/// Einzelne Teile. Es zählen die festgehaltenen Empfänger, nicht wer gerade in der Gruppe ist. Zurückgenommenes gilt ab der nächsten Anfrage nicht mehr.
+macro_rules! einzeln { () => { "EXISTS (SELECT 1 FROM freigaben f JOIN freigabe_nutzer e ON e.freigabe = f.id WHERE e.nutzer = ?1 AND f.zettel = z.id AND f.zurueck IS NULL" } }
 const VOLL: &str = concat!("(", voll!(), ")");
 /// Mindestens ein Teil ist sichtbar.
-const SICHTBAR: &str = concat!("(", voll!(), " OR ", gruppe!(), "))");
-const LESEN: &str = concat!("(", voll!(), " OR ", gruppe!(), " AND f.art = 'lesen'))");
-const QUIZ: &str = concat!("(", voll!(), " OR ", gruppe!(), " AND f.art = 'quiz'))");
+const SICHTBAR: &str = concat!("(", voll!(), " OR ", einzeln!(), "))");
+const LESEN: &str = concat!("(", voll!(), " OR ", einzeln!(), " AND f.art = 'lesen'))");
+const QUIZ: &str = concat!("(", voll!(), " OR ", einzeln!(), " AND f.art = 'quiz'))");
 /// Darf die Person die Probearbeit mit diesem Kürzel in der Abfrage sehen?
-fn probe_sichtbar(p: &str) -> String { format!("({VOLL} OR {} AND f.art = 'probe' AND f.probe = {p}.id))", gruppe!()) }
+fn probe_sichtbar(p: &str) -> String { format!("({VOLL} OR {} AND f.art = 'probe' AND f.probe = {p}.id))", einzeln!()) }
 /// Dasselbe auch für die zusammengesetzte Arbeit (`p`) eines Lernpfads: Dafür müssen alle ihre Quellen sichtbar sein. Ältere kennen nur den Pfad.
 fn arbeit_sichtbar() -> String {
     format!("CASE WHEN p.pfad IS NULL THEN {} WHEN p.quellen = '[]' THEN NOT EXISTS (SELECT 1 FROM pfade x, json_each(x.zettel) j JOIN zettel k ON k.id = j.value JOIN lernzettel z ON z.id = k.ganz WHERE x.id = p.pfad AND NOT {VOLL})
@@ -317,7 +318,7 @@ fn kurz() -> String {
 }
 fn kurz_aus(r: &Row) -> rusqlite::Result<ZettelKurz> {
     let quiz: bool = r.get(9)?;
-    Ok(ZettelKurz { id: r.get(0)?, titel: r.get(1)?, fach: r.get(2)?, klasse: r.get(3)?, freigegeben: r.get(4)?, erstellt: r.get(5)?, kapitel: aus_json(&r.get::<_, String>(6)?), fragen: if quiz { r.get(7)? } else { 0 }, lesen: r.get(8)?, quiz })
+    Ok(ZettelKurz { id: r.get(0)?, titel: r.get(1)?, fach: r.get(2)?, klasse: r.get(3)?, freigegeben: r.get(4)?, erstellt: r.get(5)?, kapitel: aus_json(&r.get::<_, String>(6)?), fragen: if quiz { r.get(7)? } else { 0 }, freigabe: None, lesen: r.get(8)?, quiz })
 }
 
 /// Der Lernzettel, wenn die Person wenigstens einen Teil davon sehen darf.
@@ -350,7 +351,11 @@ pub fn sichtbare_proben(m: &Mitte, nutzer: i64) -> R<u32> {
     Ok(m.db.zahl(&format!("SELECT count(*) FROM probearbeiten p JOIN lernzettel z ON z.id = p.zettel WHERE p.pfad IS NULL AND p.gesamt AND {}", probe_sichtbar("p")), [nutzer])? as u32)
 }
 
-pub async fn zettel_liste(State(m): State<Mitte>, n: Nutzer) -> R<Json<Vec<ZettelKurz>>> { Ok(Json(sichtbare(&m, &n)?)) }
+pub async fn zettel_liste(State(m): State<Mitte>, n: Nutzer) -> R<Json<Vec<ZettelKurz>>> {
+    let mut l = sichtbare(&m, &n)?;
+    if n.0.admin { let mut s = crate::freigabe::staende(&m)?; for z in &mut l { z.freigabe = Some(s.remove(&z.id).unwrap_or_default()); } }
+    Ok(Json(l))
+}
 
 fn karten(m: &Mitte, nutzer: i64) -> R<BTreeMap<FrageRef, Kartenstand>> {
     Ok(m.db.alle("SELECT zettel, frage, fach, zuletzt FROM karten WHERE nutzer = ?", [nutzer], |r| {

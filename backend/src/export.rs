@@ -59,7 +59,7 @@ mod tests {
     use super::*;
     #[test]
     fn maskiert_html() {
-        let z = ZettelKurz { id: 1, titel: "<script>x</script>".into(), fach: "A&B".into(), klasse: 10, freigegeben: false, kapitel: vec![], fragen: 0, erstellt: 0, lesen: true, quiz: true };
+        let z = ZettelKurz { id: 1, titel: "<script>x</script>".into(), fach: "A&B".into(), klasse: 10, freigegeben: false, kapitel: vec![], fragen: 0, erstellt: 0, freigabe: None, lesen: true, quiz: true };
         let g = Grafik { typ: GrafikTyp::Ablauf, punkte: vec!["<svg onload=x>".into(), "b".into()], ..Default::default() };
         let i = Inhalt { ueberblick: "<img src=x>".into(), erklaerschritte: vec!["s".into()], abbildungen: vec![Abbildung { schritt: 0, grafik: g }], beispiele: vec![Beispiel { schritt: 0, text: "<b>".into() }], ..Default::default() };
         let h = html(&z, &[Kapitel { id: 1, thema: "T".into(), aus_aufschrieben: false, inhalt: i.clone() }]);

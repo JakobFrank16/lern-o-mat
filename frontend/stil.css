@@ -206,6 +206,11 @@ details.zettel>summary{font-size:1.1rem}.quellen li{margin:8px 0;overflow-wrap:a
 .mehrere{margin:18px 0 10px}details.mehr{border:0;padding:0;margin:8px 0;border-radius:var(--r-in);background:var(--paper)}
 .mehr>summary{display:flex;align-items:center;gap:10px;min-height:var(--taste);padding:8px 14px;list-style:none;border-radius:var(--r-in)}.mehr>summary::-webkit-details-marker{display:none}.mehr>summary .symbol{color:var(--blue)}.mehr>div{padding:0 16px 14px}
 .willkommen{font-size:1.1rem;font-weight:600;white-space:pre-wrap}.ki-dazu{margin-bottom:12px}
+/* ── Freigabe ── */
+.druck{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:pan-y}.zeile .schild{display:inline-block;margin-top:6px;white-space:normal}
+.freigabe{background:var(--karte)}.freigabe .blatt-innen{padding-bottom:0}.freigabe .blatt-innen::after{content:"";display:block;height:22px}.freigabe .blatt-kopf{padding-top:18px;gap:12px}.freigabe .blatt-kopf h2{overflow-wrap:anywhere;hyphens:auto}
+.empfaenger{list-style:none;margin:0;padding:0}.empfaenger li{display:flex;flex-direction:column;border-top:1px solid var(--line);padding:9px 0}.empfaenger li:first-child{border-top:0}
+.freigabe .abschluss{margin:12px -22px -22px;padding:10px 22px}.freigabe .abschluss .breit{flex:1}
 /* ── Vorschau der Nutzeransicht im Admin-Bereich ── */
 button.person{margin:0;border-radius:0;background:none;color:inherit;font-weight:400;text-align:left;padding:12px 2px}button.person:active{scale:1}
 .studio{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;background:var(--grund);color:var(--ink)}.studio[open]{display:flex;flex-direction:column}

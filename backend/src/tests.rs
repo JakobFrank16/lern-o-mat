@@ -590,8 +590,12 @@ async fn gruppen_sehen_nur_ihre_teile() {
     assert_eq!(a.ruf("GET", &format!("/api/pfade/{id}"), &eins, json!(null)).await.1["stationen"], json!([]));
     assert_eq!(a.ruf("GET", &zettel, &eins, json!(null)).await.1["kapitel"][0]["inhalt"]["ueberblick"], json!(""));
     assert!(a.ruf("GET", "/api/freigaben", &admin, json!(null)).await.1.as_array().unwrap().iter().any(|f| f["id"] == json!(lesen) && f["zurueck"].is_i64()));
-    // Aus der Gruppe genommen: nichts mehr da.
+    // Die Freigabe bleibt fest, auch wenn die Gruppe sich ändert oder verschwindet. Erst Zurücknehmen beendet sie.
     a.ruf("PUT", &format!("/api/gruppen/{g2}/nutzer"), &admin, json!([])).await;
+    a.ruf("DELETE", &format!("/api/gruppen/{g2}"), &admin, json!(null)).await;
+    assert_eq!(a.ruf("GET", &zettel, &zwei, json!(null)).await.0, 200);
+    let f = a.m.db.zahl("SELECT id FROM freigaben WHERE gruppe IS NULL AND zurueck IS NULL", []).unwrap();
+    assert_eq!(a.ruf("DELETE", &format!("/api/freigaben/{f}"), &admin, json!(null)).await.0, 204);
     assert_eq!(a.ruf("GET", &zettel, &zwei, json!(null)).await.0, 404);
 }
 
@@ -608,6 +612,7 @@ async fn neue_verwaltung_darf_nur_der_admin() {
     let vorhaben = json!({"fach": "Deutsch", "klasse": 10, "werk": "", "umfang": "mittel", "themen": ["X"], "automatisch": true, "seiten": [], "internet": true});
     for (art, w, d) in [("GET", "/api/gruppen".to_string(), json!(null)), ("POST", "/api/gruppen".into(), json!("X")), ("PUT", format!("/api/gruppen/{g}"), json!("X")), ("DELETE", format!("/api/gruppen/{g}"), json!(null)),
         ("PUT", format!("/api/gruppen/{g}/nutzer"), json!([id])), ("GET", "/api/freigaben".into(), json!(null)), ("POST", "/api/freigaben".into(), frei), ("DELETE", "/api/freigaben/1".into(), json!(null)), ("DELETE", format!("/api/einladungen/1/zettel/{z}"), json!(null)),
+        ("GET", format!("/api/zettel/{z}/freigabe"), json!(null)), ("POST", format!("/api/zettel/{z}/freigabe"), json!({"personen": [id]})), ("DELETE", format!("/api/zettel/{z}/freigabe"), json!(null)),
         ("PUT", format!("/api/kapitel/{k}"), kapitel), ("GET", format!("/api/kapitel/{k}/versionen"), json!(null)), ("POST", format!("/api/kapitel/{k}/versionen/1"), json!(null)),
         ("GET", format!("/api/probearbeiten/{p}"), json!(null)), ("PUT", format!("/api/probearbeiten/{p}"), json!({"titel": "x", "aufgaben": []})), ("DELETE", format!("/api/probearbeiten/{p}"), json!(null)),
         ("POST", format!("/api/zettel/{z}/probearbeit"), json!(null)), ("POST", format!("/api/zettel/{z}/grafiken"), json!(null)), ("POST", "/api/vorhaben".into(), vorhaben), ("GET", "/api/ki".into(), json!(null))] {
@@ -1283,4 +1288,107 @@ async fn gestaltung_gilt_fuer_alle_und_aendert_nur_das_aussehen() {
     let (_, v) = a.ruf("POST", "/api/vorschau", &admin, json!(0)).await;
     assert_eq!(a.ruf("GET", &format!("/vorschau/{}/api/gestaltung", v["nr"].as_str().unwrap()), &admin, json!(null)).await.1, g);
     assert_eq!(alles(&a.m.db, &["gestaltung"]), vorher);
+}
+
+#[tokio::test]
+async fn freigabe_gilt_fest_fuer_die_ausgewaehlten() {
+    let a = App::neu();
+    let (admin, kim, z, p) = a.klasse().await;
+    let (alex, id_alex, g1) = a.mitglied(&admin, "Alex").await;
+    let (luca, id_luca, g2) = a.mitglied(&admin, "Luca").await;
+    let (noa, id_noa, _) = a.mitglied(&admin, "Noa").await;
+    // Alex ist in beiden Gruppen.
+    assert_eq!(a.ruf("PUT", &format!("/api/gruppen/{g2}/nutzer"), &admin, json!([id_alex, id_luca])).await.0, 204);
+    let (zettel, w) = (format!("/api/zettel/{z}"), format!("/api/zettel/{z}/freigabe"));
+    let karte = json!({"frage": {"zettel": z + 100, "frage": 0}, "richtig": true});
+    // Jeder Weg zum Zettel, nicht nur die Liste.
+    let sieht = async |s: &str| {
+        let mut l = vec![!a.ruf("GET", "/api/zettel", s, json!(null)).await.1.as_array().unwrap().is_empty()];
+        for (art, w, d) in [("GET", zettel.clone(), json!(null)), ("GET", format!("{zettel}/export"), json!(null)), ("POST", "/api/antwort".into(), karte.clone()), ("GET", format!("/api/lernen/{z}"), json!(null)),
+            ("POST", format!("/api/probearbeiten/{p}/start"), json!(null)), ("POST", "/api/chats".into(), json!({"zettel": z}))] { l.push(a.ruf(art, &w, s, d).await.0 < 300); }
+        assert!(l.iter().all(|x| *x == l[0]), "uneinheitlich: {l:?}");
+        l[0]
+    };
+    let stand = async || a.ruf("GET", "/api/zettel", &admin, json!(null)).await.1[0]["freigabe"].clone();
+    assert_eq!(stand().await, json!({"alle": false, "link": false, "personen": 0, "gruppen": 0}));
+
+    // Ungültiges ändert nichts.
+    let wartet = a.m.db.neu("INSERT INTO nutzer (name, passwort, admin, seit, status) VALUES ('Wartet', '', 0, 1, 'wartet')", []).unwrap();
+    let chef = a.m.db.zahl("SELECT id FROM nutzer WHERE admin", []).unwrap();
+    for l in [json!([]), json!([999]), json!([chef]), json!([id_alex, wartet])] { assert_eq!(a.ruf("POST", &w, &admin, json!({"personen": l})).await.0, 400, "{l}"); }
+    assert_eq!(a.ruf("POST", "/api/zettel/999/freigabe", &admin, json!({"personen": [id_alex]})).await.0, 404);
+    assert!(!sieht(&alex).await);
+
+    // Zwei Gruppen, Alex doppelt und dazu einzeln: ein Eintrag.
+    assert_eq!(a.ruf("POST", &w, &admin, json!({"personen": [id_alex, id_luca, id_alex], "gruppen": [g1, g2]})).await.0, 204);
+    assert_eq!(a.m.db.zahl("SELECT count(*) FROM freigabe_nutzer", []).unwrap(), 2);
+    assert_eq!(stand().await, json!({"alle": false, "link": false, "personen": 2, "gruppen": 2}));
+    let f = a.ruf("GET", &w, &admin, json!(null)).await.1;
+    assert_eq!((&f["empfaenger"][0]["name"], &f["empfaenger"][0]["gruppen"], &f["empfaenger"][0]["teile"], &f["bearbeitet"]), (&json!("Alex"), &json!(["Gruppe Alex", "Gruppe Luca"]), &json!([]), &json!(null)));
+    assert!(sieht(&alex).await && sieht(&luca).await && !sieht(&noa).await && !sieht(&kim).await);
+    assert!(a.ruf("GET", "/api/zettel", &alex, json!(null)).await.1[0].get("freigabe").is_none(), "Mitschüler erfahren nicht, wer ihn noch hat");
+
+    // Regel: Neue Mitglieder sehen Altes nicht, entfernte behalten es, auch ohne die Gruppe.
+    a.ruf("PUT", &format!("/api/gruppen/{g2}/nutzer"), &admin, json!([id_noa])).await;
+    assert!(sieht(&luca).await && !sieht(&noa).await);
+    a.ruf("DELETE", &format!("/api/gruppen/{g2}"), &admin, json!(null)).await;
+    assert!(sieht(&luca).await && !sieht(&noa).await);
+    assert_eq!(a.ruf("GET", &w, &admin, json!(null)).await.1["empfaenger"][1]["gruppen"], json!(["Gruppe Luca"]));
+
+    // Bearbeiten: Noa dazu, Luca weg, Alex bleibt mit Herkunft.
+    assert_eq!(a.ruf("POST", &w, &admin, json!({"personen": [id_alex, id_noa], "einzeln": [id_noa]})).await.0, 204);
+    let f = a.ruf("GET", &w, &admin, json!(null)).await.1;
+    assert!(f["bearbeitet"].is_i64() && f["empfaenger"][0]["gruppen"] == json!(["Gruppe Alex", "Gruppe Luca"]) && f["empfaenger"][1]["einzeln"] == json!(true));
+    assert!(sieht(&alex).await && !sieht(&luca).await && sieht(&noa).await);
+    assert_eq!((stand().await["personen"].clone(), stand().await["gruppen"].clone()), (json!(2), json!(0)));
+
+    // Zurücknehmen und erneut freigeben. Der Lernstand bleibt.
+    let vorher = a.m.db.zahl("SELECT count(*) FROM karten", []).unwrap();
+    assert_eq!(a.ruf("DELETE", &w, &admin, json!(null)).await.0, 204);
+    assert!(!sieht(&alex).await && !sieht(&noa).await);
+    assert_eq!(stand().await["personen"], json!(0));
+    assert_eq!((a.m.db.zahl("SELECT count(*) FROM karten", []).unwrap(), a.m.db.zahl("SELECT count(*) FROM lernzettel", []).unwrap()), (vorher, 1));
+    assert_eq!(a.ruf("POST", &w, &admin, json!({"personen": [id_luca]})).await.0, 204);
+    assert!(sieht(&luca).await && !sieht(&alex).await);
+    assert_eq!(a.ruf("GET", &w, &admin, json!(null)).await.1["bearbeitet"], json!(null), "eine neue Freigabe");
+
+    // „Für alle“, Link und einzelne Teile enden, sobald genaue Personen gewählt sind.
+    a.ruf("DELETE", &w, &admin, json!(null)).await;
+    a.ruf("PUT", &w, &admin, json!({"freigegeben": true})).await;
+    let link = a.m.db.zahl("SELECT link FROM link_nutzer", []).unwrap();
+    a.ruf("PUT", &format!("/api/einladungen/{link}"), &admin, json!([z])).await;
+    a.gib(&admin, g1, z, "quiz", None).await;
+    let f = a.ruf("GET", &w, &admin, json!(null)).await.1;
+    assert_eq!((f["empfaenger"].as_array().unwrap().len(), &f["links"], &f["alle"]), (4, &json!([link]), &json!(true)));
+    assert!(sieht(&kim).await);
+    assert_eq!(a.ruf("POST", &w, &admin, json!({"personen": [id_noa], "einzeln": [id_noa]})).await.0, 204);
+    assert!(sieht(&noa).await && !sieht(&kim).await && !sieht(&alex).await && !sieht(&luca).await);
+    // Gelöschtes Konto: fällt aus der Liste.
+    assert_eq!(a.ruf("DELETE", &format!("/api/konten/{id_noa}"), &admin, json!(null)).await.0, 204);
+    assert_eq!(stand().await["personen"], json!(0));
+}
+
+#[tokio::test]
+async fn teile_werden_beim_bearbeiten_zur_ganzen_freigabe() {
+    let a = App::neu();
+    let (admin, _, z, _) = a.klasse().await;
+    let (alex, id, g) = a.mitglied(&admin, "Alex").await;
+    let (_, luca, _) = a.mitglied(&admin, "Luca").await;
+    let w = format!("/api/zettel/{z}/freigabe");
+    a.gib(&admin, g, z, "lesen", None).await;
+    assert_eq!(a.ruf("GET", &w, &admin, json!(null)).await.1["empfaenger"][0]["teile"], json!(["lesen"]));
+    // Wer später in die Gruppe kommt, sieht auch einzelne Teile nicht.
+    a.ruf("PUT", &format!("/api/gruppen/{g}/nutzer"), &admin, json!([id, luca])).await;
+    assert_eq!(a.ruf("GET", &w, &admin, json!(null)).await.1["empfaenger"].as_array().unwrap().len(), 1);
+    a.m.db.tu("UPDATE freigaben SET erstellt = 100", []).unwrap();
+    a.m.db.tu("UPDATE freigabe_nutzer SET seit = 100", []).unwrap();
+    assert_eq!(a.ruf("POST", &w, &admin, json!({"personen": [id]})).await.0, 204);
+    let f = a.ruf("GET", &w, &admin, json!(null)).await.1;
+    assert_eq!((&f["erstellt"], f["bearbeitet"].is_i64(), &f["empfaenger"][0]["gruppen"], &f["empfaenger"][0]["seit"], &f["empfaenger"][0]["teile"]), (&json!(100), true, &json!(["Gruppe Alex"]), &json!(100), &json!([])));
+    assert_eq!(a.ruf("GET", &format!("/api/zettel/{z}"), &alex, json!(null)).await.1["kurz"]["quiz"], json!(true));
+    let l = a.ruf("GET", "/api/freigaben", &admin, json!(null)).await.1;
+    assert_eq!((&l[0]["weg"], &l[0]["ziel"], &l[0]["art"]), (&json!("personen"), &json!("Ausgewählt über Gruppe Alex"), &json!(null)));
+    // Eine leere Gruppe lässt sich nicht freigeben.
+    let (_, leer) = a.ruf("POST", "/api/gruppen", &admin, json!("Leer")).await;
+    assert_eq!(a.ruf("POST", "/api/freigaben", &admin, json!({"gruppe": leer, "zettel": z, "art": "quiz"})).await.0, 400);
 }

@@ -57,8 +57,9 @@ fn fuelle(m: &Mitte, neu: &Db, nutzer: i64) -> R<()> {
     k("hilfen", "SELECT h.* FROM hilfen h JOIN zettel z ON z.id = h.kapitel WHERE z.ganz IN (SELECT value FROM json_each(?2)) AND ?1 >= 0 AND ?3")?;
     // Arbeiten eines Lernpfads gehören einer Person.
     k("probearbeiten", "SELECT id, zettel, titel, schwer, minuten, aufgaben, gesamt FROM probearbeiten WHERE pfad IS NULL AND zettel IN (SELECT value FROM json_each(?2)) AND ?1 >= 0 AND ?3")?;
-    k("freigaben", "SELECT id, gruppe, art, zettel, probe, erstellt FROM freigaben WHERE zurueck IS NULL AND gruppe IN (SELECT gruppe FROM gruppen_nutzer WHERE nutzer = ?1) AND zettel IN (SELECT value FROM json_each(?2))
-        AND (probe IS NULL OR probe IN (SELECT id FROM probearbeiten WHERE pfad IS NULL)) AND ?3")?;
+    let gilt = "f.zurueck IS NULL AND x.nutzer = ?1 AND f.zettel IN (SELECT value FROM json_each(?2)) AND (f.probe IS NULL OR f.probe IN (SELECT id FROM probearbeiten WHERE pfad IS NULL)) AND ?3";
+    k("freigaben", &format!("SELECT f.id, '' AS ziel, f.art, f.zettel, f.probe, f.erstellt FROM freigaben f JOIN freigabe_nutzer x ON x.freigabe = f.id WHERE {gilt}"))?;
+    k("freigabe_nutzer", &format!("SELECT x.freigabe, ?3 AS nutzer, 0 AS einzeln, x.seit FROM freigaben f JOIN freigabe_nutzer x ON x.freigabe = f.id WHERE {gilt}"))?;
     // Links ohne ihr Geheimnis: Mit der Kopie lässt sich keiner einlösen.
     k("links", "SELECT id, 'vorschau-' || id AS hash, 'einladung' AS art, 0 AS bis, 1 AS hoechstens, 1 AS gesperrt FROM links WHERE id IN (SELECT link FROM link_nutzer WHERE nutzer = ?1) AND ?2 != '' AND ?3")?;
     k("link_nutzer", "SELECT link, ?3 AS nutzer FROM link_nutzer WHERE nutzer = ?1 AND ?2 != ''")?;
