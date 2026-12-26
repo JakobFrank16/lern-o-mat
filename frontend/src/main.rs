@@ -6,6 +6,7 @@ mod bearbeiten;
 mod bild;
 mod chat;
 mod erstellen;
+mod figur;
 mod freigabe;
 mod gestaltung;
 mod glas;
@@ -14,6 +15,7 @@ mod lernen;
 mod lesen;
 mod netz;
 mod pfad;
+mod plan;
 mod probe;
 mod vorschau;
 mod zettel;
@@ -96,7 +98,7 @@ fn App() -> impl IntoView {
             ("probe", _) => view! { <probe::Seite id/> }.into_any(),
             ("chat", _) if id > 0 => view! { <chat::Seite id/> }.into_any(),
             ("chat", _) => view! { <chat::Liste/> }.into_any(),
-            ("neuer-pfad", _) => view! { <pfad::Neu admin/> }.into_any(),
+            ("neuer-pfad", _) => view! { <plan::Neu/> }.into_any(),
             ("pfad", _) => view! { <pfad::Seite id/> }.into_any(),
             ("neu", true) => view! { <erstellen::Neu von=id/> }.into_any(),
             ("anfragen", true) => view! { <admin::Seite bereich="wuensche".to_string()/> }.into_any(),

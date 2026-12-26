@@ -216,8 +216,23 @@ async fn fotos_werden_geprueft_und_mit_dem_auftrag_geloescht() {
     assert_eq!(std::fs::read_dir(a.m.fotos()).unwrap().count(), 0);
 }
 
+/// Beantwortet alle Fragen einer Station richtig und schließt sie ab. `falsch`: so viele waren erst falsch.
+async fn mache_station(a: &App, wer: &str, w: &str, s: &Value, falsch: usize) -> (u16, Value) {
+    let fragen: Vec<Value> = ["fragen", "auffrischen"].iter().flat_map(|t| s[*t].as_array().unwrap().clone()).collect();
+    for (i, f) in fragen.iter().enumerate() {
+        if i < falsch { assert_eq!(a.ruf("POST", "/api/antwort", wer, json!({"frage": f, "richtig": false})).await.0, 204); }
+        assert_eq!(a.ruf("POST", "/api/antwort", wer, json!({"frage": f, "richtig": true})).await.0, 204);
+    }
+    a.ruf("POST", &format!("{w}/station"), wer, json!({"einheit": s["einheit"], "art": s["art"], "richtig": fragen.len() - falsch, "gesamt": fragen.len()})).await
+}
+/// „1 lesen dran“ und so weiter, der Reihe nach.
+fn weg(p: &Value) -> Vec<String> {
+    p["einheiten"].as_array().unwrap().iter().enumerate().flat_map(|(i, e)| e["stationen"].as_array().unwrap().iter().map(move |s| format!("{} {} {}", if e["nr"] == json!(0) { 0 } else { i + 1 }, s["art"].as_str().unwrap(), s["stand"].as_str().unwrap()))).collect()
+}
+fn dran(p: &Value) -> Value { p["einheiten"].as_array().unwrap().iter().flat_map(|e| e["stationen"].as_array().unwrap()).find(|s| s["stand"] == json!("dran")).cloned().unwrap_or_default() }
+
 #[tokio::test]
-async fn lernpfad_gehoert_nur_einer_person() {
+async fn lernpfad_station_fuer_station() {
     let a = App::neu();
     let (admin, kind, z, _) = a.klasse().await;
     let datum = (db::heute() + chrono::Duration::days(5)).to_string();
@@ -229,50 +244,153 @@ async fn lernpfad_gehoert_nur_einer_person() {
     assert_eq!(a.ruf("GET", &w, &admin, json!(null)).await.0, 404);
     let lade = || async { a.ruf("GET", &w, &kind, json!(null)).await.1 };
     let p = lade().await;
-    assert!(p["kurz"]["heute_offen"].as_u64().unwrap() > 0);
-    let staende = |p: &Value| p["stationen"].as_array().unwrap().iter().map(|s| s["stand"].as_str().unwrap().to_string()).collect::<Vec<_>>();
-    assert_eq!(staende(&p), ["dran", "gesperrt"]);
-    let s = |i: usize| p["stationen"][i]["schritt"].clone();
-    let f = |i: usize| p["stationen"][i]["fragen"][0].clone();
-    let fertig = |s: Value, richtig: u32, gesamt: u32| { let (a, w, kind) = (&a, &w, &kind); async move { a.ruf("POST", &format!("{w}/station"), kind, json!({"schritt": s, "richtig": richtig, "gesamt": gesamt})).await } };
-    let antworte = |f: Value, ok: bool| { let (a, kind) = (&a, &kind); async move { assert_eq!(a.ruf("POST", "/api/antwort", kind, json!({"frage": f, "richtig": ok})).await.0, 204) } };
-    // Neues Material bleibt zu, auch wenn man es direkt anfragt.
-    assert_eq!(fertig(s(1), 1, 1).await.0, 409);
-    assert_eq!(fertig(s(0), 1, 1).await.1, json!(0), "ohne Antwort nicht geschafft");
-    antworte(f(0), false).await;
-    antworte(f(0), true).await;
-    assert_eq!(fertig(s(0), 0, 1).await.1, json!(0), "beim ersten Versuch falsch: noch einmal");
-    assert_eq!(fertig(s(0), 1, 1).await.1, json!(3));
-    let p2 = lade().await;
-    assert_eq!(staende(&p2), ["geschafft", "dran"]);
-    assert!(p2["kurz"]["fortschritt"].as_u64().unwrap() > 0);
-    assert_eq!(p2["probe"]["frei"], json!(false));
+    assert_eq!(weg(&p), ["1 lesen dran", "1 karten gesperrt", "1 quiz gesperrt", "2 lesen gesperrt", "2 karten gesperrt", "2 quiz gesperrt", "0 pruefen gesperrt", "0 aufgaben gesperrt"]);
+    assert_eq!((&p["kurz"]["einheiten"], &p["kurz"]["einheiten_fertig"], &p["kurz"]["heute_offen"], &p["kurz"]["fortschritt"]), (&json!(2), &json!(0), &json!(3), &json!(0)));
+    let tag = |t: i64| json!((db::heute() + chrono::Duration::days(t)).to_string());
+    assert_eq!((&p["einheiten"][0]["tag"], &p["einheiten"][1]["tag"]), (&tag(0), &tag(1)));
+    let s = |e: usize, i: usize| p["einheiten"][e]["stationen"][i].clone();
+
+    // Gesperrtes bleibt zu, auch wenn man es direkt anfragt.
+    for (e, i) in [(0, 1), (0, 2), (1, 0), (2, 0)] { assert_eq!(mache_station(&a, &kind, &w, &s(e, i), 0).await.0, 409, "{e} {i}"); }
     assert_eq!(a.ruf("POST", &format!("{w}/probe"), &kind, json!(null)).await.0, 409, "auch direkt gesperrt");
-    antworte(f(1), true).await;
-    assert_eq!(p2["stationen"][1]["auffrischen"], json!([f(0)]), "alte Frage zum Festigen");
-    assert_eq!(fertig(s(1), 9, 9).await.0, 400, "mehr Fragen als gestellt");
-    assert_eq!(fertig(s(1), 2, 3).await.1, json!(1));
-    assert_eq!(fertig(s(1), 4, 4).await.1, json!(3), "noch einmal für mehr Sterne");
-    assert_eq!(fertig(s(1), 2, 3).await.1, json!(1));
-    let k = lade().await["kurz"].clone();
-    assert_eq!((&k["sterne"], &k["sterne_moeglich"]), (&json!(6), &json!(6)), "der beste Versuch zählt");
-    let probe = || async { a.ruf("POST", &format!("{w}/probe"), &kind, json!(null)).await };
-    assert_eq!(lade().await["probe"], json!({"bereit": true, "geschrieben": false, "frei": true, "note": null}));
-    let (_, b) = probe().await;
+    a.m.db.tu("DELETE FROM karten", []).unwrap();
+    assert_eq!(a.ruf("POST", &format!("{w}/station"), &admin, json!({"einheit": 1, "art": "lesen", "richtig": 0, "gesamt": 0})).await.0, 404, "fremder Pfad");
+
+    assert_eq!(mache_station(&a, &kind, &w, &s(0, 0), 0).await, (200, json!(1)));
+    let p2 = lade().await;
+    assert_eq!(weg(&p2)[..4], ["1 lesen geschafft", "1 karten dran", "1 quiz offen", "2 lesen gesperrt"], "das Quiz darf man vorziehen");
+    assert_eq!(p2["kurz"]["fortschritt"], json!(12));
+    let quiz = s(0, 2);
+    let melde = |richtig: u32, gesamt: u32| { let (a, w, kind) = (&a, &w, &kind); async move { a.ruf("POST", &format!("{w}/station"), kind, json!({"einheit": 1, "art": "quiz", "richtig": richtig, "gesamt": gesamt})).await } };
+    assert_eq!(a.ruf("POST", &format!("{w}/station"), &kind, json!({"einheit": 1, "art": "karten", "richtig": 0, "gesamt": 1})).await.1, json!(0), "Karten nicht angesehen");
+    assert_eq!(melde(1, 1).await.1, json!(0), "ohne Antwort nicht geschafft");
+    assert_eq!(mache_station(&a, &kind, &w, &quiz, 1).await.1, json!(0), "beim ersten Versuch falsch: noch einmal");
+    assert_eq!(melde(9, 9).await.0, 400, "mehr Fragen als gestellt");
+    assert_eq!(melde(1, 1).await.1, json!(3));
+
+    // Mit dem Quiz ist die Einheit geschafft, morgen geht es weiter. Wer mag, macht gleich weiter.
+    let p3 = lade().await;
+    assert_eq!(weg(&p3)[..4], ["1 lesen geschafft", "1 karten geschafft", "1 quiz geschafft", "2 lesen dran"]);
+    assert_eq!((&p3["einheiten"][0]["fertig"], &p3["einheiten"][0]["tag"], &p3["einheiten"][1]["tag"]), (&json!(true), &tag(0), &tag(1)));
+    assert_eq!((&p3["kurz"]["einheiten_fertig"], &p3["kurz"]["heute_offen"]), (&json!(1), &json!(0)));
+    assert_eq!(p3["einheiten"][1]["stationen"][2]["auffrischen"], quiz["fragen"], "alte Frage zum Festigen");
+
+    // Nach dem erneuten Öffnen ist alles noch da. Am nächsten Tag kommt erst die Wiederholung.
+    a.m.db.tu("DELETE FROM etappen", []).unwrap();
+    a.m.db.tu("UPDATE karten SET zuletzt = ?", [(db::heute() - chrono::Duration::days(3)).to_string()]).unwrap();
+    a.m.db.tu("UPDATE stationen SET am = ?", [(db::heute() - chrono::Duration::days(3)).to_string()]).unwrap();
+    let p4 = lade().await;
+    assert_eq!(weg(&p4)[2..5], ["1 quiz geschafft", "2 heute dran", "2 lesen gesperrt"]);
+    assert_eq!(p4["einheiten"][1]["tag"], tag(0), "Verpasstes rückt nach");
+    assert_eq!(mache_station(&a, &kind, &w, &p4["einheiten"][1]["stationen"][0], 0).await.1, json!(1));
+    assert_eq!(weg(&lade().await)[2..5], ["1 quiz geschafft", "2 heute geschafft", "2 lesen dran"]);
+
+    for _ in 0..3 { let s = dran(&lade().await); assert!(mache_station(&a, &kind, &w, &s, 0).await.1.as_u64().unwrap() > 0, "{s}"); }
+    let p5 = lade().await;
+    assert_eq!(weg(&p5)[7..], ["0 pruefen dran", "0 aufgaben gesperrt"]);
+    assert_eq!(mache_station(&a, &kind, &w, &dran(&p5), 0).await.1, json!(3));
+    let p6 = lade().await;
+    assert_eq!((&p6["probe"], dran(&p6)["art"].clone()), (&json!({"bereit": true, "geschrieben": false, "frei": true, "note": null}), json!("aufgaben")));
+    assert_eq!((&p6["kurz"]["sterne"], &p6["kurz"]["sterne_moeglich"]), (&json!(9), &json!(9)));
+    let (_, b) = a.ruf("POST", &format!("{w}/probe"), &kind, json!(null)).await;
     assert_eq!(b["thema"], json!("Buch"));
     a.ruf("POST", &format!("/api/bearbeitungen/{}/abgeben", b["id"]), &kind, json!(null)).await;
-    assert_eq!(lade().await["probe"]["geschrieben"], json!(true));
-    // Am nächsten Tag kommt erst die Wiederholung, dann Neues.
-    a.m.db.tu("DELETE FROM etappen", []).unwrap();
-    a.m.db.tu("DELETE FROM gelesen WHERE schritt = 1", []).unwrap();
-    a.m.db.tu("UPDATE karten SET zuletzt = ?", [(db::heute() - chrono::Duration::days(3)).to_string()]).unwrap();
-    let p3 = lade().await;
-    assert_eq!((staende(&p3), p3["wiederholen"].as_array().unwrap().len()), (vec!["geschafft".to_string(), "gesperrt".into()], 1));
-    antworte(f(0), true).await;
-    assert_eq!(staende(&lade().await), ["geschafft", "dran"]);
-    // Zurückgezogener Zettel verschwindet, der Pfad bleibt benutzbar.
+    let p7 = lade().await;
+    assert_eq!((&p7["probe"]["geschrieben"], &p7["kurz"]["fortschritt"], dran(&p7)), (&json!(true), &json!(100), json!(null)));
+
+    // Geschafftes darf man wiederholen, der beste Versuch zählt.
+    assert_eq!(mache_station(&a, &kind, &w, &p7["einheiten"][0]["stationen"][0], 0).await.0, 200);
+    assert_eq!(lade().await["kurz"]["sterne"], json!(9));
+    // Zurückgezogener Zettel verschwindet, der Pfad bleibt benutzbar und behält seinen Stand.
     a.ruf("PUT", &format!("/api/zettel/{z}/freigabe"), &admin, json!({"freigegeben": false})).await;
-    assert_eq!(a.ruf("GET", &w, &kind, json!(null)).await.1["kurz"]["heute_offen"], json!(0));
+    let leer = lade().await;
+    assert_eq!((&leer["kurz"]["heute_offen"], &leer["einheiten"]), (&json!(0), &json!([])));
+    assert_eq!(a.m.db.zahl("SELECT count(*) FROM stationen", []).unwrap(), 6, "nur die übersprungenen Karten fehlen");
+}
+
+#[tokio::test]
+async fn lernpfad_aendern_behaelt_geschafftes() {
+    let a = App::neu();
+    let (admin, kind, ..) = a.klasse().await;
+    let fragen: Vec<Value> = (0..12).map(|i| json!({"id": i, "stufe": 1, "frage": format!("F{i}?"), "antwort": "A", "falsch": ["B", "C", "D"]})).collect();
+    let inhalt = json!({"ueberblick": "Ü", "erklaerschritte": ["a", "b", "c", "d", "e", "f"], "fragen": fragen});
+    let (z1, z2, privat) = (a.zettel("Zellteilung", &inhalt), a.zettel("Fotosynthese", &inhalt), a.zettel("Geheim", &inhalt));
+    a.m.db.tu("UPDATE zettel SET thema = (SELECT titel FROM lernzettel WHERE id = ganz)", []).unwrap();
+    for z in [z1, z2] { a.ruf("PUT", &format!("/api/zettel/{z}/freigabe"), &admin, json!({"freigegeben": true})).await; }
+
+    // Angeboten wird nur, womit die Person lernen darf.
+    let (_, themen) = a.ruf("GET", "/api/pfade/themen", &kind, json!(null)).await;
+    assert_eq!(themen.as_array().unwrap().iter().map(|t| t["thema"].as_str().unwrap()).collect::<Vec<_>>(), ["Fotosynthese", "Zellteilung"], "Neues zuerst");
+    let frage = |k: Value, anzahl: Value, tage: Option<i64>| json!({"kapitel": k, "datum": tage.map(|t| (db::heute() + chrono::Duration::days(t)).to_string()), "ziel": 2, "minuten": 20, "anzahl": anzahl});
+    let k = json!([z1 + 100, z2 + 100]);
+    assert_eq!(a.ruf("POST", "/api/pfade/entwurf", &kind, frage(json!([privat + 100]), json!(null), None)).await.0, 400, "nicht freigegeben");
+    assert_eq!(a.ruf("POST", "/api/pfade/entwurf", &kind, frage(json!([]), json!(null), None)).await.0, 400);
+    assert_eq!(a.ruf("POST", "/api/pfade/entwurf", &kind, frage(k.clone(), json!(21), None)).await.0, 400);
+    assert_eq!(a.ruf("POST", "/api/pfade/entwurf", &kind, frage(k.clone(), json!(3), Some(-1))).await.0, 400);
+    let (_, e) = a.ruf("POST", "/api/pfade/entwurf", &kind, frage(k.clone(), json!(null), Some(0))).await;
+    assert_eq!((e["vorschlag"].as_u64(), e["einheiten"].as_array().unwrap().iter().all(|x| x["tag"] == json!(db::heute().to_string()))), (Some(3), true), "Prüfung heute: alles heute");
+    let (_, e) = a.ruf("POST", "/api/pfade/entwurf", &kind, frage(k.clone(), json!(4), None)).await;
+    assert_eq!(e["einheiten"].as_array().unwrap().iter().map(|x| x["titel"].as_str().unwrap()).collect::<Vec<_>>(), ["Zellteilung, Teil 1", "Zellteilung, Teil 2", "Fotosynthese, Teil 1", "Fotosynthese, Teil 2"]);
+    assert_eq!(a.m.db.zahl("SELECT count(*) FROM pfade", []).unwrap(), 0, "ein Entwurf legt nichts an");
+
+    let (s, id) = a.ruf("POST", "/api/pfade", &kind, json!({"titel": "Bio", "datum": null, "ziel": 2, "kapitel": [z1 + 100], "anzahl": 3, "minuten": 15, "wuensche": ["Fotosynthese", "Genetik"]})).await;
+    assert_eq!(s, 200, "{id}");
+    let w = format!("/api/pfade/{id}");
+    let lade = || async { a.ruf("GET", &w, &kind, json!(null)).await.1 };
+    let p = lade().await;
+    assert_eq!((&p["kurz"]["auto"], &p["kurz"]["termin"], &p["kurz"]["einheiten"], &p["wuensche"], &p["neue_themen"][0]["thema"]), (&json!(null), &json!(false), &json!(3), &json!(["Fotosynthese", "Genetik"]), &json!("Fotosynthese")));
+    for _ in 0..4 { let s = dran(&lade().await); assert!(mache_station(&a, &kind, &w, &s, 0).await.1.as_u64().unwrap() > 0, "{s}"); }
+    let vorher = lade().await;
+    assert_eq!((&vorher["kurz"]["einheiten_fertig"], &vorher["mindestens"]), (&json!(1), &json!(3)), "eine geschafft, eine begonnen");
+
+    // Mehr Einheiten, weniger, ein Termin, neue Themen: Geschafftes und Begonnenes bleibt genau so stehen.
+    let datum = json!((db::heute() + chrono::Duration::days(9)).to_string());
+    for (was, anzahl) in [(json!({"datum": null, "ziel": 2, "anzahl": 7}), 7), (json!({"datum": datum, "ziel": 2, "anzahl": 1}), 3), (json!({"datum": datum, "ziel": 1, "kapitel": k, "anzahl": 8}), 8), (json!({"datum": null, "ziel": 1}), 8)] {
+        assert_eq!(a.ruf("PUT", &w, &admin, was.clone()).await.0, 404);
+        assert_eq!(a.ruf("PUT", &w, &kind, was.clone()).await.0, 204, "{was}");
+        let p = lade().await;
+        assert_eq!((&p["kurz"]["einheiten"], &p["kurz"]["einheiten_fertig"], &p["kurz"]["termin"]), (&json!(anzahl), &json!(1), &json!(!was["datum"].is_null())), "{was}");
+        for i in 0..2 { for t in ["nr", "themen", "fertig"] { assert_eq!(p["einheiten"][i][t], vorher["einheiten"][i][t]); } }
+        assert_eq!(weg(&p)[..5], weg(&vorher)[..5]);
+    }
+    assert_eq!(lade().await["neue_themen"], json!([]), "schon dabei");
+    assert_eq!(a.ruf("PUT", &w, &kind, json!({"datum": null, "ziel": 2, "kapitel": [privat + 100]})).await.0, 400);
+}
+
+#[tokio::test]
+async fn aeltere_lernpfade_behalten_ihren_stand() {
+    let a = App::neu();
+    let (_, _, z, _) = a.klasse().await;
+    let admin = 1;
+    let pfad = a.m.db.neu("INSERT INTO pfade (nutzer, titel, datum, ziel, zettel, erstellt, auto) VALUES (?, 'Alt', '2099-01-01', 2, ?, 1, ?)", rusqlite::params![admin, json!([z + 100]).to_string(), z]).unwrap();
+    a.m.db.tu("INSERT INTO gelesen (pfad, zettel, schritt, sterne) VALUES (?, ?, 0, 2)", [pfad, z + 100]).unwrap();
+    let ich = auth::Nutzer(gemeinsam::Ich { id: admin, name: String::new(), admin: true });
+    let p = serde_json::to_value(pfad::pfad_ganz(&a.m, &ich, pfad::pfad_roh(&a.m, &ich, pfad).unwrap()).unwrap()).unwrap();
+    assert_eq!((&p["kurz"]["einheiten"], &p["kurz"]["einheiten_fertig"], &p["kurz"]["sterne"]), (&json!(2), &json!(1), &json!(2)));
+    assert!(weg(&p).contains(&"1 quiz geschafft".to_string()), "{:?}", weg(&p));
+}
+
+#[tokio::test]
+async fn themen_aus_fotos_sieht_nur_wer_sie_hochgeladen_hat() {
+    let a = App::neu();
+    let (admin, kind, ..) = a.klasse().await;
+    let jpeg = || Body::from(vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let r = a.roh("POST", "/api/pfade/seite", &kind, jpeg(), "image/jpeg").await;
+    assert_eq!(r.status(), 200);
+    let id: i64 = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 100).await.unwrap()).unwrap();
+    let (w, foto) = (format!("/api/pfade/seite/{id}"), a.m.fotos().join(format!("t{id}.jpg")));
+    assert!(foto.exists());
+    assert_eq!(a.ruf("GET", &w, &kind, json!(null)).await, (200, json!(null)));
+    assert_eq!(a.ruf("GET", &w, &admin, json!(null)).await.0, 404);
+    assert_eq!(a.ruf("GET", &format!("/api/themenliste/{id}"), &admin, json!(null)).await.0, 404);
+    a.m.db.tu("UPDATE auftraege SET fortschritt = 'aus' WHERE id = ?", [id]).unwrap();
+    assert_eq!(a.ruf("GET", &w, &kind, json!(null)).await.0, 503, "KI-Rechner aus");
+    a.ruf("DELETE", &w, &admin, json!(null)).await;
+    assert!(foto.exists(), "fremdes Foto bleibt");
+    assert_eq!(a.ruf("DELETE", &w, &kind, json!(null)).await.0, 204);
+    assert!(!foto.exists() && a.ruf("GET", &w, &kind, json!(null)).await.0 == 404);
+    for _ in 0..19 { a.roh("POST", "/api/pfade/seite", &kind, jpeg(), "image/jpeg").await; }
+    assert_eq!(a.roh("POST", "/api/pfade/seite", &kind, jpeg(), "image/jpeg").await.status(), 429);
 }
 
 #[tokio::test]
@@ -428,7 +546,7 @@ async fn mit_internet_braucht_es_themen_aber_keine_fotos() {
     assert!(p.is_i64());
     a.m.db.tu("INSERT INTO zettel (id, vorhaben, ganz, thema, fach, klasse, aus_aufschrieben, inhalt, erstellt) SELECT 900, vorhaben, ganz, 'Y', fach, klasse, 0, inhalt, 1 FROM zettel WHERE ganz = ?", [z]).unwrap();
     assert_eq!(fertig().await, p, "ergänzt statt doppelt");
-    assert_eq!(a.ruf("GET", &format!("/api/pfade/{p}"), &admin, json!(null)).await.1["stationen"].as_array().unwrap().len(), 2);
+    assert_eq!(a.ruf("GET", &format!("/api/pfade/{p}"), &admin, json!(null)).await.1["kapitel"].as_array().unwrap().len(), 2);
     assert_eq!(a.ruf("GET", &format!("/api/pfade/{p}"), &kind, json!(null)).await.0, 404);
 }
 
@@ -587,7 +705,7 @@ async fn gruppen_sehen_nur_ihre_teile() {
     // Zurücknehmen wirkt bei der nächsten Anfrage, auch auf Angefangenes.
     for f in [lesen, probe] { assert_eq!(a.ruf("DELETE", &format!("/api/freigaben/{f}"), &admin, json!(null)).await.0, 204); }
     assert_eq!(a.ruf("GET", &format!("/api/bearbeitungen/{}", b["id"]), &eins, json!(null)).await.0, 404);
-    assert_eq!(a.ruf("GET", &format!("/api/pfade/{id}"), &eins, json!(null)).await.1["stationen"], json!([]));
+    assert_eq!(a.ruf("GET", &format!("/api/pfade/{id}"), &eins, json!(null)).await.1["einheiten"], json!([]));
     assert_eq!(a.ruf("GET", &zettel, &eins, json!(null)).await.1["kapitel"][0]["inhalt"]["ueberblick"], json!(""));
     assert!(a.ruf("GET", "/api/freigaben", &admin, json!(null)).await.1.as_array().unwrap().iter().any(|f| f["id"] == json!(lesen) && f["zurueck"].is_i64()));
     // Die Freigabe bleibt fest, auch wenn die Gruppe sich ändert oder verschwindet. Erst Zurücknehmen beendet sie.
@@ -1162,7 +1280,8 @@ async fn termin_landet_beim_vorhandenen_pfad() {
     // Ein später fertiges Thema kommt in den Pfad.
     a.m.db.neu("INSERT INTO zettel (ganz, thema, fach, klasse, aus_aufschrieben, inhalt, erstellt) VALUES (?, 'Neu', 'Deutsch', 10, 1, ?, 1)", rusqlite::params![z, json!({"ueberblick": "Ü", "erklaerschritte": ["drei"]}).to_string()]).unwrap();
     a.ruf("GET", "/api/lernen", &admin, json!(null)).await;
-    assert_eq!(a.ruf("GET", &format!("/api/pfade/{id}"), &admin, json!(null)).await.1["stationen"].as_array().unwrap().len(), 3);
+    let schritte = |p: Value| p["einheiten"].as_array().unwrap().iter().flat_map(|e| e["stationen"].as_array().unwrap()).filter(|s| s["art"] == json!("lesen")).map(|s| s["schritte"].as_array().unwrap().len()).sum::<usize>();
+    assert_eq!(schritte(a.ruf("GET", &format!("/api/pfade/{id}"), &admin, json!(null)).await.1), 3);
 }
 
 #[tokio::test]

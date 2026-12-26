@@ -1,6 +1,7 @@
 //! Der Bereich „Lernen“: Zu jedem Lernzettel entstehen Lernpfad und Karten von selbst.
 //! Wer zehn Tage nicht damit lernt, bei dem räumt die App sie weg. Aus dem Lernzettel entstehen sie auf Wunsch neu, ohne KI.
-use crate::api::{self, pfad_ganz, pfad_roh};
+use crate::api;
+use crate::pfad::{pfad_ganz, pfad_roh};
 use crate::auth::Nutzer;
 use crate::db::{als_json, heute, jetzt};
 use crate::{Fehler, Mitte, R};
@@ -25,7 +26,7 @@ pub fn auto_pfad(m: &Mitte, nutzer: i64, zettel: i64, titel: &str) -> R<i64> {
     if such()?.is_none() {
         // Öffnet dieselbe Person zwei Fenster, legt nur eins den Pfad an.
         m.db.tu("INSERT OR IGNORE INTO pfade (nutzer, titel, datum, ziel, zettel, erstellt, auto, termin, benutzt) VALUES (?, ?, ?, 2, ?, ?, ?, 0, ?)",
-            params![nutzer, titel, (heute() + chrono::Duration::days(BEHALTEN_TAGE)).to_string(), kapitel, jetzt(), zettel, jetzt()])?;
+            params![nutzer, titel, ohne_termin().to_string(), kapitel, jetzt(), zettel, jetzt()])?;
     }
     let (id, da) = such()?.ok_or_else(|| Fehler::intern("Lernpfad anlegen"))?;
     if da != kapitel {
@@ -36,9 +37,12 @@ pub fn auto_pfad(m: &Mitte, nutzer: i64, zettel: i64, titel: &str) -> R<i64> {
     Ok(id)
 }
 
-/// Trägt einen Termin ein. Der Plan von heute wird neu berechnet.
-pub fn setze_termin(m: &Mitte, pfad: i64, titel: &str, datum: chrono::NaiveDate, ziel: u8) -> R<()> {
-    m.db.tu("UPDATE pfade SET titel = ?, datum = ?, ziel = ?, termin = 1 WHERE id = ?", params![titel, datum.to_string(), ziel, pfad])?;
+/// Ohne Termin plant ein Pfad zehn Tage.
+pub fn ohne_termin() -> chrono::NaiveDate { heute() + chrono::Duration::days(BEHALTEN_TAGE) }
+
+/// Trägt Termin und Zielnote ein, ohne Datum fällt der Termin weg. Was heute zu wiederholen ist, wird neu berechnet.
+pub fn setze_termin(m: &Mitte, pfad: i64, titel: &str, datum: Option<chrono::NaiveDate>, ziel: u8) -> R<()> {
+    m.db.tu("UPDATE pfade SET titel = ?, datum = ?, ziel = ?, termin = ? WHERE id = ?", params![titel, datum.unwrap_or_else(ohne_termin).to_string(), ziel, datum.is_some(), pfad])?;
     m.db.tu("DELETE FROM etappen WHERE pfad = ?", [pfad])?;
     Ok(())
 }
@@ -67,9 +71,10 @@ pub fn von_vorn(c: &rusqlite::Connection, nutzer: i64, zettel: i64) -> rusqlite:
     c.execute(&format!("DELETE FROM auftraege WHERE status != 'laeuft' AND (art = 'abschrift' AND ziel IN (SELECT id FROM abschriften WHERE bearbeitung IN ({arbeiten})) OR art = 'korrektur' AND ziel IN ({arbeiten}))"), wer)?;
     c.execute(&format!("DELETE FROM bearbeitungen WHERE id IN ({arbeiten})"), wer)?;
     c.execute(&format!("DELETE FROM pfade WHERE id IN ({pfade})"), wer)?;
-    // In Pfaden über mehrere Lernzettel zählt nur dieser Teil neu, und der Tagesplan entsteht neu.
+    // In Pfaden über mehrere Lernzettel zählt nur dieser Teil neu, und der Plan entsteht neu. Gelerntes aus anderen Zetteln steht in `gelesen`.
     let andere = format!("SELECT p.id FROM pfade p WHERE p.nutzer = ?1 AND EXISTS (SELECT 1 FROM json_each(p.zettel) WHERE value IN {KAPITEL})");
-    c.execute(&format!("DELETE FROM etappen WHERE pfad IN ({andere})"), wer)?;
+    for tabelle in ["etappen", "stationen"] { c.execute(&format!("DELETE FROM {tabelle} WHERE pfad IN ({andere})"), wer)?; }
+    c.execute(&format!("UPDATE pfade SET plan = '[]' WHERE id IN ({andere})"), wer)?;
     c.execute(&format!("DELETE FROM gelesen WHERE pfad IN ({andere}) AND zettel IN {KAPITEL}"), wer)?;
     c.execute(&format!("DELETE FROM karten WHERE nutzer = ?1 AND zettel IN {KAPITEL}"), wer)?;
     c.execute("DELETE FROM quiz WHERE nutzer = ? AND zettel = ?", wer)?;

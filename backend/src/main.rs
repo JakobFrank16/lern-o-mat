@@ -13,6 +13,7 @@ mod internet;
 mod ki;
 mod lernen;
 mod pdf;
+mod pfad;
 mod post;
 mod pruefung;
 mod quellen;
@@ -210,10 +211,14 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/bearbeitungen/{id}/abschrift/uebernehmen", post(abschrift::uebernehmen))
         .route("/api/lernen", get(lernen::liste))
         .route("/api/lernen/{id}", get(lernen::eins).post(lernen::neu).delete(lernen::weg))
-        .route("/api/pfade", get(api::pfade).post(api::pfad_neu))
-        .route("/api/pfade/{id}", get(api::pfad_eins).put(api::pfad_termin).delete(api::pfad_weg))
-        .route("/api/pfade/{id}/probe", post(api::pfad_probe))
-        .route("/api/pfade/{id}/station", post(api::station))
+        .route("/api/pfade", get(pfad::pfade).post(pfad::pfad_neu))
+        .route("/api/pfade/themen", get(pfad::themen))
+        .route("/api/pfade/entwurf", post(pfad::entwurf))
+        .route("/api/pfade/seite", post(pfad::seite_lesen).layer(bild()))
+        .route("/api/pfade/seite/{id}", get(pfad::seite_stand).delete(pfad::seite_weg))
+        .route("/api/pfade/{id}", get(pfad::pfad_eins).put(pfad::pfad_aendern).delete(pfad::pfad_weg))
+        .route("/api/pfade/{id}/probe", post(pfad::pfad_probe))
+        .route("/api/pfade/{id}/station", post(pfad::station))
         .route("/api/chats", get(chat::liste).post(chat::neu))
         .route("/api/chats/{id}", get(chat::eins).post(chat::sende).put(chat::aendere).delete(chat::weg))
         .route("/api/chats/{id}/letzte", get(chat::letzte))

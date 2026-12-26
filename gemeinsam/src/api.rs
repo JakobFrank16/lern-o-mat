@@ -1,5 +1,5 @@
 //! Anfragen und Antworten der Schnittstelle zwischen Frontend und Backend.
-use crate::lernpfad::{FrageRef, SchrittRef};
+use crate::lernpfad::{FrageRef, SchrittRef, StationsArt};
 use crate::zettel::{Aufgabe, Frage, Grafik, Inhalt};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
@@ -240,7 +240,16 @@ pub struct NeuesVorhaben {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PfadWunsch { pub titel: String, pub datum: chrono::NaiveDate, pub ziel: u8 }
+pub struct PfadWunsch {
+    pub titel: String,
+    pub datum: Option<chrono::NaiveDate>,
+    pub ziel: u8,
+    /// Zahl der Lerneinheiten; leer: was die App vorschlägt.
+    #[serde(default)]
+    pub anzahl: Option<u32>,
+    #[serde(default = "minuten_am_tag")]
+    pub minuten: u32,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -471,7 +480,42 @@ pub struct Rueckmeldung {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct NeuerPfad { pub titel: String, pub datum: NaiveDate, pub ziel: u8, pub zettel: Vec<i64> }
+pub struct NeuerPfad {
+    pub titel: String,
+    /// Tag der Prüfung, wenn es einen gibt.
+    pub datum: Option<NaiveDate>,
+    pub ziel: u8,
+    /// Ganze Lernzettel …
+    #[serde(default)]
+    pub zettel: Vec<i64>,
+    /// … oder einzelne Themen daraus.
+    #[serde(default)]
+    pub kapitel: Vec<i64>,
+    /// Zahl der Lerneinheiten; leer: was die App vorschlägt.
+    #[serde(default)]
+    pub anzahl: Option<u32>,
+    #[serde(default = "minuten_am_tag")]
+    pub minuten: u32,
+    /// Themen, zu denen es noch keinen Lernzettel gibt.
+    #[serde(default)]
+    pub wuensche: Vec<String>,
+}
+
+pub fn minuten_am_tag() -> u32 { 20 }
+
+/// Ein Thema, mit dem die Person lernen kann: ein Kapitel eines Lernzettels.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PfadThema { pub id: i64, pub thema: String, pub zettel: i64, pub titel: String, pub fach: String, pub klasse: u8 }
+
+/// Womit ein Plan ausgerechnet werden soll, bevor er angelegt wird.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EntwurfFrage { pub kapitel: Vec<i64>, pub datum: Option<NaiveDate>, pub ziel: u8, pub minuten: u32, pub anzahl: Option<u32> }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EntwurfEinheit { pub titel: String, pub tag: NaiveDate, pub minuten: u32 }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PfadEntwurf { pub vorschlag: u32, pub einheiten: Vec<EntwurfEinheit> }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PfadKurz {
@@ -480,11 +524,14 @@ pub struct PfadKurz {
     pub datum: NaiveDate,
     pub ziel: u8,
     pub tage: i64,
+    /// Geschaffte Stationen in Prozent.
     pub fortschritt: u8,
-    /// Offene Aufgaben heute.
+    /// Offene Stationen heute.
     pub heute_offen: u32,
     pub sterne: u32,
     pub sterne_moeglich: u32,
+    pub einheiten: u32,
+    pub einheiten_fertig: u32,
     /// Gehört zu genau diesem Lernzettel und ist von selbst entstanden.
     pub auto: Option<i64>,
     /// Die Person hat ein Datum eingetragen.
@@ -507,50 +554,75 @@ pub struct LernStoff {
     pub pfad: Option<PfadKurz>,
 }
 
+/// Neue Angaben zu einem Lernpfad. Was fehlt, bleibt, nur ohne `datum` gibt es keinen Termin mehr.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PfadTermin { pub datum: NaiveDate, pub ziel: u8 }
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PfadTag { pub tag: NaiveDate, pub lesen: u32, pub fragen: u32, pub probearbeiten: u32 }
+pub struct PfadAenderung {
+    pub datum: Option<NaiveDate>,
+    pub ziel: u8,
+    #[serde(default)]
+    pub minuten: Option<u32>,
+    #[serde(default)]
+    pub anzahl: Option<u32>,
+    /// Andere Themen. Nur bei Pfaden, die nicht fest zu einem Lernzettel gehören.
+    #[serde(default)]
+    pub kapitel: Option<Vec<i64>>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum StationsStand { Geschafft, Dran, Gesperrt }
+pub enum StationsStand { Geschafft, Dran, Offen, Gesperrt }
 
-/// Ein Erklärschritt mit seinen Fragen.
+/// Ein Halt auf dem Weg. Gehört zu einer Lerneinheit, `einheit` 0 ist der Abschluss.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Station {
-    pub schritt: SchrittRef,
-    pub zettel: i64,
-    pub kapitel: String,
+    pub einheit: u32,
+    pub art: StationsArt,
+    /// Was hier gelesen wird oder worum es geht.
+    pub schritte: Vec<SchrittRef>,
     pub fragen: Vec<FrageRef>,
-    /// Dazu ein paar Fragen aus früheren Stationen.
+    /// Dazu ein paar Fragen aus früheren Einheiten.
     pub auffrischen: Vec<FrageRef>,
+    pub minuten: u32,
     /// 0 bis 3, der beste Versuch zählt.
     pub sterne: u8,
     pub stand: StationsStand,
-    /// Gehört zur heutigen Etappe.
-    pub heute: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PfadEinheit {
+    pub nr: u32,
+    pub titel: String,
+    pub faecher: Vec<String>,
+    pub themen: Vec<String>,
+    /// Geplanter Tag; bei geschafften der Tag, an dem sie fertig wurden, soweit bekannt.
+    pub tag: Option<NaiveDate>,
+    pub fertig: bool,
+    pub stationen: Vec<Station>,
+}
+
 /// Eine Arbeit über alle Lernzettel des Pfads. `bereit`: Die KI ist mit den Aufgaben fertig.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PfadProbe { pub bereit: bool, pub geschrieben: bool, pub frei: bool, pub note: Option<f64> }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pfad {
     pub kurz: PfadKurz,
-    /// Offene Wiederholungen von heute; erst danach geht es mit Neuem weiter.
-    pub wiederholen: Vec<FrageRef>,
-    pub stationen: Vec<Station>,
+    pub minuten: u32,
+    /// Weniger Einheiten gehen nicht, ohne Geschafftes zu verlieren.
+    pub mindestens: u32,
+    /// Der Reihe nach, am Ende der Abschluss.
+    pub einheiten: Vec<PfadEinheit>,
     pub probe: PfadProbe,
-    pub tage: Vec<PfadTag>,
     pub zettel: Vec<ZettelKurz>,
+    pub kapitel: Vec<i64>,
+    /// Themen ohne Lernzettel, und was inzwischen dazu da ist.
+    pub wuensche: Vec<String>,
+    pub neue_themen: Vec<PfadThema>,
 }
 
 /// Ergebnis einer Station: beim ersten Versuch richtig.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct StationsErgebnis { pub schritt: SchrittRef, pub richtig: u32, pub gesamt: u32 }
+pub struct StationsErgebnis { pub einheit: u32, pub art: StationsArt, pub richtig: u32, pub gesamt: u32 }
 
 // ── Chat ──────────────────────────────────────────────────────────────────
 

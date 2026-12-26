@@ -158,8 +158,9 @@ fn sende_alle(warten: StoredValue<VecDeque<Antwort>>, fehler: RwSignal<String>) 
 const NOTEN: [&str; 4] = ["Nochmal", "Schwer", "Gut", "Einfach"];
 
 /// Karteikarten: antippen dreht um, danach wischen oder bewerten. „Nochmal“ kommt am Ende wieder.
+/// `fertig`: Der Aufrufer zeigt das Ergebnis selbst, sobald alle Antworten gespeichert sind.
 #[component]
-fn Karten(fragen: Vec<(i64, Frage)>, zurueck: Callback<()>) -> impl IntoView {
+pub fn Karten(fragen: Vec<(i64, Frage)>, zurueck: Callback<()>, #[prop(optional)] fertig: Option<Callback<()>>) -> impl IntoView {
     let gesamt = fragen.len();
     let schlange = RwSignal::new(fragen.into_iter().collect::<VecDeque<_>>());
     let (nr, offen, fehler) = (RwSignal::new(0u32), RwSignal::new(false), RwSignal::new(String::new()));
@@ -191,8 +192,15 @@ fn Karten(fragen: Vec<(i64, Frage)>, zurueck: Callback<()>) -> impl IntoView {
         start.set_value(None);
         match (x - von, offen.get_untracked()) { (d, _) if d.abs() < 8 => { zug.set(0.0); offen.update(|o| *o = !*o) } (d, true) if d > 90 => bewerte(3), (d, true) if d < -90 => bewerte(1), _ => zug.set(0.0) }
     };
-    let fertig = Memo::new(move |_| schlange.with(VecDeque::is_empty));
-    move || if fertig.get() {
+    let leer = Memo::new(move |_| schlange.with(VecDeque::is_empty));
+    Effect::new(move |_| if leer.get() && let Some(f) = fertig {
+        spawn_local(async move {
+            while warten.try_with_value(|w| !w.is_empty()) == Some(true) { gloo_timers::future::TimeoutFuture::new(50).await; }
+            f.run(());
+        });
+    });
+    move || if leer.get() {
+        if fertig.is_some() { return view! { <p class="leise" role="status">"Einen Moment …"</p><p class="fehler">{fehler}</p> }.into_any(); }
         let g = gewusst.get_value();
         view! { <div class="zettel">{(g == gesamt && gesamt > 0).then(|| view! { <Konfetti/> })}
             <h1>{if g == gesamt { "Alles gewusst!" } else { "Geschafft" }}</h1><p>{format!("{g} von {gesamt} beim ersten Mal gewusst.")}</p>

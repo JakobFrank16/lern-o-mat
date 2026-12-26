@@ -90,7 +90,7 @@ fn auf_fassung_2(c: &mut Connection) -> rusqlite::Result<()> {
     c.execute_batch("PRAGMA foreign_keys=ON;")
 }
 
-const FASSUNG: i64 = 11;
+const FASSUNG: i64 = 12;
 
 /// Fassung 3: Eine Probearbeit umfasst alle Themen und Stufen, im Lernpfad auch über mehrere Zettel. Grafiken im Chat, Sterne, Rückmeldung der KI.
 /// Ältere Arbeiten bleiben für alle, die sie schon bearbeitet haben.
@@ -203,6 +203,16 @@ CREATE TABLE anfrage_material (id INTEGER PRIMARY KEY AUTOINCREMENT, nutzer INTE
 CREATE INDEX anfrage_material_anfrage ON anfrage_material (anfrage);
 PRAGMA user_version=11; COMMIT;";
 
+/// Fassung 12: Lernpfade aus Lerneinheiten. `plan`: die Einheiten mit ihren Schritten, leer heißt neu berechnen. `wuensche`: Themen, zu denen noch ein Lernzettel fehlt.
+/// Geschaffte Schritte bleiben in `gelesen`; daraus entstehen bei älteren Pfaden die geschafften Einheiten. In `etappen` steht nur noch, was an einem Tag zu wiederholen ist.
+const FASSUNG_12: &str = "BEGIN;
+ALTER TABLE pfade ADD COLUMN plan TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE pfade ADD COLUMN minuten INTEGER NOT NULL DEFAULT 20;
+ALTER TABLE pfade ADD COLUMN wuensche TEXT NOT NULL DEFAULT '[]';
+CREATE TABLE stationen (pfad INTEGER NOT NULL REFERENCES pfade ON DELETE CASCADE, einheit INTEGER NOT NULL, art TEXT NOT NULL, sterne INTEGER NOT NULL, am TEXT NOT NULL, PRIMARY KEY (pfad, einheit, art));
+DELETE FROM etappen;
+PRAGMA user_version=12; COMMIT;";
+
 impl Db {
     pub fn oeffne(pfad: &Path) -> rusqlite::Result<Self> {
         let c = Connection::open(pfad)?;
@@ -234,6 +244,7 @@ impl Db {
         if version < 9 { c.execute_batch(FASSUNG_9)?; }
         if version < 10 { c.execute_batch(FASSUNG_10)?; }
         if version < 11 { c.execute_batch(FASSUNG_11)?; }
+        if version < 12 { c.execute_batch(FASSUNG_12)?; }
         // Beim letzten Beenden unterbrochene Aufträge laufen neu.
         c.execute("UPDATE auftraege SET status='wartet' WHERE status='laeuft'", [])?;
         Ok(Self(Mutex::new(c)))

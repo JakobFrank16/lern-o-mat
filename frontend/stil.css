@@ -64,13 +64,6 @@ section+section{border-top:1px solid var(--line);margin-top:28px;padding-top:24p
 button.verweis{display:inline;width:auto;min-height:0;margin:0;padding:8px 0;background:none;color:var(--blue);font-size:1em;font-weight:500;text-align:left}
 .erklaerung{margin:12px 0}
 .abschnitt{text-align:center;margin:0;padding:8px 14px;border-radius:16px;background:var(--blau-bg)}
-ol.weg{position:relative;list-style:none;padding:0;margin:0 auto;max-width:360px}ol.weg svg{position:absolute;inset:0;width:100%;height:100%}
-ol.weg path{fill:none;stroke:var(--line);stroke-width:10;stroke-linecap:round}
-ol.weg li{position:relative;height:112px;width:96px;margin:0 0 0 -48px;display:flex;flex-direction:column;align-items:center;gap:2px;padding-top:4px;line-height:1.2}
-button.knoten{width:64px;height:64px;min-height:0;flex:none;margin:0;padding:0;border-radius:50%;font-size:1.5rem;display:grid;place-items:center;color:var(--ink);background:var(--bg);border:3px solid var(--line);box-shadow:0 5px 0 var(--line);opacity:1}
-.geschafft .knoten{background:linear-gradient(var(--gut-bg),var(--gut-bg)),var(--bg);border-color:var(--gut);box-shadow:0 5px 0 var(--gut)}
-.dran .knoten{color:#fff;background:linear-gradient(180deg,color-mix(in srgb,var(--knopf) 88%,#fff),var(--knopf));border-color:var(--edge);box-shadow:0 5px 0 color-mix(in srgb,var(--knopf) 65%,#000)}
-.weg .leise,.weg .sterne{margin-top:6px;padding:1px 8px;border-radius:9px;background:var(--bg)}
 .sterne i{font-style:normal;color:var(--line)}.sterne i.voll,.stern{color:var(--stern)}.gross{font-size:3.2rem;line-height:1.1;text-align:center}
 .chat{display:flex;flex-direction:column;gap:10px;margin-bottom:14px}
 .blase{max-width:88%;border-radius:22px;padding:8px 15px;background:var(--karte)}
@@ -146,7 +139,7 @@ body::after{content:"";position:fixed;z-index:-1;inset:0;pointer-events:none;bac
 .tabs>i{position:absolute;z-index:-1;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/var(--n));border-radius:999px;background:var(--paper);transform:translateX(calc(var(--i)*100%));transition:transform .5s var(--feder),scale .35s var(--feder);isolation:isolate}
 .tabs a{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;min-height:calc(var(--taste) + 6px);padding:4px 2px;color:var(--ink);text-decoration:none;font-size:min(.7rem,2.75vw);letter-spacing:-.02em;font-weight:600;border-radius:999px;transition:scale .4s var(--feder),color .2s;-webkit-tap-highlight-color:transparent}.tabs a:active{scale:1.12}.tabs a[aria-current]{color:var(--blue)}
 .tabs span{max-width:100%;overflow:hidden;text-overflow:ellipsis}
-body:has(.werkzeug) .tabs{translate:0 130%;opacity:0;pointer-events:none}
+body:has(.werkzeug,.bewertung,.frage-a,.frage-b) .tabs{translate:0 130%;opacity:0;pointer-events:none}
 .werkzeug{width:fit-content;max-width:calc(100% - 2*var(--rand));padding:5px;border-radius:calc(var(--taste)/2 + 6px);animation:werden .45s var(--ruhig);text-align:center}.werkzeug p{max-width:17rem;margin:6px 12px}
 .reihe{display:flex;justify-content:center;gap:4px}
 .ausklapp{display:grid;grid-template-rows:0fr;width:calc(var(--taste)*3);opacity:0;transition:grid-template-rows .5s var(--feder),width .5s var(--feder),opacity .25s}.ausklapp>div{overflow:hidden;min-height:0}
@@ -164,17 +157,10 @@ body:has(.werkzeug) .tabs{translate:0 130%;opacity:0;pointer-events:none}
 .blatt::backdrop{background:rgb(0 0 0/.28);animation:ein .3s}
 .blatt-innen{padding:0 22px 22px;max-width:34rem;margin:auto}.griff{padding:10px 0 14px;touch-action:none;cursor:grab}.griff i{display:block;width:40px;height:5px;margin:auto;border-radius:9px;background:var(--leise);opacity:.6}
 .voll .blatt-innen{padding-top:env(safe-area-inset-top)}.blatt-kopf{display:flex;justify-content:space-between;align-items:center}.blatt-kopf h2{margin:0}.probe-text{text-align:center;overflow-wrap:anywhere}
-@media(min-width:60rem) and (min-height:34rem){.tabs{bottom:auto;top:calc(8px + env(safe-area-inset-top))}.tabs a{flex-direction:row;gap:6px;min-height:calc(var(--taste) - 6px);font-size:.85rem}.tabs{width:36rem}.tabs .symbol{width:1.25rem;height:1.25rem}body:has(.werkzeug) .tabs{translate:0 -130%}}
+@media(min-width:60rem) and (min-height:34rem){.tabs{bottom:auto;top:calc(8px + env(safe-area-inset-top))}.tabs a{flex-direction:row;gap:6px;min-height:calc(var(--taste) - 6px);font-size:.85rem}.tabs{width:36rem}.tabs .symbol{width:1.25rem;height:1.25rem}body:has(.werkzeug,.bewertung,.frage-a,.frage-b) .tabs{translate:0 -130%}}
 /* Stetige Ecken, wo der Browser sie kann; Kapseln bleiben rund. */
 @supports(corner-shape:squircle){.zettel,.box,figure,.warnung,.vorn,.hinten,.blatt,textarea,select,.inhalt,input:not([type=checkbox],[type=range],[type=search]){corner-shape:squircle}.zettel,.vorn,.hinten{--r:var(--r2,42px)}}
 BE.abschnitt{text-align:center;margin:0;padding:8px 14px;border-radius:16px;background:var(--blau-bg)}
-ol.weg{position:relative;list-style:none;padding:0;margin:0 auto;max-width:360px}ol.weg svg{position:absolute;inset:0;width:100%;height:100%}
-ol.weg path{fill:none;stroke:var(--line);stroke-width:10;stroke-linecap:round}
-ol.weg li{position:relative;height:112px;width:96px;margin:0 0 0 -48px;display:flex;flex-direction:column;align-items:center;gap:2px;padding-top:4px;line-height:1.2}
-button.knoten{width:64px;height:64px;min-height:0;flex:none;margin:0;padding:0;border-radius:50%;font-size:1.5rem;display:grid;place-items:center;color:var(--ink);background:var(--bg);border:3px solid var(--line);box-shadow:0 5px 0 var(--line);opacity:1}
-.geschafft .knoten{background:linear-gradient(var(--gut-bg),var(--gut-bg)),var(--bg);border-color:var(--gut);box-shadow:0 5px 0 var(--gut)}
-.dran .knoten{color:#fff;background:linear-gradient(180deg,color-mix(in srgb,var(--knopf) 88%,#fff),var(--knopf));border-color:var(--edge);box-shadow:0 5px 0 color-mix(in srgb,var(--knopf) 65%,#000)}
-.weg .leise,.weg .sterne{margin-top:6px;padding:1px 8px;border-radius:9px;background:var(--bg)}
 .sterne i{font-style:normal;color:var(--line)}.sterne i.voll,.stern{color:var(--stern)}.gross{font-size:3.2rem;line-height:1.1;text-align:center}UNG
 @keyframes werden{from{opacity:0;scale:.92;-webkit-backdrop-filter:blur(0);backdrop-filter:blur(0)}}@keyframes hoch{from{translate:0 60%;opacity:0}}@keyframes ein{from{opacity:0}}
 @media(prefers-reduced-motion:reduce){*,::before,::after,::backdrop{transition:none!important;animation:none!important}.konfetti{display:none}}

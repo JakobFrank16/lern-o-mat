@@ -75,6 +75,18 @@ pub fn lade<T: DeserializeOwned + Clone + Send + Sync + 'static>(pfad: impl Into
     g
 }
 
+/// Ein Schritt innerhalb einer Seite bekommt einen Platz im Verlauf. So führt „Zurück“, auch die Geste am Handy, einen Schritt zurück statt aus der Seite.
+pub fn merke_schritt(n: usize) { if let Ok(h) = window().history() { let _ = h.push_state(&wasm_bindgen::JsValue::from_f64(n as f64), ""); } }
+/// Meldet, zu welchem gemerkten Schritt der Verlauf gegangen ist; 0 ist der Anfang der Seite.
+pub fn bei_zurueck(tu: impl Fn(usize) + 'static) {
+    let h = window_event_listener_untyped("popstate", move |ev| {
+        let n = js_sys::Reflect::get(&ev, &"state".into()).ok().and_then(|s| s.as_f64()).unwrap_or(0.0);
+        tu(n as usize);
+    });
+    on_cleanup(move || h.remove());
+}
+pub fn zurueck_um(n: i32) { if let Ok(h) = window().history() { let _ = h.go_with_delta(n); } }
+
 pub fn gehe(ziel: &str) { let _ = window().location().set_hash(ziel); }
 
 pub fn datum(sekunden: i64) -> String {
@@ -85,6 +97,17 @@ pub fn datum(sekunden: i64) -> String {
 pub fn heute() -> chrono::NaiveDate {
     let d = js_sys::Date::new_0();
     chrono::NaiveDate::from_ymd_opt(d.get_full_year() as i32, d.get_month() + 1, d.get_date()).unwrap_or_default()
+}
+
+const WOCHENTAGE: [&str; 7] = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+/// „Mi 30.12.“
+pub fn tag_text(d: chrono::NaiveDate) -> String {
+    use chrono::Datelike;
+    format!("{} {}.{}.", WOCHENTAGE[d.weekday().num_days_from_monday() as usize], d.day(), d.month())
+}
+/// „Heute“, „Morgen“, „Übermorgen“ oder das Datum.
+pub fn tag_name(d: chrono::NaiveDate) -> String {
+    match (d - heute()).num_days() { 0 => "Heute".into(), 1 => "Morgen".into(), 2 => "Übermorgen".into(), _ => tag_text(d) }
 }
 
 pub fn mische<T>(v: &mut [T]) {

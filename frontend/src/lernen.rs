@@ -1,5 +1,5 @@
 //! Bereich „Lernen“: zu jedem Lernzettel Lernpfad, Karten, Quiz und Probearbeiten.
-use crate::{Wer, gestaltung::{gestalt, wort}, konto::Sicher, lesen::stand_balken, netz::*, pfad::noch, zettel::note_schild};
+use crate::{Wer, figur::Figur, gestaltung::{gestalt, wort}, konto::Sicher, lesen::stand_balken, netz::*, pfad::noch, zettel::note_schild};
 use gemeinsam::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -14,6 +14,11 @@ fn heute_text(p: &PfadKurz) -> String {
 #[component]
 pub fn Uebersicht() -> impl IntoView {
     view! { <h1>{move || wort("seite-lernen")}</h1>
+        <div class="zettel plan-einladung"><Figur pose="winkt"/><h2>"Was steht als Nächstes an?"</h2><p>"Sag mir Fach und Termin, ich plane den Weg dorthin."</p><a class="knopf" href="#/neuer-pfad">"Lernplan erstellen"</a></div>
+        {lade::<Vec<PfadKurz>>("/api/pfade").zeige(|mut l| { l.retain(|p| p.auto.is_none()); (!l.is_empty()).then(|| view! {
+            <h2 class="fach">"Deine Lernpläne"</h2>
+            <div class="raster">{l.into_iter().map(|p| view! { <a class="zettel" href=format!("#/pfad/{}", p.id)><h3>{p.titel.clone()}</h3>{balken(p.fortschritt)}<p class="leise">{format!("{} von {} Einheiten · {}{}", p.einheiten_fertig, p.einheiten, heute_text(&p), if p.termin { format!(" · {}", noch(p.tage)) } else { String::new() })}</p></a> }).collect_view()}</div>
+        }) })}
         {lade::<Vec<LernStoff>>("/api/lernen").zeige(|l| {
             if l.is_empty() { return view! { <div class="zettel"><p>"Sobald du einen Lernzettel hast, findest du hier den Lernpfad und die Karten dazu."</p></div> }.into_any(); }
             l.chunk_by(|a, b| a.stand.fach == b.stand.fach).map(|fach| view! {
@@ -28,11 +33,6 @@ pub fn Uebersicht() -> impl IntoView {
                 </a> }).collect_view()}</div>
             }).collect_view().into_any()
         })}
-        {lade::<Vec<PfadKurz>>("/api/pfade").zeige(|mut l| { l.retain(|p| p.auto.is_none()); (!l.is_empty()).then(|| view! {
-            <h2 class="fach">"Arbeiten über mehrere Zettel"</h2>
-            <div class="raster">{l.into_iter().map(|p| view! { <a class="zettel" href=format!("#/pfad/{}", p.id)><h3>{p.titel.clone()}</h3>{balken(p.fortschritt)}<p class="leise">{format!("{} · {}", heute_text(&p), noch(p.tage))}</p></a> }).collect_view()}</div>
-        }) })}
-        <a class="knopf alt" href="#/neuer-pfad">"Arbeit über mehrere Zettel planen"</a>
     }
 }
 
@@ -61,7 +61,7 @@ pub fn Eins(id: i64) -> impl IntoView {
     // Solange die KI noch Probearbeiten schreibt, ab und zu nachsehen.
     Effect::new(move |_| if z.wert.with(|w| matches!(w, Some(Ok(z)) if z.in_arbeit > 0)) { set_timeout(move || z.neu(), std::time::Duration::from_secs(10)); });
     let pfad_block = move |s: LernStoff| (!s.weg).then_some(s.pfad).flatten().map(|p| view! { <div class="zettel"><h2>{wort("pfad")}</h2>{balken(p.fortschritt)}
-        <p class="leise">{heute_text(&p)}{p.termin.then(|| format!(" · Arbeit {}", noch(p.tage).to_lowercase()))}" · "<span class="stern">"★"</span>{format!(" {} von {}", p.sterne, p.sterne_moeglich)}</p>
+        <p class="leise">{format!("{} von {} Einheiten · {}", p.einheiten_fertig, p.einheiten, heute_text(&p))}{p.termin.then(|| format!(" · Arbeit {}", noch(p.tage).to_lowercase()))}" · "<span class="stern">"★"</span>{format!(" {} von {}", p.sterne, p.sterne_moeglich)}</p>
         <a class="knopf" href=format!("#/pfad/{}", p.id)>{if p.fortschritt == 0 { wort("pfad-start") } else { "Weiterlernen".into() }}</a></div> });
     let karten_block = move |s: LernStoff| (!s.weg && s.stand.fragen > 0).then(|| view! { <div class="zettel"><h2>{wort("karten")}</h2>{stand_balken(&s.stand)}
         <p class="leise">{match s.stand.faellig { _ if s.stand.gewusst + s.stand.faellig == 0 => format!("{} neue Karten", s.stand.fragen), 0 => "Heute nichts zu wiederholen ✓".into(), 1 => "1 Karte wiederholen".into(), n => format!("{n} Karten wiederholen") }}</p>

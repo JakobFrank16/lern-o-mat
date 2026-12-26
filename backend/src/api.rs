@@ -1,13 +1,13 @@
-//! Schnittstelle: Vorhaben (Erstellen), Zettel, Üben, Probearbeiten, Lernpfade.
+//! Schnittstelle: Vorhaben (Erstellen), Zettel, Üben, Probearbeiten.
 use crate::auth::{Admin, Nutzer};
 use crate::db::{als_json, aus_json, heute, jetzt};
-use crate::{export, Fehler, ki, lernen, Mitte, R};
+use crate::{export, Fehler, ki, lernen, pfad, Mitte, R};
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
-use gemeinsam::lernpfad::{self, Etappe, FrageRef, Kartenstand, SchrittRef, Stand, Stoff};
+use gemeinsam::lernpfad::{FrageRef, Kartenstand};
 use gemeinsam::*;
 use rusqlite::{Row, params};
 use serde::Deserialize;
@@ -112,10 +112,7 @@ fn pfad_zu(m: &Mitte, vorhaben: i64) -> R<Option<i64>> {
 /// Trägt den gewünschten Termin beim Lernpfad des neuen Zettels ein. Kamen Kapitel erst beim zweiten Versuch dazu, werden sie ergänzt.
 pub fn pfad_anlegen(m: &Mitte, vorhaben: i64, p: &PfadWunsch) -> R<()> {
     let Some((zettel, admin)) = m.db.eins("SELECT z.id, n.id FROM lernzettel z, nutzer n WHERE z.vorhaben = ? AND n.admin ORDER BY n.id LIMIT 1", [vorhaben], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? else { return Ok(()) };
-    lernen::benutzt(m, admin, &[zettel])?;
-    let id = lernen::auto_pfad(m, admin, zettel, &p.titel)?;
-    if m.db.zahl("SELECT termin FROM pfade WHERE id = ?", [id])? == 0 { lernen::setze_termin(m, id, &p.titel, p.datum, p.ziel)?; }
-    Ok(())
+    pfad::mit_wunsch(m, admin, zettel, p)
 }
 
 pub async fn vorhaben_liste(State(m): State<Mitte>, _: Admin) -> R<Json<Vec<Vorhaben>>> {
@@ -137,7 +134,7 @@ pub async fn vorhaben_anlegen(m: &Mitte, mut a: NeuesVorhaben, fotos_folgen: boo
     if a.fach.is_empty() || !(5..=13).contains(&a.klasse) { return Err(Fehler::eingabe("Wähle Fach und Klasse.")); }
     if !LAENDER.contains(&a.land.as_str()) || !SCHULARTEN.contains(&a.schulart.as_str()) { return Err(Fehler::eingabe("Wähle Bundesland und Schulart.")); }
     if a.internet && a.themen.is_empty() { return Err(Fehler::eingabe("Gib mindestens ein Thema an. Ohne Thema weiß die App nicht, wonach sie suchen soll.")); }
-    if let Some(p) = &mut a.pfad { p.titel = pfad_pruefen(&p.titel, p.datum, p.ziel)?; }
+    if let Some(p) = &mut a.pfad { pfad::wunsch_pruefen(p)?; }
     if a.themen.len() > 40 { return Err(Fehler::eingabe("Höchstens 40 Themen auf einmal.")); }
     if !a.werk.is_empty() && namen(m, &a.werk)?.is_empty() && let Some(n) = ki::schlage_nach(m, &a.werk).await {
         m.db.tu("INSERT OR REPLACE INTO werke VALUES (?, ?)", params![a.werk, als_json(&n)])?;
@@ -313,9 +310,9 @@ pub const SICHTBAR: &str = concat!("(", voll!(), " OR ", einzeln!(), "))");
 const LESEN: &str = concat!("(", voll!(), " OR ", einzeln!(), " AND f.art = 'lesen'))");
 const QUIZ: &str = concat!("(", voll!(), " OR ", einzeln!(), " AND f.art = 'quiz'))");
 /// Darf die Person die Probearbeit mit diesem Kürzel in der Abfrage sehen?
-fn probe_sichtbar(p: &str) -> String { format!("({VOLL} OR {} AND f.art = 'probe' AND f.probe = {p}.id))", einzeln!()) }
+pub fn probe_sichtbar(p: &str) -> String { format!("({VOLL} OR {} AND f.art = 'probe' AND f.probe = {p}.id))", einzeln!()) }
 /// Dasselbe auch für die zusammengesetzte Arbeit (`p`) eines Lernpfads: Dafür müssen alle ihre Quellen sichtbar sein. Ältere kennen nur den Pfad.
-fn arbeit_sichtbar() -> String {
+pub fn arbeit_sichtbar() -> String {
     format!("CASE WHEN p.pfad IS NULL THEN {} WHEN p.quellen = '[]' THEN NOT EXISTS (SELECT 1 FROM pfade x, json_each(x.zettel) j JOIN zettel k ON k.id = j.value JOIN lernzettel z ON z.id = k.ganz WHERE x.id = p.pfad AND NOT {VOLL})
         ELSE NOT EXISTS (SELECT 1 FROM json_each(p.quellen) j LEFT JOIN probearbeiten q ON q.id = j.value LEFT JOIN lernzettel z ON z.id = q.zettel WHERE q.id IS NULL OR NOT {}) END", probe_sichtbar("p"), probe_sichtbar("q"))
 }
@@ -350,6 +347,11 @@ pub fn kapitel(m: &Mitte, id: i64) -> R<Vec<Kapitel>> {
 }
 
 /// Alle Lernzettel, von denen die Person etwas sehen darf, nach Fach geordnet.
+/// Lernzettel zu diesen Kapiteln, die die Person lesen und üben darf.
+pub fn zettel_mit_quiz(m: &Mitte, n: &Nutzer, kapitel: &[i64]) -> R<Vec<ZettelKurz>> {
+    Ok(m.db.alle(&format!("SELECT {} FROM lernzettel z WHERE z.id IN (SELECT k.ganz FROM zettel k JOIN json_each(?2) j ON j.value = k.id) AND {LESEN} AND {QUIZ} ORDER BY z.id", kurz()), params![n.0.id, als_json(&kapitel)], kurz_aus)?)
+}
+
 pub fn sichtbare(m: &Mitte, n: &Nutzer) -> R<Vec<ZettelKurz>> {
     Ok(m.db.alle(&format!("SELECT {} FROM lernzettel z WHERE {SICHTBAR} ORDER BY z.fach, z.id DESC", kurz()), [n.0.id], kurz_aus)?)
 }
@@ -365,7 +367,7 @@ pub async fn zettel_liste(State(m): State<Mitte>, n: Nutzer) -> R<Json<Vec<Zette
     Ok(Json(l))
 }
 
-fn karten(m: &Mitte, nutzer: i64) -> R<BTreeMap<FrageRef, Kartenstand>> {
+pub fn karten(m: &Mitte, nutzer: i64) -> R<BTreeMap<FrageRef, Kartenstand>> {
     Ok(m.db.alle("SELECT zettel, frage, fach, zuletzt FROM karten WHERE nutzer = ?", [nutzer], |r| {
         Ok((FrageRef { zettel: r.get(0)?, frage: r.get(1)? }, Kartenstand { fach: r.get(2)?, zuletzt: r.get::<_, String>(3)?.parse().ok() }))
     })?.into_iter().collect())
@@ -544,7 +546,7 @@ pub fn bearbeitung(m: &Mitte, n: &Nutzer, id: i64) -> R<Bearbeitung> {
 /// Öffnet die angefangene Arbeit oder beginnt eine neue.
 pub async fn probearbeit_start(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<Json<Bearbeitung>> { beginne(&m, &n, id) }
 
-fn beginne(m: &Mitte, n: &Nutzer, id: i64) -> R<Json<Bearbeitung>> {
+pub fn beginne(m: &Mitte, n: &Nutzer, id: i64) -> R<Json<Bearbeitung>> {
     let aufgaben = m.db.eins(&format!("SELECT p.aufgaben FROM probearbeiten p JOIN lernzettel z ON z.id = p.zettel WHERE p.id = ?2 AND (p.pfad IS NULL OR p.pfad IN (SELECT id FROM pfade WHERE nutzer = ?1)) AND {}", arbeit_sichtbar()), [n.0.id, id], |r| r.get::<_, String>(0))?.ok_or_else(Fehler::fehlt)?;
     let b = match m.db.eins("SELECT id FROM bearbeitungen WHERE probearbeit = ? AND nutzer = ? AND NOT abgegeben", [id, n.0.id], |r| r.get(0))? {
         Some(b) => b,
@@ -604,195 +606,4 @@ pub async fn punkte(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>, Json
     if p.len() != b.aufgaben.len() || p.iter().zip(&b.aufgaben).any(|(p, a)| p.is_some_and(|p| !(0.0..=f64::from(a.punkte)).contains(&p))) { return Err(Fehler::eingabe("Trage höchstens die erreichbaren Punkte ein.")); }
     m.db.tu("UPDATE bearbeitungen SET punkte = ? WHERE id = ?", params![als_json(&p), id])?;
     Ok(Json(bearbeitung(&m, &n, id)?))
-}
-
-// ── Lernpfad ──────────────────────────────────────────────────────────────
-
-pub struct PfadRoh { id: i64, titel: String, datum: chrono::NaiveDate, ziel: u8, zettel: Vec<i64>, erstellt: i64, auto: Option<i64>, termin: bool, benutzt: i64 }
-
-fn pfad_aus(r: &Row) -> rusqlite::Result<PfadRoh> {
-    let (datum, termin): (chrono::NaiveDate, bool) = (r.get::<_, String>(2)?.parse().unwrap_or_default(), r.get(7)?);
-    // Ohne Termin läuft der Plan nie ab.
-    let datum = if termin { datum } else { datum.max(heute() + chrono::Duration::days(3)) };
-    Ok(PfadRoh { id: r.get(0)?, titel: r.get(1)?, datum, ziel: r.get(3)?, zettel: aus_json(&r.get::<_, String>(4)?), erstellt: r.get(5)?, auto: r.get(6)?, termin, benutzt: r.get(8)? })
-}
-const PFAD: &str = "SELECT id, titel, datum, ziel, zettel, erstellt, auto, termin, coalesce((SELECT l.benutzt FROM lernstoff l WHERE l.nutzer = pfade.nutzer AND l.zettel = pfade.auto), pfade.benutzt) FROM pfade";
-
-/// So viele alte Fragen kommen in jeder Station dazu.
-const AUFFRISCHEN: usize = 3;
-
-pub fn pfad_ganz(m: &Mitte, n: &Nutzer, p: PfadRoh) -> R<Pfad> {
-    let tag = heute();
-    // Gelöschte oder zurückgezogene Zettel fallen einfach heraus. Gespeichert sind Kapitel.
-    let mut zettel = Vec::<ZettelKurz>::new();
-    let mut alle = Vec::<(i64, Kapitel)>::new();
-    let ganze = m.db.alle(&format!("SELECT {} FROM lernzettel z WHERE z.id IN (SELECT k.ganz FROM zettel k JOIN json_each(?2) j ON j.value = k.id) AND {LESEN} AND {QUIZ} ORDER BY z.id", kurz()), params![n.0.id, als_json(&p.zettel)], kurz_aus)?;
-    for g in ganze {
-        let k: Vec<_> = kapitel(m, g.id)?.into_iter().filter(|k| p.zettel.contains(&k.id)).map(|k| (g.id, k)).collect();
-        if !k.is_empty() { alle.extend(k); zettel.push(g); }
-    }
-    // In der Reihenfolge, in der sie gewählt wurden.
-    alle.sort_by_key(|(_, k)| p.zettel.iter().position(|z| *z == k.id));
-    let stoff: Vec<Stoff> = alle.iter().map(|(_, k)| Stoff {
-        zettel: k.id, ganz: p.id, schritte: k.inhalt.erklaerschritte.len() as u32,
-        fragen: k.inhalt.fragen.iter().zip(k.inhalt.schritt_je_frage()).map(|(f, s)| (f.id, f.stufe, s)).collect(),
-    }).collect();
-    let gelesen: std::collections::BTreeMap<SchrittRef, u8> = m.db.alle("SELECT zettel, schritt, sterne FROM gelesen WHERE pfad = ?", [p.id], |r| Ok((SchrittRef { zettel: r.get(0)?, schritt: r.get(1)? }, r.get(2)?)))?.into_iter().collect();
-    // Eine Arbeit für den ganzen Pfad: die eigene, bei nur einem Lernzettel dessen Arbeit.
-    let einziger = if let [z] = &zettel[..] { z.id } else { 0 };
-    let letzte = m.db.eins("SELECT b.id FROM bearbeitungen b JOIN probearbeiten p ON p.id = b.probearbeit WHERE b.nutzer = ? AND b.abgegeben AND b.am >= ? AND p.gesamt AND (p.pfad = ? OR p.zettel = ? AND p.pfad IS NULL) ORDER BY b.id DESC LIMIT 1", [n.0.id, p.erstellt, p.id, einziger], |r| r.get::<_, i64>(0))?;
-    let geschrieben = letzte.is_some();
-    let stand = Stand { gelesen: gelesen.keys().copied().collect(), karten: karten(m, n.0.id)?, probearbeiten: geschrieben.then_some(p.id).into_iter().collect() };
-
-    // Die Etappe von heute steht fest, sobald sie einmal berechnet ist, sonst wüchse sie beim Abarbeiten nach.
-    let mut etappe = match m.db.eins("SELECT inhalt FROM etappen WHERE pfad = ? AND tag = ?", params![p.id, tag.to_string()], |r| r.get::<_, String>(0))? {
-        Some(e) => aus_json(&e),
-        None => {
-            let e = lernpfad::etappe(&stoff, &stand, p.ziel, tag, p.datum);
-            m.db.tu("INSERT OR IGNORE INTO etappen VALUES (?, ?, ?)", params![p.id, tag.to_string(), als_json(&e)])?;
-            e
-        }
-    };
-    let einheiten = lernpfad::einheiten(&stoff, p.ziel);
-    let fragen: HashSet<FrageRef> = einheiten.iter().flat_map(|e| e.1.iter().copied()).collect();
-    etappe.lesen.retain(|s| einheiten.iter().any(|e| e.0 == *s));
-    etappe.fragen.retain(|f| fragen.contains(f));
-
-    let gekonnt = |f: &FrageRef| stand.karten.get(f).is_some_and(|k| k.zuletzt == Some(tag) && k.fach > 0);
-    let wiederholen: Vec<FrageRef> = lernpfad::wiederholung(&stoff, &etappe, p.ziel).into_iter().filter(|f| !gekonnt(f)).collect();
-    let mut dran_vergeben = !wiederholen.is_empty();
-    let mut stationen: Vec<Station> = einheiten.into_iter().map(|(schritt, fragen)| {
-        let (ganz, k) = alle.iter().find(|a| a.1.id == schritt.zettel).expect("Einheiten stammen aus diesen Kapiteln");
-        let s = if stand.gelesen.contains(&schritt) { StationsStand::Geschafft } else if dran_vergeben { StationsStand::Gesperrt } else { dran_vergeben = true; StationsStand::Dran };
-        Station { schritt, zettel: *ganz, kapitel: k.thema.clone(), fragen, auffrischen: vec![], sterne: gelesen.get(&schritt).copied().unwrap_or(0), stand: s, heute: etappe.lesen.contains(&schritt) }
-    }).collect();
-
-    // Zum Festigen kommen in jeder Station auch frühere Themen dran.
-    let mut frueher = vec![];
-    for s in &mut stationen {
-        s.auffrischen = lernpfad::auffrischen(&frueher, s.schritt.zettel, &stand.karten, tag, AUFFRISCHEN);
-        if s.stand == StationsStand::Geschafft { frueher.push((s.schritt, s.fragen.clone())); }
-    }
-
-    let tage_bis = (p.datum - tag).num_days();
-    let durch = wiederholen.is_empty() && stationen.iter().all(|s| s.stand == StationsStand::Geschafft);
-    let mut bereit = !zettel.is_empty();
-    for z in &zettel { bereit &= neueste_arbeit(m, n, z.id)?.is_some(); }
-    let probe = PfadProbe { bereit, geschrieben, frei: durch || tage_bis <= 1, note: letzte.and_then(|b| bearbeitung(m, n, b).ok()).and_then(|b| b.note) };
-    let probe_heute = usize::from(bereit && !geschrieben && !etappe.probearbeiten.is_empty());
-    let offen = wiederholen.len() + etappe.lesen.iter().filter(|s| !stand.gelesen.contains(s)).count() + probe_heute;
-    let tage = lernpfad::vorschau(&stoff, &stand, p.ziel, tag, p.datum, Some(&etappe)).into_iter()
-        .map(|(tag, e): (_, Etappe)| PfadTag { tag, lesen: e.lesen.len() as u32, fragen: lernpfad::wiederholung(&stoff, &e, p.ziel).len() as u32, probearbeiten: e.probearbeiten.len() as u32 }).collect();
-    let kurz = PfadKurz { id: p.id, titel: p.titel, datum: p.datum, ziel: p.ziel, tage: tage_bis, fortschritt: lernpfad::fortschritt(&stoff, &stand, p.ziel), heute_offen: if tage_bis > 0 { offen as u32 } else { 0 },
-        sterne: stationen.iter().map(|s| u32::from(s.sterne)).sum(), sterne_moeglich: 3 * stationen.len() as u32,
-        auto: p.auto, termin: p.termin, bleibt: ((p.benutzt + BEHALTEN_TAGE * lernen::TAG - jetzt()) / lernen::TAG).max(if p.termin { tage_bis } else { 0 }).max(0) };
-    Ok(Pfad { kurz, wiederholen, stationen, probe, tage, zettel })
-}
-
-pub fn pfad_roh(m: &Mitte, n: &Nutzer, id: i64) -> R<PfadRoh> {
-    m.db.eins(&format!("{PFAD} WHERE id = ? AND nutzer = ?"), [id, n.0.id], pfad_aus)?.ok_or_else(Fehler::fehlt)
-}
-
-pub async fn pfade(State(m): State<Mitte>, n: Nutzer) -> R<Json<Vec<PfadKurz>>> {
-    let roh = m.db.alle(&format!("{PFAD} WHERE nutzer = ? ORDER BY datum"), [n.0.id], pfad_aus)?;
-    Ok(Json(roh.into_iter().map(|p| pfad_ganz(&m, &n, p).map(|p| p.kurz)).collect::<R<_>>()?))
-}
-
-/// Prüft die Angaben zu einem Lernpfad und liefert seinen Titel.
-fn pfad_pruefen(titel: &str, datum: chrono::NaiveDate, ziel: u8) -> R<String> {
-    if !(1..=365).contains(&(datum - heute()).num_days()) { return Err(Fehler::eingabe("Das Datum muss in der Zukunft liegen, höchstens ein Jahr.")); }
-    if !(1..=4).contains(&ziel) { return Err(Fehler::eingabe("Wähle eine Zielnote von 1 bis 4.")); }
-    let titel: String = titel.trim().chars().take(80).collect();
-    Ok(if titel.is_empty() { "Klassenarbeit".into() } else { titel })
-}
-
-pub async fn pfad_neu(State(m): State<Mitte>, n: Nutzer, Json(p): Json<NeuerPfad>) -> R<Json<i64>> {
-    let titel = pfad_pruefen(&p.titel, p.datum, p.ziel)?;
-    if p.zettel.is_empty() || p.zettel.len() > 40 { return Err(Fehler::eingabe("Wähle 1 bis 40 Lernzettel aus.")); }
-    // Jeder Pfad wird beim Öffnen der Übersicht neu berechnet; sehr viele hielten den Server für alle auf.
-    if m.db.zahl("SELECT count(*) FROM pfade WHERE nutzer = ? AND auto IS NULL", [n.0.id])? >= 50 { return Err(Fehler::eingabe("Du hast schon 50 Lernpfade. Lösche zuerst einen alten.")); }
-    let mut kapitel_ids = vec![];
-    for z in &p.zettel {
-        let k = zettel_kurz(&m, &n, *z)?;
-        if !k.lesen || !k.quiz { return Err(Fehler::eingabe(&format!("Für einen Lernpfad brauchst du Lernzettel und Quiz. Bei „{}“ ist nicht beides freigegeben.", k.titel))); }
-        kapitel_ids.extend(kapitel(&m, *z)?.into_iter().map(|k| k.id));
-    }
-    lernen::benutzt(&m, n.0.id, &p.zettel)?;
-    // Zu einem einzelnen Lernzettel gibt es den Pfad schon: Er bekommt nur den Termin.
-    if let [z] = p.zettel[..] {
-        let id = lernen::auto_pfad(&m, n.0.id, z, &titel)?;
-        lernen::setze_termin(&m, id, &titel, p.datum, p.ziel)?;
-        return Ok(Json(id));
-    }
-    Ok(Json(m.db.neu("INSERT INTO pfade (nutzer, titel, datum, ziel, zettel, erstellt, benutzt) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        params![n.0.id, titel, p.datum.to_string(), p.ziel, als_json(&kapitel_ids), jetzt(), jetzt()])?))
-}
-
-pub async fn pfad_eins(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<Json<Pfad>> {
-    let p = pfad_ganz(&m, &n, pfad_roh(&m, &n, id)?)?;
-    pfad_benutzt(&m, &n, &p)?;
-    Ok(Json(p))
-}
-
-/// Mit dem Pfad wird gelernt: Er und alles zu seinen Lernzetteln bleibt weitere zehn Tage.
-fn pfad_benutzt(m: &Mitte, n: &Nutzer, p: &Pfad) -> R<()> {
-    m.db.tu("UPDATE pfade SET benutzt = ? WHERE id = ?", [jetzt(), p.kurz.id])?;
-    lernen::benutzt(m, n.0.id, &p.zettel.iter().map(|z| z.id).collect::<Vec<_>>())
-}
-
-/// Datum der Arbeit und Zielnote eintragen oder ändern.
-pub async fn pfad_termin(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>, Json(t): Json<PfadTermin>) -> Leer {
-    let p = pfad_roh(&m, &n, id)?;
-    pfad_pruefen(&p.titel, t.datum, t.ziel)?;
-    lernen::setze_termin(&m, id, &p.titel, t.datum, t.ziel)?;
-    OK
-}
-
-pub async fn pfad_weg(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> Leer {
-    // Der Pfad eines Lernzettels käme sonst beim nächsten Öffnen von selbst wieder.
-    match pfad_roh(&m, &n, id)?.auto { Some(z) => lernen::raeume(&m, n.0.id, z)?, None => { m.db.tu("DELETE FROM pfade WHERE id = ? AND nutzer = ?", [id, n.0.id])?; } }
-    OK
-}
-
-/// Die normale geht vor; nur wenn es keine gibt, die schwere.
-fn neueste_arbeit(m: &Mitte, n: &Nutzer, zettel: i64) -> R<Option<i64>> {
-    Ok(m.db.eins(&format!("SELECT p.id FROM probearbeiten p JOIN lernzettel z ON z.id = p.zettel WHERE z.id = ?2 AND p.gesamt AND p.pfad IS NULL AND {} ORDER BY p.schwer, p.id DESC LIMIT 1", probe_sichtbar("p")), [n.0.id, zettel], |r| r.get(0))?)
-}
-
-/// Öffnet die Probearbeit des Pfads. Bei mehreren Lernzetteln entsteht sie aus deren Aufgaben, ohne KI.
-pub async fn pfad_probe(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<Json<Bearbeitung>> {
-    let p = pfad_ganz(&m, &n, pfad_roh(&m, &n, id)?)?;
-    if !p.probe.bereit { return Err(Fehler(StatusCode::CONFLICT, "Die Probearbeit wird noch geschrieben.".into())); }
-    if !p.probe.frei { return Err(Fehler(StatusCode::CONFLICT, "Die Probearbeit ist noch gesperrt.".into())); }
-    let mut quellen = vec![];
-    for z in &p.zettel { quellen.extend(neueste_arbeit(&m, &n, z.id)?); }
-    if let [eine] = quellen[..] { return beginne(&m, &n, eine); }
-    let da = m.db.eins(&format!("SELECT p.id FROM probearbeiten p JOIN lernzettel z ON z.id = p.zettel WHERE p.pfad = ?2 AND {} ORDER BY p.id DESC LIMIT 1", arbeit_sichtbar()), [n.0.id, id], |r| r.get(0))?;
-    let arbeit = match da {
-        Some(a) => a,
-        None => {
-            let mut arbeiten = vec![];
-            for q in &quellen { arbeiten.extend(m.db.eins("SELECT aufgaben FROM probearbeiten WHERE id = ?", [q], |r| r.get::<_, String>(0))?.map(|a| aus_json::<Vec<Aufgabe>>(&a))); }
-            let aufgaben = ganze_arbeit(arbeiten);
-            m.db.neu("INSERT INTO probearbeiten (zettel, titel, schwer, minuten, aufgaben, gesamt, pfad, quellen) VALUES (?, ?, 0, ?, ?, 1, ?, ?)", params![p.zettel[0].id, p.kurz.titel, minuten(&aufgaben), als_json(&aufgaben), id, als_json(&quellen)])?
-        }
-    };
-    beginne(&m, &n, arbeit)
-}
-
-/// Schließt eine Station ab, wenn sie dran ist und ihre Fragen sitzen. Antwort: Sterne, 0 heißt noch nicht geschafft.
-/// Geschaffte Stationen lassen sich wiederholen; der beste Versuch zählt.
-pub async fn station(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>, Json(e): Json<StationsErgebnis>) -> R<Json<u8>> {
-    let p = pfad_ganz(&m, &n, pfad_roh(&m, &n, id)?)?;
-    let s = p.stationen.iter().find(|s| s.schritt == e.schritt).ok_or_else(Fehler::fehlt)?;
-    if s.stand == StationsStand::Gesperrt { return Err(Fehler(StatusCode::CONFLICT, "Diese Station ist noch gesperrt.".into())); }
-    let eigene = s.fragen.len() as u32;
-    if e.richtig > e.gesamt || !(eigene..=eigene + AUFFRISCHEN as u32).contains(&e.gesamt) { return Err(Fehler::eingabe("Ungültiges Ergebnis.")); }
-    let k = karten(&m, n.0.id)?;
-    let alle_richtig = s.fragen.iter().all(|f| k.get(f).is_some_and(|k| k.fach > 0 && k.zuletzt == Some(heute())));
-    let sterne = if alle_richtig { lernpfad::sterne(e.richtig, e.gesamt) } else { 0 };
-    if sterne > 0 {
-        m.db.tu("INSERT INTO gelesen (pfad, zettel, schritt, sterne) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET sterne = max(sterne, excluded.sterne)", params![id, s.schritt.zettel, s.schritt.schritt, sterne])?;
-    }
-    Ok(Json(sterne))
 }
