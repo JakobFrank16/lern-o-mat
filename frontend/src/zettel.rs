@@ -13,8 +13,8 @@ pub fn Liste() -> impl IntoView {
     let liste = lade::<Vec<ZettelKurz>>("/api/zettel");
     let lang = LangDruck::neu();
     view! { <h1>{move || wort("seite-zettel")}</h1><label class="suche glas"><Symbol name="suche"/><input type="search" placeholder="Suchen" aria-label="Lernzettel suchen" bind:value=suche/></label>
-    {move || (admin() && liste.wert.with(|l| matches!(l, Some(Ok(l)) if !l.is_empty()))).then(|| view! { <p class="leise">"Halte einen Zettel länger gedrückt, um ihn freizugeben. Am PC geht auch ein Rechtsklick."</p> })}
-    {move || lang.offen.get().map(|(id, von)| view! { <FreigabeBlatt id von zu=move |neu: bool| { lang.zu(); if neu { liste.neu() } }/> })}
+    {move || (admin() && liste.wert.with(|l| matches!(l, Some(Ok(l)) if !l.is_empty()))).then(|| view! { <p class="leise">"Halte einen Zettel länger gedrückt, um ihn freizugeben oder zu löschen. Am PC geht auch ein Rechtsklick."</p> })}
+    {move || lang.offen.get().map(|(id, von)| view! { <FreigabeBlatt id von loeschen=true zu=move |neu: bool| { lang.zu(); if neu { liste.neu() } }/> })}
     {liste.zeige(move |mut alle| {
         if alle.is_empty() {
             return view! { <div class="zettel"><p>{if admin() { "Noch keine Zettel. Erstelle deinen ersten mit dem Plus oben rechts." } else { "Noch keine Zettel für dich freigegeben. Öffne den Link, den du bekommen hast, oder schau später wieder vorbei." }}</p></div> }.into_any();

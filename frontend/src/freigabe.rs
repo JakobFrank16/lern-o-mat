@@ -87,9 +87,9 @@ fn grund(e: &Empfaenger) -> String {
     format!("{}{}{}", t.join(", "), e.seit.map(|s| format!(" · seit {}", datum(s))).unwrap_or_default(), if nur.is_empty() { String::new() } else { format!(" · Teile: {}", nur.join(", ")) })
 }
 
-/// Blatt mit Menü, Auswahl und Prüfung für einen Lernzettel. `zu` bekommt, ob sich etwas geändert hat.
+/// Blatt mit Menü, Auswahl und Prüfung für einen Lernzettel. `zu` bekommt, ob sich etwas geändert hat. `loeschen` bietet an, den Zettel ganz zu löschen.
 #[component]
-pub fn FreigabeBlatt(id: i64, #[prop(optional)] von: Option<Ort>, #[prop(into)] zu: Callback<bool>) -> impl IntoView {
+pub fn FreigabeBlatt(id: i64, #[prop(optional)] von: Option<Ort>, #[prop(optional)] loeschen: bool, #[prop(into)] zu: Callback<bool>) -> impl IntoView {
     let blatt = NodeRef::<leptos::html::Dialog>::new();
     let (frei, konten, gruppen) = (lade::<ZettelFreigabe>(format!("/api/zettel/{id}/freigabe")), lade::<Vec<Konto>>("/api/konten"), lade::<Vec<Gruppe>>("/api/gruppen"));
     let (schritt, wahl, suche) = (RwSignal::new(Schritt::Menue), RwSignal::new(Wahl::default()), RwSignal::new(String::new()));
@@ -133,6 +133,15 @@ pub fn FreigabeBlatt(id: i64, #[prop(optional)] von: Option<Ort>, #[prop(into)] 
         schicke("POST", FreigabeWahl { personen: gewaehlt.with_untracked(|g| g.iter().map(|p| p.0).collect()), einzeln: w.einzeln.difference(&alt).copied().collect(), gruppen: w.gruppen.into_iter().collect() }, "Gespeichert ✓");
     };
 
+    let loesche = move |()| {
+        if laeuft.get_untracked() { return; }
+        laeuft.set(true);
+        fehler.set(String::new());
+        spawn_local(async move {
+            match sende::<()>("DELETE", &format!("/api/zettel/{id}"), &()).await { Ok(()) => { let _ = zu.try_run(true); } Err(e) => { let _ = fehler.try_set(e); let _ = laeuft.try_set(false); } }
+        });
+    };
+
     let menue = move || frei.zeige(move |f| {
         let da = f.stand.frei();
         let n = f.empfaenger.len();
@@ -152,6 +161,11 @@ pub fn FreigabeBlatt(id: i64, #[prop(optional)] von: Option<Ort>, #[prop(into)] 
                 <p>"Gerade siehst nur du diesen Zettel."</p>
                 <button type="button" on:click=waehlen>"Zettel freigeben"</button>
             }.into_any() }}
+            {loeschen.then(|| view! {
+                <h3>"Zettel löschen"</h3>
+                <p class="leise">{match n { 0 => "Quiz, Karten, Probearbeiten und Ergebnisse verschwinden mit.".to_string(), 1 => format!("Quiz, Karten, Probearbeiten und Ergebnisse verschwinden mit, auch bei {}.", f.empfaenger[0].name), n => format!("Quiz, Karten, Probearbeiten und Ergebnisse verschwinden mit, auch bei den {n} Personen mit Zugriff.") }}" Das lässt sich nicht zurückholen."</p>
+                <Sicher text="Zettel löschen" frage="Wirklich endgültig löschen?" klasse="alt weg" tu=loesche/>
+            })}
         }
     });
 
