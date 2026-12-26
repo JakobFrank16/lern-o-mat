@@ -6,11 +6,17 @@ use leptos::prelude::*;
 /// Seite 0 eines Kapitels ist der Überblick, danach kommen die Erklärschritte.
 #[component]
 pub fn Seite(id: i64) -> impl IntoView {
-    let (platz, zeichen) = (format!("lesen-{id}"), StoredValue::new(format!("zeichen-{id}")));
-    let nr = RwSignal::new(gemerkt(&platz).and_then(|n| n.parse::<usize>().ok()).unwrap_or(0));
-    let marken = RwSignal::new(gemerkt(&zeichen.get_value()).unwrap_or_default().split(',').filter_map(|n| n.parse::<usize>().ok()).collect::<Vec<_>>());
-    Effect::new(move |_| merke(&platz, &nr.get().to_string()));
+    let ich = expect_context::<crate::Wer>().0.with_untracked(|w| w.as_ref().map_or(0, |i| i.id));
+    // Früher hing beides nur am Zettel, nicht an der Person. Wem es gehört, ist nicht mehr zu erkennen.
+    for alt in ["lesen", "zeichen"] { vergiss(&format!("{alt}-{id}")); }
     lade::<Zettel>(format!("/api/zettel/{id}")).zeige(move |z| {
+        // Je Person, und nur seit sie den Zettel zuletzt neu bekommen hat.
+        let beginn = z.beginn;
+        let hole = move |was: &str| gemerkt(&format!("{was}-{ich}-{id}")).and_then(|w| w.strip_prefix(&format!("{beginn}:")).map(String::from)).unwrap_or_default();
+        let merke_hier = move |was: &str, wert: String| merke(&format!("{was}-{ich}-{id}"), &format!("{beginn}:{wert}"));
+        let nr = RwSignal::new(hole("lesen").parse::<usize>().unwrap_or(0));
+        let marken = RwSignal::new(hole("zeichen").split(',').filter_map(|n| n.parse::<usize>().ok()).collect::<Vec<_>>());
+        Effect::new(move |_| merke_hier("lesen", nr.get().to_string()));
         let seiten: Vec<(usize, usize)> = z.kapitel.iter().enumerate().flat_map(|(k, x)| (0..=x.inhalt.erklaerschritte.len()).map(move |s| (k, s))).collect();
         let n = seiten.len();
         // n heißt: durchgelesen. Ein gekürzter Zettel darf nicht ins Leere führen.
@@ -21,7 +27,7 @@ pub fn Seite(id: i64) -> impl IntoView {
         let um = Callback::new(move |()| {
             let hier = nr.get_untracked();
             marken.update(|m| { if m.contains(&hier) { m.retain(|x| *x != hier) } else { m.push(hier); m.sort() } });
-            merke(&zeichen.get_value(), &marken.with_untracked(|m| m.iter().map(usize::to_string).collect::<Vec<_>>().join(",")));
+            merke_hier("zeichen", marken.with_untracked(|m| m.iter().map(usize::to_string).collect::<Vec<_>>().join(",")));
         });
         let titel = z.kurz.titel.clone();
         let namen = { let (k, s) = (z.kapitel.iter().map(|k| k.thema.clone()).collect::<Vec<_>>(), seiten.clone()); move |i: usize| s.get(i).map(|(a, b)| if *b == 0 { format!("{}: Überblick", k[*a]) } else { format!("{}: Schritt {b}", k[*a]) }).unwrap_or_default() };

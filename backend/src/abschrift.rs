@@ -24,6 +24,9 @@ pub fn bilder_von(m: &Mitte, nutzer: i64) -> R<Vec<std::path::PathBuf>> {
     Ok(m.db.alle("SELECT a.id FROM abschriften a JOIN bearbeitungen b ON b.id = a.bearbeitung WHERE b.nutzer = ?", [nutzer], |r| r.get(0))?.into_iter().map(|a| datei(m, a)).collect())
 }
 
+/// Löscht Fotos, deren Einträge schon weg sind.
+pub fn fotos_weg(m: &Mitte, fotos: &[i64]) { for a in fotos { let _ = std::fs::remove_file(datei(m, *a)); } }
+
 fn offen(m: &Mitte, n: &Nutzer, id: i64) -> R<Bearbeitung> {
     let b = api::bearbeitung(m, n, id)?;
     if b.abgegeben { return Err(Fehler(StatusCode::CONFLICT, "Diese Arbeit ist schon abgegeben.".into())); }

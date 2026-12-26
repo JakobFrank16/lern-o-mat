@@ -55,6 +55,30 @@ pub fn raeume(m: &Mitte, nutzer: i64, zettel: i64) -> R<()> {
     Ok(())
 }
 
+/// Alles, was eine Person mit einem Lernzettel gemacht hat, endgültig löschen: Karten, Quiz, Lernpfad, Probearbeiten und Noten.
+/// Arbeiten eines eigenen Lernpfads über mehrere Lernzettel bleiben, weil sie auch zu den anderen gehören. Liefert die Fotos dazu.
+pub fn von_vorn(c: &rusqlite::Connection, nutzer: i64, zettel: i64) -> rusqlite::Result<Vec<i64>> {
+    const KAPITEL: &str = "(SELECT id FROM zettel WHERE ganz = ?2)";
+    // Der eigene Lernpfad und jeder andere, in dem nur dieser Lernzettel steckt.
+    let pfade = format!("SELECT id FROM pfade WHERE nutzer = ?1 AND (auto = ?2 OR json_array_length(zettel) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(pfade.zettel) WHERE value NOT IN {KAPITEL}))");
+    let arbeiten = format!("SELECT b.id FROM bearbeitungen b JOIN probearbeiten p ON p.id = b.probearbeit WHERE b.nutzer = ?1 AND (p.zettel = ?2 AND p.pfad IS NULL OR p.pfad IN ({pfade}))");
+    let wer = [nutzer, zettel];
+    let fotos = c.prepare(&format!("SELECT id FROM abschriften WHERE bearbeitung IN ({arbeiten})"))?.query_map(wer, |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
+    c.execute(&format!("DELETE FROM auftraege WHERE status != 'laeuft' AND (art = 'abschrift' AND ziel IN (SELECT id FROM abschriften WHERE bearbeitung IN ({arbeiten})) OR art = 'korrektur' AND ziel IN ({arbeiten}))"), wer)?;
+    c.execute(&format!("DELETE FROM bearbeitungen WHERE id IN ({arbeiten})"), wer)?;
+    c.execute(&format!("DELETE FROM pfade WHERE id IN ({pfade})"), wer)?;
+    // In Pfaden über mehrere Lernzettel zählt nur dieser Teil neu, und der Tagesplan entsteht neu.
+    let andere = format!("SELECT p.id FROM pfade p WHERE p.nutzer = ?1 AND EXISTS (SELECT 1 FROM json_each(p.zettel) WHERE value IN {KAPITEL})");
+    c.execute(&format!("DELETE FROM etappen WHERE pfad IN ({andere})"), wer)?;
+    c.execute(&format!("DELETE FROM gelesen WHERE pfad IN ({andere}) AND zettel IN {KAPITEL}"), wer)?;
+    c.execute(&format!("DELETE FROM karten WHERE nutzer = ?1 AND zettel IN {KAPITEL}"), wer)?;
+    c.execute("DELETE FROM quiz WHERE nutzer = ? AND zettel = ?", wer)?;
+    c.execute("DELETE FROM lernstoff WHERE nutzer = ? AND zettel = ?", wer)?;
+    // Auch der Lesestand auf dem Gerät gilt damit nicht mehr. Nie zweimal derselbe Zeitpunkt.
+    c.execute("INSERT INTO neustart (nutzer, zettel, am) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET am = max(excluded.am, am + 1)", [nutzer, zettel, jetzt()])?;
+    Ok(fotos)
+}
+
 /// Räumt weg, womit zehn Tage niemand gelernt hat. Vor einem eingetragenen Termin bleibt alles stehen.
 pub fn aufraeumen(m: &Mitte) -> R<()> {
     let (alt, tag) = (jetzt() - BEHALTEN_TAGE * TAG, heute().to_string());

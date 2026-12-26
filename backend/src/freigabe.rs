@@ -23,6 +23,19 @@ pub fn mitglieder_festhalten(c: &Connection, freigabe: i64, gruppe: i64, am: i64
     Ok(n)
 }
 
+/// Wer den Lernzettel oder einen Teil davon gerade sieht, auf welchem Weg auch immer. Ohne den Admin.
+pub fn zugang(c: &Connection, zettel: i64) -> rusqlite::Result<BTreeSet<i64>> {
+    c.prepare(&format!("SELECT wer.id FROM nutzer wer, lernzettel z WHERE NOT wer.admin AND z.id = ?1 AND {}", crate::api::SICHTBAR.replace("?1", "wer.id")))?.query_map([zettel], |r| r.get(0))?.collect()
+}
+
+/// Wer den Lernzettel neu bekommt, fängt bei null an, auch wenn er ihn früher schon einmal hatte. Wer ihn durchgehend sieht, behält seinen Stand.
+/// `vorher`: der `zugang` vor der Änderung. Liefert Fotos, die nach dem Abschluss mit `abschrift::fotos_weg` zu löschen sind.
+pub fn neu_dabei(c: &Connection, zettel: i64, vorher: &BTreeSet<i64>) -> rusqlite::Result<Vec<i64>> {
+    let mut fotos = vec![];
+    for n in zugang(c, zettel)?.difference(vorher) { fotos.extend(crate::lernen::von_vorn(c, *n, zettel)?); }
+    Ok(fotos)
+}
+
 /// Status aller Lernzettel für die Übersicht des Admins. Nicht freigegebene fehlen.
 pub fn staende(m: &Mitte) -> R<BTreeMap<i64, FreigabeStand>> {
     let mut alle: BTreeMap<i64, FreigabeStand> = BTreeMap::new();
@@ -83,6 +96,7 @@ pub async fn setze(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, Json(w
     for p in &personen {
         if t.query_row("SELECT count(*) FROM nutzer WHERE id = ? AND NOT admin AND status != 'wartet'", [p], |r| r.get::<_, i64>(0))? == 0 { return Err(Fehler::eingabe("Ein ausgewähltes Konto gibt es nicht mehr. Öffne die Auswahl neu.")); }
     }
+    let vorher = zugang(&t, id)?;
     let da: Option<i64> = t.query_row("SELECT max(id) FROM freigaben WHERE zettel = ? AND art = 'alles' AND zurueck IS NULL", [id], |r| r.get(0))?;
     let (freigabe, mut geaendert) = match da {
         Some(f) => (f, false),
@@ -106,11 +120,13 @@ pub async fn setze(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, Json(w
     }
     geaendert |= andere_wege_beenden(&t, id, am)? && da.is_some();
     if geaendert { t.execute("UPDATE freigaben SET bearbeitet = ? WHERE id = ?", [am, freigabe])?; }
+    let fotos = neu_dabei(&t, id, &vorher)?;
     t.commit()?;
+    crate::abschrift::fotos_weg(&m, &fotos);
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Nimmt alles zurück. Der Zettel und was die Personen damit gemacht haben, bleiben gespeichert.
+/// Nimmt alles zurück. Der Zettel bleibt. Was die Personen damit gemacht haben, verschwindet erst, wenn sie ihn neu bekommen.
 pub async fn beende(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> Leer {
     let am = jetzt();
     let mut c = m.db.sperre();

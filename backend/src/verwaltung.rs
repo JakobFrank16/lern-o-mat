@@ -1,7 +1,7 @@
 //! Zugang ohne Einladungslink, eigenes Profil, Gruppen und Freigaben.
 use crate::auth::{Admin, Nutzer, name_pruefen, passwort_hash, passwort_pruefen};
 use crate::db::{als_json, aus_json, jetzt};
-use crate::freigabe::{mitglieder_festhalten, teil};
+use crate::freigabe::{mitglieder_festhalten, neu_dabei, teil, zugang};
 use crate::{Fehler, Mitte, R};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -155,11 +155,14 @@ pub async fn freigabe_neu(State(m): State<Mitte>, _: Admin, Json(f): Json<NeueFr
     let am = jetzt();
     let mut c = m.db.sperre();
     let t = c.transaction()?;
+    let vorher = zugang(&t, f.zettel)?;
     if t.execute("INSERT OR IGNORE INTO freigaben (gruppe, ziel, art, zettel, probe, erstellt) SELECT id, name, ?, ?, ?, ? FROM gruppen WHERE id = ?", params![art, f.zettel, f.probe, am, f.gruppe])? > 0 {
         let neu = t.last_insert_rowid();
         if mitglieder_festhalten(&t, neu, f.gruppe, am)? == 0 { return Err(Fehler::eingabe("In dieser Gruppe ist noch niemand. Nimm zuerst Personen auf.")); }
     }
+    let fotos = neu_dabei(&t, f.zettel, &vorher)?;
     t.commit()?;
+    crate::abschrift::fotos_weg(&m, &fotos);
     OK
 }
 

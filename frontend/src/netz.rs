@@ -94,4 +94,5 @@ pub fn mische<T>(v: &mut [T]) {
 /// Die Vorschau merkt sich ihre Einstellungen getrennt von denen des Admins.
 fn schluessel(name: &str) -> String { if vorschau().is_some() { format!("vorschau-{name}") } else { name.into() } }
 pub fn merke(name: &str, wert: &str) { if let Ok(Some(s)) = window().local_storage() { let _ = s.set_item(&schluessel(name), wert); } }
+pub fn vergiss(name: &str) { if let Ok(Some(s)) = window().local_storage() { let _ = s.remove_item(&schluessel(name)); } }
 pub fn gemerkt(name: &str) -> Option<String> { window().local_storage().ok()??.get_item(&schluessel(name)).ok()? }

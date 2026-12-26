@@ -90,7 +90,7 @@ fn auf_fassung_2(c: &mut Connection) -> rusqlite::Result<()> {
     c.execute_batch("PRAGMA foreign_keys=ON;")
 }
 
-const FASSUNG: i64 = 9;
+const FASSUNG: i64 = 10;
 
 /// Fassung 3: Eine Probearbeit umfasst alle Themen und Stufen, im Lernpfad auch über mehrere Zettel. Grafiken im Chat, Sterne, Rückmeldung der KI.
 /// Ältere Arbeiten bleiben für alle, die sie schon bearbeitet haben.
@@ -185,6 +185,11 @@ INSERT INTO freigabe_nutzer SELECT f.id, x.nutzer, 0, f.erstellt FROM freigaben 
 INSERT INTO freigabe_herkunft SELECT f.id, x.nutzer, f.gruppe, f.ziel FROM freigaben f JOIN gruppen_nutzer x ON x.gruppe = f.gruppe WHERE f.zurueck IS NULL;
 PRAGMA user_version=9; COMMIT;";
 
+/// Fassung 10: Wann eine Person einen Lernzettel zuletzt neu bekommen und damit bei null angefangen hat.
+const FASSUNG_10: &str = "BEGIN;
+CREATE TABLE neustart (nutzer INTEGER NOT NULL REFERENCES nutzer ON DELETE CASCADE, zettel INTEGER NOT NULL REFERENCES lernzettel ON DELETE CASCADE, am INTEGER NOT NULL, PRIMARY KEY (nutzer, zettel));
+PRAGMA user_version=10; COMMIT;";
+
 impl Db {
     pub fn oeffne(pfad: &Path) -> rusqlite::Result<Self> {
         let c = Connection::open(pfad)?;
@@ -214,6 +219,7 @@ impl Db {
         if version < 7 { c.execute_batch(FASSUNG_7)?; }
         if version < 8 { c.execute_batch(FASSUNG_8)?; }
         if version < 9 { c.execute_batch(FASSUNG_9)?; }
+        if version < 10 { c.execute_batch(FASSUNG_10)?; }
         // Beim letzten Beenden unterbrochene Aufträge laufen neu.
         c.execute("UPDATE auftraege SET status='wartet' WHERE status='laeuft'", [])?;
         Ok(Self(Mutex::new(c)))

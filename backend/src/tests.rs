@@ -1342,7 +1342,7 @@ async fn freigabe_gilt_fest_fuer_die_ausgewaehlten() {
     assert!(sieht(&alex).await && !sieht(&luca).await && sieht(&noa).await);
     assert_eq!((stand().await["personen"].clone(), stand().await["gruppen"].clone()), (json!(2), json!(0)));
 
-    // Zurücknehmen und erneut freigeben. Der Lernstand bleibt.
+    // Zurücknehmen löscht noch nichts.
     let vorher = a.m.db.zahl("SELECT count(*) FROM karten", []).unwrap();
     assert_eq!(a.ruf("DELETE", &w, &admin, json!(null)).await.0, 204);
     assert!(!sieht(&alex).await && !sieht(&noa).await);
@@ -1366,6 +1366,92 @@ async fn freigabe_gilt_fest_fuer_die_ausgewaehlten() {
     // Gelöschtes Konto: fällt aus der Liste.
     assert_eq!(a.ruf("DELETE", &format!("/api/konten/{id_noa}"), &admin, json!(null)).await.0, 204);
     assert_eq!(stand().await["personen"], json!(0));
+}
+
+#[tokio::test]
+async fn wer_einen_zettel_neu_bekommt_faengt_bei_null_an() {
+    let a = App::neu();
+    let (admin, _, z, p) = a.klasse().await;
+    let (alex, id_alex, g) = a.mitglied(&admin, "Alex").await;
+    let (luca, id_luca, _) = a.mitglied(&admin, "Luca").await;
+    let kapitel = z + 100;
+    let anderer = a.zettel("Anderer", &json!({"ueberblick": "Ü", "erklaerschritte": ["eins"], "fragen": [{"id": 0, "stufe": 1, "frage": "F?", "antwort": "A", "falsch": ["B", "C", "D"]}]}));
+    let (w, zettel) = (format!("/api/zettel/{z}/freigabe"), format!("/api/zettel/{z}"));
+    let frei = async |personen: serde_json::Value| assert_eq!(a.ruf("POST", &w, &admin, json!({"personen": personen})).await.0, 204);
+    let zahl = |sql: &str, n: i64| a.m.db.zahl(sql, [n]).unwrap();
+    // Alles, was von einer Person zu diesem Zettel da ist.
+    let stand = |n: i64| [zahl(&format!("SELECT count(*) FROM karten WHERE nutzer = ? AND zettel = {kapitel}"), n), zahl(&format!("SELECT count(*) FROM quiz WHERE nutzer = ? AND zettel = {z}"), n),
+        zahl(&format!("SELECT count(*) FROM pfade WHERE nutzer = ? AND auto = {z}"), n), zahl("SELECT count(*) FROM bearbeitungen WHERE nutzer = ?", n), zahl("SELECT count(*) FROM abschriften a JOIN bearbeitungen b ON b.id = a.bearbeitung WHERE b.nutzer = ?", n)];
+    let lerne = async |s: &str, n: i64| {
+        assert_eq!(a.ruf("POST", "/api/antwort", s, json!({"frage": {"zettel": kapitel, "frage": 0}, "richtig": true})).await.0, 204);
+        assert_eq!(a.ruf("POST", &format!("{zettel}/quiz"), s, json!({"richtig": 1, "gesamt": 2})).await.0, 204);
+        assert_eq!(a.ruf("GET", &format!("/api/lernen/{z}"), s, json!(null)).await.0, 200);
+        let b = a.ruf("POST", &format!("/api/probearbeiten/{p}/start"), s, json!(null)).await.1["id"].as_i64().unwrap();
+        a.m.db.tu("UPDATE bearbeitungen SET abgegeben = 1, punkte = '[10]' WHERE id = ?", [b]).unwrap();
+        let foto = a.m.db.neu("INSERT INTO abschriften (bearbeitung, am) VALUES (?, 1)", [b]).unwrap();
+        std::fs::create_dir_all(a.m.fotos()).unwrap();
+        std::fs::write(a.m.fotos().join(format!("p{foto}.jpg")), "x").unwrap();
+        assert_eq!(stand(n), [1; 5]);
+        a.m.fotos().join(format!("p{foto}.jpg"))
+    };
+    let beginn = async |s: &str| a.ruf("GET", &zettel, s, json!(null)).await.1["beginn"].as_i64().unwrap();
+
+    frei(json!([id_alex, id_luca])).await;
+    let foto = lerne(&alex, id_alex).await;
+    lerne(&luca, id_luca).await;
+    // Ein eigener Pfad über zwei Lernzettel: Nur der Teil aus diesem zählt neu.
+    let pfad = a.m.db.neu("INSERT INTO pfade (nutzer, titel, datum, ziel, zettel, erstellt) VALUES (?, 'Beide', '2099-01-01', 2, ?, 1)", rusqlite::params![id_alex, json!([kapitel, anderer + 100]).to_string()]).unwrap();
+    for k in [kapitel, anderer + 100] { a.m.db.tu("INSERT INTO gelesen (pfad, zettel, schritt) VALUES (?, ?, 0)", [pfad, k]).unwrap(); }
+    a.m.db.tu("INSERT INTO karten VALUES (?, ?, 0, 3, '2026-01-01')", [id_alex, anderer + 100]).unwrap();
+
+    // Wer den Zettel durchgehend hat, behält alles, auch wenn sich der Weg ändert.
+    let vorher = beginn(&alex).await;
+    frei(json!([id_alex, id_luca])).await;
+    a.gib(&admin, g, z, "lesen", None).await;
+    a.ruf("PUT", &w, &admin, json!({"freigegeben": true})).await;
+    frei(json!([id_alex])).await;
+    assert_eq!((stand(id_alex), beginn(&alex).await), ([1; 5], vorher));
+
+    // Luca war draußen und fängt bei null an. Alex bleibt unberührt.
+    assert_eq!(stand(id_luca), [1; 5], "Entziehen allein löscht nichts");
+    frei(json!([id_alex, id_luca])).await;
+    assert_eq!((stand(id_luca), stand(id_alex)), ([0; 5], [1; 5]));
+    assert!(foto.exists());
+
+    // Zurücknehmen und wieder freigeben: alles weg, auch Note und Foto. Anderes bleibt.
+    a.ruf("DELETE", &w, &admin, json!(null)).await;
+    frei(json!([id_alex])).await;
+    assert_eq!(stand(id_alex), [0; 5]);
+    assert!(!foto.exists() && beginn(&alex).await > vorher);
+    assert_eq!(a.m.db.alle("SELECT zettel FROM gelesen WHERE pfad = ?", [pfad], |r| r.get::<_, i64>(0)).unwrap(), [anderer + 100]);
+    assert_eq!(zahl("SELECT count(*) FROM karten WHERE nutzer = ?", id_alex), 1);
+    let e = a.ruf("GET", &zettel, &alex, json!(null)).await.1;
+    assert_eq!((&e["quiz"], &e["schwierig"], &e["probearbeiten"][0]["bearbeitungen"]), (&json!([]), &json!([]), &json!([])));
+    // Der Lernpfad entsteht wieder frisch und gilt nicht als weggeräumt.
+    let l = a.ruf("GET", &format!("/api/lernen/{z}"), &alex, json!(null)).await.1;
+    assert_eq!((&l["weg"], &l["pfad"]["fortschritt"]), (&json!(false), &json!(0)));
+
+    // Dasselbe über die anderen Wege: einzelne Teile, „Für alle“, Auswahl eines Links und Einlösen eines Links.
+    let (_, e) = a.ruf("POST", "/api/einladungen", &admin, json!([])).await;
+    let (link, marke) = (e["id"].as_i64().unwrap(), e["link"].as_str().unwrap().to_string());
+    for weg in ["teil", "alle", "einloesen", "auswahl"] {
+        lerne(&alex, id_alex).await;
+        a.ruf("DELETE", &w, &admin, json!(null)).await;
+        assert_eq!((a.ruf("GET", &zettel, &alex, json!(null)).await.0, stand(id_alex)), (404, [1; 5]), "{weg}");
+        match weg {
+            "teil" => { a.gib(&admin, g, z, "quiz", None).await; }
+            "alle" => { a.ruf("PUT", &w, &admin, json!({"freigegeben": true})).await; }
+            "einloesen" => {
+                a.ruf("PUT", &format!("/api/einladungen/{link}"), &admin, json!([z])).await;
+                assert_eq!(stand(id_alex), [1; 5], "den Link hat Alex noch nicht");
+                assert_eq!(a.ruf("POST", &format!("/api/link/{marke}"), &alex, json!(null)).await.0, 204);
+            }
+            _ => { a.ruf("PUT", &format!("/api/einladungen/{link}"), &admin, json!([z])).await; }
+        }
+        assert_eq!((a.ruf("GET", &zettel, &alex, json!(null)).await.0, stand(id_alex)), (200, [0; 5]), "{weg}");
+        // Für die nächste Runde den ganzen Zettel, ohne Unterbrechung.
+        frei(json!([id_alex])).await;
+    }
 }
 
 #[tokio::test]

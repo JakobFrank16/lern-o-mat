@@ -141,7 +141,7 @@ pub fn FreigabeBlatt(id: i64, #[prop(optional)] von: Option<Ort>, #[prop(into)] 
             <p role="status">{meldung}</p>
             {if da { view! {
                 <button type="button" on:click=waehlen>"Freigabe bearbeiten"</button>
-                <Sicher text="Freigabe zurücknehmen" frage="Wirklich? Dann sieht ihn niemand mehr." klasse="alt weg" tu=move |()| schicke("DELETE", FreigabeWahl::default(), "Zurückgenommen ✓ Der Zettel selbst bleibt gespeichert.")/>
+                <Sicher text="Freigabe zurücknehmen" frage="Wirklich? Dann sieht ihn niemand mehr." klasse="alt weg" tu=move |()| schicke("DELETE", FreigabeWahl::default(), "Zurückgenommen ✓ Der Zettel selbst bleibt gespeichert. Gibst du ihn wieder frei, fangen alle bei null an.")/>
                 <h3>"Wer hat Zugriff?"</h3>
                 <p class="leise">{f.erstellt.map(|e| format!("Freigegeben am {}. ", datum(e)))}{f.bearbeitet.map(|b| format!("Zuletzt bearbeitet am {}. ", datum(b)))}
                     {(!f.links.is_empty()).then(|| format!("Auch wer {} benutzt, bekommt ihn. ", f.links.iter().map(|l| format!("Link {l}")).collect::<Vec<_>>().join(" oder ")))}
@@ -193,6 +193,7 @@ pub fn FreigabeBlatt(id: i64, #[prop(optional)] von: Option<Ort>, #[prop(into)] 
                 let alt = alt.iter().find(|e| e.id == *p);
                 view! { <li><strong>{name.clone()}</strong><span class="leise">{match alt { Some(e) if e.teile.is_empty() => "hat schon Zugriff".into(), Some(_) => "sieht jetzt alles statt nur Teile".into(), None if ueber.is_empty() => "einzeln ausgewählt".to_string(), None => ueber.join(", ") }}</span></li> }
             }).collect_view()}</ul>
+            {jetzt.iter().any(|(p, _)| !alt.iter().any(|e| e.id == *p)).then(|| view! { <p class="leise">"Wer den Zettel neu bekommt, fängt bei null an. Hatte die Person ihn früher schon, werden ihr alter Fortschritt und ihre Noten dazu gelöscht."</p> })}
             {(!weg.is_empty()).then(|| view! { <div class="warnung"><strong>{format!("Verlieren den Zugriff ({})", weg.len())}</strong><p>{weg.join(", ")}</p></div> })}
             {(!breit.is_empty()).then(|| view! { <p class="warnung">{format!("Für diesen Zettel gilt bisher auch: {breit}. Das endet mit dem Speichern.")}</p> })}
             <div class="abschluss"><button type="button" class="alt" on:click=move |_| schritt.set(Schritt::Auswahl)>"Zurück"</button>

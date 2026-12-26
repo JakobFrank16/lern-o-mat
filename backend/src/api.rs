@@ -301,7 +301,7 @@ macro_rules! voll { () => { "z.freigegeben OR EXISTS (SELECT 1 FROM nutzer a WHE
 macro_rules! einzeln { () => { "EXISTS (SELECT 1 FROM freigaben f JOIN freigabe_nutzer e ON e.freigabe = f.id WHERE e.nutzer = ?1 AND f.zettel = z.id AND f.zurueck IS NULL" } }
 const VOLL: &str = concat!("(", voll!(), ")");
 /// Mindestens ein Teil ist sichtbar.
-const SICHTBAR: &str = concat!("(", voll!(), " OR ", einzeln!(), "))");
+pub const SICHTBAR: &str = concat!("(", voll!(), " OR ", einzeln!(), "))");
 const LESEN: &str = concat!("(", voll!(), " OR ", einzeln!(), " AND f.art = 'lesen'))");
 const QUIZ: &str = concat!("(", voll!(), " OR ", einzeln!(), " AND f.art = 'quiz'))");
 /// Darf die Person die Probearbeit mit diesem Kürzel in der Abfrage sehen?
@@ -383,7 +383,8 @@ pub async fn zettel_eins(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>)
         if gesamt || !b.is_empty() { probearbeiten.push(ProbearbeitKurz { id: pid, titel, alt: !gesamt, schwer, bearbeitungen: b }); }
     }
     let in_arbeit = m.db.zahl("SELECT count(*) FROM auftraege WHERE status IN ('wartet', 'laeuft') AND (art = 'probearbeit' AND ziel = ?1 OR art IN ('bebildern', 'hilfen') AND ziel IN (SELECT id FROM zettel WHERE ganz = ?1))", [id])? as u32;
-    Ok(Json(Zettel { kurz, kapitel, reihenfolge, schwierig, quiz, probearbeiten, in_arbeit }))
+    let beginn = m.db.zahl("SELECT coalesce((SELECT am FROM neustart WHERE nutzer = ?1 AND zettel = ?2), seit) FROM nutzer WHERE id = ?1", [n.0.id, id])?;
+    Ok(Json(Zettel { kurz, kapitel, reihenfolge, schwierig, quiz, probearbeiten, in_arbeit, beginn }))
 }
 
 /// Lässt die Grafiken und Beispiele aller Themen neu zeichnen, etwa bei älteren Zetteln.
@@ -422,7 +423,13 @@ pub async fn umbenennen(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, J
 pub struct FuerAlle { freigegeben: bool }
 
 pub async fn freigeben(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, Json(f): Json<FuerAlle>) -> Leer {
-    m.db.tu("UPDATE lernzettel SET freigegeben = ? WHERE id = ?", params![f.freigegeben, id])?;
+    let mut c = m.db.sperre();
+    let t = c.transaction()?;
+    let vorher = crate::freigabe::zugang(&t, id)?;
+    t.execute("UPDATE lernzettel SET freigegeben = ? WHERE id = ?", params![f.freigegeben, id])?;
+    let fotos = crate::freigabe::neu_dabei(&t, id, &vorher)?;
+    t.commit()?;
+    crate::abschrift::fotos_weg(&m, &fotos);
     OK
 }
 

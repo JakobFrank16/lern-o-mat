@@ -178,7 +178,7 @@ fn Freigaben() -> impl IntoView {
                 {schalter(g, id, Teil::Lesen, None, "Lernzettel lesen".into())}
                 {(z.kurz.fragen > 0).then(|| schalter(g, id, Teil::Quiz, None, "Quiz und Karteikarten".into()))}
                 {z.probearbeiten.into_iter().map(|p| schalter(g, id, Teil::Probe, Some(p.id), format!("{}Probearbeit: {}", if p.schwer { "Schwere " } else { "" }, p.titel))).collect_view()}
-                <p class="leise">"Gilt sofort, für die Personen, die jetzt in der Gruppe sind. Der Lernpfad braucht Lernzettel und Quiz."</p>
+                <p class="leise">"Gilt sofort, für die Personen, die jetzt in der Gruppe sind. Der Lernpfad braucht Lernzettel und Quiz. Wer einen Zettel neu bekommt, fängt bei null an, auch wenn er ihn früher schon hatte."</p>
                 {z.kurz.freigegeben.then(|| view! { <p class="warnung">"Dieser Lernzettel ist für alle Konten freigegeben. Einzelne Schalter wirken erst, wenn du das unten zurücknimmst."</p> })}
             } })}
             <p class="fehler" role="alert">{fehler}</p>
@@ -227,7 +227,7 @@ fn Links() -> impl IntoView {
             <p>"Welche Lernzettel bekommt man mit dem Link? Dazu gehören jeweils auch Quiz und Probearbeiten."</p>
             <ZettelWahl zettel auswahl/>
             <button on:click=einladen>"Link erstellen"</button>
-            <p class="leise">"Wer den Link hat, bekommt ohne Anfrage ein Konto. Er gilt 7 Tage und für höchstens 35 Personen. Wer schon ein Konto hat, kann ihn auch benutzen."</p>
+            <p class="leise">"Wer den Link hat, bekommt ohne Anfrage ein Konto. Er gilt 7 Tage und für höchstens 35 Personen. Wer schon ein Konto hat, kann ihn auch benutzen. Wer einen Zettel neu bekommt, fängt bei null an, auch wenn er ihn früher schon hatte."</p>
             {move || link.get().map(|l| view! { <ZeigeLink link=l/> })}
             {einladungen.zeige(move |l| l.into_iter().map(|e| {
                 let id = e.id;

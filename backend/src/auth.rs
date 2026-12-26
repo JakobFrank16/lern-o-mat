@@ -192,11 +192,14 @@ pub async fn link_dazu(State(m): State<Mitte>, n: Nutzer, Path(token): Path<Stri
     if l.art != LinkArt::Einladung { return Err(Fehler::eingabe("Dieser Link ist nicht zum Freischalten von Zetteln.")); }
     let mut c = m.db.sperre();
     let t = c.transaction()?;
+    let vorher = zugaenge(&t, zettel_von(&t, l.id)?)?;
     if t.execute("INSERT OR IGNORE INTO link_nutzer VALUES (?, ?)", [l.id, n.0.id])? > 0
         && t.execute("UPDATE links SET genutzt = genutzt + 1 WHERE id = ? AND genutzt < hoechstens AND NOT gesperrt", [l.id])? == 0 {
         return Err(Fehler(StatusCode::GONE, "Dieser Link ist aufgebraucht.".into()));
     }
+    let fotos = alle_neu_dabei(&t, &vorher)?;
     t.commit()?;
+    crate::abschrift::fotos_weg(&m, &fotos);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -260,12 +263,27 @@ pub async fn einladungen(State(m): State<Mitte>, _: Admin) -> R<Json<Vec<Einladu
     Ok(Json(alle))
 }
 
+fn zettel_von(c: &rusqlite::Connection, link: i64) -> rusqlite::Result<Vec<i64>> { c.prepare("SELECT zettel FROM link_zettel WHERE link = ?")?.query_map([link], |r| r.get(0))?.collect() }
+
+/// Wer diese Lernzettel vor einer Änderung sieht, und danach: Wer neu dabei ist, fängt bei null an.
+type Zugaenge = std::collections::BTreeMap<i64, std::collections::BTreeSet<i64>>;
+fn zugaenge(c: &rusqlite::Connection, zettel: Vec<i64>) -> rusqlite::Result<Zugaenge> { zettel.into_iter().map(|z| Ok((z, crate::freigabe::zugang(c, z)?))).collect() }
+fn alle_neu_dabei(c: &rusqlite::Connection, vorher: &Zugaenge) -> rusqlite::Result<Vec<i64>> {
+    let mut fotos = vec![];
+    for (z, v) in vorher { fotos.extend(crate::freigabe::neu_dabei(c, *z, v)?); }
+    Ok(fotos)
+}
+
 fn setze_zettel(m: &Mitte, link: i64, zettel: &[i64]) -> R<()> {
     let mut c = m.db.sperre();
     let t = c.transaction()?;
+    let vorher = zugaenge(&t, zettel.to_vec())?;
     t.execute("DELETE FROM link_zettel WHERE link = ?", [link])?;
     for z in zettel { t.execute("INSERT OR IGNORE INTO link_zettel SELECT l.id, z.id FROM links l, lernzettel z WHERE l.id = ? AND l.art = 'einladung' AND z.id = ?", [link, *z])?; }
-    Ok(t.commit()?)
+    let fotos = alle_neu_dabei(&t, &vorher)?;
+    t.commit()?;
+    crate::abschrift::fotos_weg(m, &fotos);
+    Ok(())
 }
 
 /// Ändert, welche Lernzettel ein Link freigibt, auch für alle, die ihn schon benutzt haben.

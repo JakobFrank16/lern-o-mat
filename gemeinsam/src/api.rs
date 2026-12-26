@@ -374,6 +374,8 @@ pub struct Zettel {
     pub probearbeiten: Vec<ProbearbeitKurz>,
     /// Probearbeiten und Grafiken, die die KI noch erstellt.
     pub in_arbeit: u32,
+    /// Seit wann die Person mit diesem Zettel lernt. Ein Lesestand auf dem Gerät von davor zählt nicht.
+    pub beginn: i64,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
