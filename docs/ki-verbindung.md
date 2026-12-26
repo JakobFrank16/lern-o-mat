@@ -154,6 +154,7 @@ Danach sind von außen nur noch die Verbindung des Workers und das Programm daf�
 | Im Lern-O-Mat: „Der KI-Rechner ist aus“ | PC und Ollama starten, dann `-Status` |
 | „Der KI-Server ist nicht erreichbar“ | `make ki-server-status`, `make ki-server-logs` |
 | „Der KI-Server lehnt den Zugang ab“ | Auf dem vServer `/etc/lern-o-mat/ki.env` löschen, dann `make ki-server-deploy` |
+| Beim Erstellen mit Claude gehen auf dem PC ständig Fenster auf | Einmal `make ki-verbinden` ausführen, ein Code ist nicht nötig. Danach läuft alles unsichtbar |
 | „Der Server kennt diesen PC nicht“ | Skript noch einmal ohne Zusatz ausführen, mit neuem Code |
 | „Der Code stimmt nicht oder ist abgelaufen“ | In der App „Neuer Code“. Es gilt immer nur der letzte |
 

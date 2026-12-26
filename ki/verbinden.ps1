@@ -91,11 +91,20 @@ function Modelle {
     try { @((Invoke-RestMethod -UseBasicParsing -TimeoutSec 10 -Uri "$Ollama/api/tags").models | ForEach-Object { $_.name }) } catch { $null }
 }
 
-function Dienst($schalter) {
-    $env:MLXLAB_HOME = $Ordner
-    $env:MLXLAB_RUNTIMES = 'ollama'        # nur Ollama anbieten
-    & $Programm worker --config $Zugang $schalter | Out-Host
-    if ($LASTEXITCODE) { throw "ai-connector worker $schalter ist fehlgeschlagen." }
+# Startet den Worker jetzt und bei jeder Anmeldung an Windows. „ai-connector worker --install“ startet ihn ganz ohne Konsole:
+# Dann öffnet Windows für jeden Aufruf von Claude Code ein eigenes Fenster. „conhost --headless“ gibt ihm eine unsichtbare, die alle mitbenutzen.
+function Starten {
+    $start = Join-Path $Ordner 'start.cmd'
+    [IO.File]::WriteAllLines($start, @(
+        '@echo off',
+        'set "MLXLAB_HOME=%LOCALAPPDATA%\lern-o-mat-ki\vserver"',
+        'set "MLXLAB_RUNTIMES=ollama"',        # nur Ollama anbieten
+        '"%MLXLAB_HOME%\ai-connector.exe" worker --config "%MLXLAB_HOME%\worker-lern-o-mat.json"'))
+    $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
+    $rest = "--headless cmd.exe /c `"$start`""
+    # Derselbe Name wie bei „--install“, damit „--uninstall“ den Eintrag entfernt.
+    Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' 'ai-connector worker lern-o-mat' "$conhost $rest"
+    Start-Process $conhost -ArgumentList $rest -WindowStyle Hidden
 }
 
 # Claude Code schreibt hier nur Text. Es bekommt Texte aus dem Internet, deshalb darf es weder Dateien lesen noch selbst ins Netz.
@@ -112,7 +121,10 @@ function ZeigeClaude {
 }
 
 function Anhalten {
-    if (Test-Path $Programm) { Dienst '--uninstall' }
+    if (Test-Path $Programm) {
+        & $Programm worker --config $Zugang --uninstall | Out-Host
+        if ($LASTEXITCODE) { throw 'Der alte Autostart ließ sich nicht entfernen.' }
+    }
     @(Laufende) | Stop-Process -Force
     for ($i = 0; $i -lt 20 -and @(Laufende).Count; $i++) { Start-Sleep -Milliseconds 250 }
 }
@@ -174,7 +186,8 @@ if ($Neu -or -not (Test-Path $Programm)) {
 }
 
 BeschraenkeClaude
-Dienst '--install'
+Anhalten
+Starten
 for ($i = 0; $i -lt 60 -and -not (Verbunden); $i++) { Start-Sleep -Milliseconds 500 }
 ZeigeStatus
 if (-not (Verbunden)) { exit 1 }
