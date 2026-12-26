@@ -200,7 +200,7 @@ fn ordnen(schritte: Vec<String>, name: String, wert: RwSignal<String>) -> impl I
     let schritte = StoredValue::new(schritte);
     view! {
         <p class="leise">"Zieh die Schritte am Griff in die richtige Reihenfolge, oder benutze die Pfeile."</p>
-        <ol class="reihe" aria-label=name><For each=move || reihe.get() key=|s| *s children=move |s| {
+        <ol class="ordnen-liste" aria-label=name><For each=move || reihe.get() key=|s| *s children=move |s| {
             let hier = Memo::new(move |_| reihe.with(|r| r.iter().position(|x| *x == s).unwrap_or(0)));
             let von = move || z.aktiv.get().and_then(|a| reihe.with(|r| r.iter().position(|x| *x == a)));
             view! { <li class="schritt-zeile" class:zieht=move || z.aktiv.get() == Some(s) class:davor=move || z.ueber.get() == Some(hier.get()) && von().is_some_and(|v| v > hier.get()) class:danach=move || z.ueber.get() == Some(hier.get()) && von().is_some_and(|v| v < hier.get()) data-ziel=move || z.ziel(hier.get())

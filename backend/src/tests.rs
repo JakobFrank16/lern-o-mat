@@ -1479,6 +1479,8 @@ async fn quiz_passt_sich_an_und_schwaechen_kommen_im_pfad_dran() {
     a.m.db.tu("INSERT INTO karten VALUES (?, ?, 11, 4, '2026-01-01')", [kim, z + 100]).unwrap();
     for (gut, letzte) in [(true, 3), (false, 1)] {
         a.m.db.tu("DELETE FROM leistungen", []).unwrap();
+        // Kam die Frage im ersten Quiz zufällig dran, gilt sie sonst für heute als gelernt.
+        a.m.db.tu("UPDATE karten SET fach = 4, zuletzt = '2026-01-01' WHERE frage = 11", []).unwrap();
         let (_, mut r) = a.ruf("POST", "/api/runden", &kind, json!({"zettel": [z], "kapitel": [], "anzahl": 6, "stufe": 0})).await;
         assert_eq!((r["fragen"].as_array().unwrap().len(), r["anzahl"].as_u64()), (1, Some(6)), "die nächste Frage hängt von der Antwort ab");
         for i in 0..6 {
