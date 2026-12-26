@@ -1232,6 +1232,78 @@ async fn vom_thema_zum_lernzettel_mit_quellen() {
     assert!(k["heute"].as_i64().unwrap() > 0 && k["verbrauch"].as_array().unwrap().iter().any(|v| v["zweck"] == json!("recherche")));
 }
 
+/// Falscher ai-connector mit Ollama und Claude Code. Das Modell `kaputt` hat sein Limit erreicht. Merkt sich Modell und Frage.
+async fn falscher_connector(kaputt: &'static str) -> (String, Arc<std::sync::Mutex<Vec<(String, String)>>>) {
+    let gesehen = Arc::new(std::sync::Mutex::new(vec![]));
+    let g = gesehen.clone();
+    let app = Router::new().route("/v1/models", get(|| async { Json(json!({"data": [{"id": "test"}, {"id": "claude-code/sonnet"}, {"id": "claude-code/opus"}]})) }))
+        .route("/v1/chat/completions", post(move |Json(v): Json<Value>| { let g = g.clone(); async move {
+            let (modell, frage) = (v["model"].as_str().unwrap().to_string(), v["messages"].to_string());
+            if modell == kaputt { return (StatusCode::BAD_GATEWAY, Json(json!({"error": {"type": "server_error", "code": "worker_error", "message": "You've hit your limit"}}))); }
+            let text = schreibt(&frage);
+            g.lock().unwrap().push((modell, frage));
+            (StatusCode::OK, Json(json!({"choices": [{"message": {"content": text}}], "usage": {"prompt_tokens": 10, "completion_tokens": 5}})))
+        } }));
+    (anbieter::tests::server(app).await, gesehen)
+}
+
+#[tokio::test]
+async fn claude_schreibt_lernzettel_nur_wenn_gewaehlt() {
+    let (netz, _) = falsches_netz().await;
+    let (pc, gesehen) = falscher_connector("").await;
+    let neu = |schreiber: &str, internet: bool| json!({"fach": "Biologie", "klasse": 11, "werk": "", "umfang": "kurz", "themen": ["Zellatmung"], "automatisch": true, "seiten": [], "internet": internet, "schreiber": schreiber});
+    let ohne = App::mit(cloud(&pc), None);
+    let (admin, ..) = ohne.klasse().await;
+    let (s, f) = ohne.ruf("POST", "/api/vorhaben", &admin, neu("opus", true)).await;
+    assert!(s == 400 && f.to_string().contains("nicht eingerichtet"), "{f}");
+    assert_eq!(ohne.ruf("GET", "/api/ki", &admin, json!(null)).await.1["claude"], json!(null));
+
+    // Auch mit Cloud-Dienst geht der Auftrag zu Claude und nirgends sonst hin.
+    let a = App::mit(mit_pc(&pc), Some(netz));
+    let (admin, ..) = a.klasse().await;
+    assert_eq!(a.ruf("POST", "/api/vorhaben", &admin, neu("opus", false)).await.1["angaben"]["schreiber"], json!("lokal"), "Aufschriebe bleiben lokal");
+    tokio::spawn(ki::arbeite(a.m.clone()));
+    let von = |wer: &str| a.m.db.alle("SELECT DISTINCT zweck FROM ki_protokoll WHERE anbieter = ? ORDER BY zweck", [wer], |r| r.get::<_, String>(0)).unwrap();
+    let fertig = || async { a.m.db.zahl("SELECT count(*) FROM auftraege WHERE status != 'fertig'", []).unwrap() == 0 };
+    assert_eq!(a.ruf("POST", "/api/vorhaben", &admin, neu("sonnet", true)).await.0, 200);
+    bis("Claude fertig", fertig).await;
+    assert_eq!(von("Claude"), ["bebildern", "recherche", "zettel"]);
+    assert!(!von("Mistral").iter().any(|z| ["bebildern", "recherche", "zettel"].contains(&z.as_str())) && von("Eigener KI-Rechner").contains(&"probearbeit".to_string()));
+    assert_eq!(a.ruf("GET", "/api/ki", &admin, json!(null)).await.1["claude"], json!(""), "bereit");
+    assert!(gesehen.lock().unwrap().iter().all(|(modell, text)| !modell.starts_with("claude") || !text.contains("HEFTTEXT")));
+    assert_eq!(a.m.db.zahl("SELECT count(*) FROM zettel WHERE thema = 'Zellatmung'", []).unwrap(), 1);
+    let vorher = a.m.db.zahl("SELECT count(*) FROM ki_protokoll WHERE anbieter = 'Claude'", []).unwrap();
+    // Kommen Heftseiten dazu, bleibt alles aus diesem Thema beim eigenen Rechner, auch die Grafiken.
+    let seite = a.m.db.neu("INSERT INTO seiten (fach, text, erstellt) VALUES ('Biologie', ?, 1)", ["# Zellatmung\nHEFTTEXT Glucose wird mit Sauerstoff abgebaut, in jeder lebenden Zelle. ".repeat(12)]).unwrap();
+    let mut heft = neu("opus", true);
+    heft["seiten"] = json!([seite]);
+    let (s, v) = a.ruf("POST", "/api/vorhaben", &admin, heft).await;
+    assert_eq!((s, &v["angaben"]["schreiber"]), (200, &json!("opus")));
+    if v["phase"] == json!("hochladen") { assert_eq!(a.ruf("POST", &format!("/api/vorhaben/{}/hochgeladen", v["id"]), &admin, json!(null)).await.0, 204); }
+    bis("mit Heft fertig", || async { fertig().await && a.m.db.zahl("SELECT count(*) FROM zettel WHERE vorhaben = ? AND aus_aufschrieben = 1", [v["id"].as_i64()]).unwrap() == 1 }).await;
+    assert_eq!(a.m.db.zahl("SELECT count(*) FROM ki_protokoll WHERE anbieter = 'Claude'", []).unwrap(), vorher);
+    assert_eq!(a.ruf("POST", "/api/vorhaben", &admin, neu("lokal", true)).await.0, 200);
+    bis("lokal fertig", fertig).await;
+    assert_eq!(a.m.db.zahl("SELECT count(*) FROM ki_protokoll WHERE anbieter = 'Claude'", []).unwrap(), vorher);
+}
+
+#[tokio::test]
+async fn claude_und_eigener_rechner_halten_sich_nicht_auf() {
+    let neu = |schreiber: &str| json!({"fach": "Biologie", "klasse": 11, "werk": "", "umfang": "kurz", "themen": ["Zellatmung"], "automatisch": true, "seiten": [], "internet": true, "schreiber": schreiber});
+    // Einmal fehlt Ollama, einmal ist das Claude-Limit erreicht. Der ältere Auftrag wartet, der andere wird fertig.
+    for (kaputt, erst, dann) in [("test", "lokal", "sonnet"), ("claude-code/sonnet", "sonnet", "lokal")] {
+        let ki = anbieter::tests::ki(Some(anbieter::tests::anbieter(anbieter::Art::Connector, &falscher_connector(kaputt).await.0)), None);
+        let a = App::mit(ki, Some(falsches_netz().await.0));
+        let (admin, ..) = a.klasse().await;
+        let mut ids = vec![];
+        for s in [erst, dann] { ids.push(a.ruf("POST", "/api/vorhaben", &admin, neu(s)).await.1["id"].as_i64().unwrap()); }
+        tokio::spawn(ki::arbeite(a.m.clone()));
+        let da = |v: i64| a.m.db.zahl("SELECT count(*) FROM zettel WHERE vorhaben = ?", [v]).unwrap();
+        bis(&format!("{dann} überholt {erst}"), || async { da(ids[1]) == 1 }).await;
+        assert_eq!(da(ids[0]), 0);
+    }
+}
+
 #[tokio::test]
 async fn alte_auftraege_holen_die_recherche_nach() {
     let ((ki, _), (netz, _)) = (falsche_ki(schreibt).await, falsches_netz().await);

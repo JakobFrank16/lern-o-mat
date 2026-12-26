@@ -4,6 +4,7 @@
 //! was `mit(…, false, …)` ausdrücklich freigibt, und nie ein Bild, außer der Betreiber hat es mit `MISTRAL_HEFTE=1` erlaubt.
 use crate::db::{Db, jetzt};
 use crate::ki::NUR_JSON;
+use gemeinsam::Schreiber;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
@@ -33,28 +34,43 @@ impl From<rusqlite::Error> for KiFehler {
 }
 
 #[derive(Clone, Copy)]
-struct Lage { zweck: &'static str, heft: bool, eigen: bool }
+struct Lage { zweck: &'static str, heft: bool, eigen: bool, claude: Option<&'static str> }
 tokio::task_local! { static LAGE: Lage; }
 
 /// Führt `f` aus und hält fest, wofür die KI gefragt wird und ob dabei Heftinhalte mitgehen.
-pub async fn mit<T>(zweck: &'static str, heft: bool, f: impl Future<Output = T>) -> T { LAGE.scope(Lage { zweck, heft, eigen: false }, f).await }
+pub async fn mit<T>(zweck: &'static str, heft: bool, f: impl Future<Output = T>) -> T { LAGE.scope(Lage { zweck, heft, eigen: false, claude: None }, f).await }
 
 /// In `mit(…)`: Ist `eigen` wahr, antwortet der eigene KI-Rechner, auch wenn sonst die Cloud dran wäre.
 pub async fn bevorzugt<T>(eigen: bool, f: impl Future<Output = T>) -> T { LAGE.scope(Lage { eigen, ..lage() }, f).await }
+
+/// In `mit(…)`: Dieses Claude-Modell schreibt, soweit keine Heftinhalte dabei sind.
+pub async fn mit_claude<T>(modell: Option<&'static str>, f: impl Future<Output = T>) -> T { LAGE.scope(Lage { claude: modell, ..lage() }, f).await }
 
 /// Diese Aufträge brauchen viele Anfragen. Sie schreibt nur der eigene KI-Rechner, nie ein Cloud-Dienst. Ist er aus, warten sie.
 pub const NUR_EIGENER: [&str; 3] = ["quizfragen", "eigenarbeit", "probearbeit"];
 
 fn nur_eigener() -> bool { NUR_EIGENER.contains(&lage().zweck) }
 
-fn lage() -> Lage { LAGE.try_with(|l| *l).unwrap_or(Lage { zweck: "sonstiges", heft: true, eigen: false }) }
+fn lage() -> Lage { LAGE.try_with(|l| *l).unwrap_or(Lage { zweck: "sonstiges", heft: true, eigen: false, claude: None }) }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Art {
     /// Eigener Rechner mit Ollama hinter dem ai-connector.
     Connector,
+    /// Claude Code auf dem eigenen Rechner, mit dem Claude-Konto des Admins. Die Texte gehen dabei an Anthropic.
+    Claude,
     /// Dienst im Internet mit OpenAI-Schnittstelle, mit seinem Namen für die Oberfläche.
     Cloud(&'static str),
+}
+
+impl Art {
+    /// Dienst mit eigenem Schlüssel statt eigenem Rechner hinter dem ai-connector?
+    fn cloud(self) -> bool { matches!(self, Self::Cloud(_)) }
+}
+
+/// Wie der ai-connector die Modelle nennt. Er lässt sie nur auf dem PC der Person laufen, der auch das Token gehört.
+pub fn claude_modell(s: Schreiber) -> Option<&'static str> {
+    match s { Schreiber::Lokal => None, Schreiber::Sonnet => Some("claude-code/sonnet"), Schreiber::Opus => Some("claude-code/opus") }
 }
 
 /// Kostenlos bis zu einer Tagesmenge, danach lehnt der Dienst bis Mitternacht (UTC) ab. Deshalb zuerst für das, worauf jemand wartet;
@@ -81,7 +97,7 @@ pub struct Anbieter {
 
 impl Anbieter {
     pub fn name(&self) -> &'static str {
-        match self.art { Art::Connector => "Eigener KI-Rechner", Art::Cloud(name) => name }
+        match self.art { Art::Connector => "Eigener KI-Rechner", Art::Claude => "Claude", Art::Cloud(name) => name }
     }
 
     /// Cloudflare oder Mistral, sobald ein Schlüssel da ist. Cloudflare geht vor, weil es kostenlos ist.
@@ -96,6 +112,8 @@ impl Anbieter {
 
     fn koerper(&self, nachrichten: &Value, laenge: u32, strom: bool) -> Value {
         let mut v = json!({"model": self.modell, "max_tokens": laenge, "messages": nachrichten});
+        // Beim Connector zählt gegen die Länge auch, was Claude nur denkt. Ohne Angabe schreibt es zu Ende.
+        if self.art == Art::Claude { return json!({"model": self.modell, "messages": nachrichten, "reasoning_effort": "medium"}); }
         if strom { v["stream"] = json!(true); }
         // Ohne langes Nachdenken: Das zählt mit und dauert.
         if self.art == CLOUDFLARE { v["chat_template_kwargs"] = json!({"enable_thinking": false}); }
@@ -105,7 +123,7 @@ impl Anbieter {
     }
 
     fn fehler(&self, status: u16, v: &Value) -> KiFehler {
-        if self.art != Art::Connector {
+        if self.art.cloud() {
             return match status {
                 429 if menge_leer(v) => NichtDa(MENGE_LEER.into()),
                 401 | 403 => NichtDa("Der KI-Dienst lehnt den Zugang ab. Der Admin muss den Schlüssel prüfen.".into()),
@@ -116,6 +134,14 @@ impl Anbieter {
             };
         }
         let (code, typ) = (v["error"]["code"].as_str().unwrap_or(""), v["error"]["type"].as_str().unwrap_or(""));
+        if self.art == Art::Claude && status >= 500 && code != "no_worker" {
+            // Den Text selbst nicht zeigen, darin können Einzelheiten zum Konto stehen.
+            let t = v["error"]["message"].as_str().unwrap_or("").to_lowercase();
+            return if t.contains("not logged in") || t.contains("/login") { NichtDa("Claude Code ist auf dem KI-Rechner nicht angemeldet.".into()) }
+                else if t.contains("too long") { Unbrauchbar("Der Text ist zu lang für Claude.".into()) }
+                else if t.contains("limit") { NichtDa("Dein Claude-Abo macht gerade Pause, weil das Limit erreicht ist. Später geht es weiter.".into()) }
+                else { NichtDa("Claude hat gerade ein Problem.".into()) };
+        }
         // Ohne Worker fehlt auch das Modell in der Liste: beides heißt „PC ist aus“.
         match (status, code) {
             (_, "no_worker" | "model_not_found") => NichtDa("Der KI-Rechner ist aus.".into()),
@@ -215,7 +241,7 @@ impl Ki {
 
     /// Schickt die Anfrage. Bei der Cloud mit neuem Versuch, wenn der Fehler vorübergeht.
     async fn schicke(&self, a: &Anbieter, koerper: &Value) -> K<reqwest::Response> {
-        let cloud = a.art != Art::Connector;
+        let cloud = a.art.cloud();
         if cloud && self.heute_verbraucht() >= self.tagesgrenze { return Err(NichtDa("Das KI-Kontingent für heute ist aufgebraucht. Später geht es weiter.".into())); }
         if a.art == CLOUDFLARE && self.menge_leer() { return Err(NichtDa(MENGE_LEER.into())); }
         let nicht_da = || NichtDa(if cloud { "Der KI-Dienst ist nicht erreichbar." } else { "Der KI-Server ist nicht erreichbar." }.into());
@@ -244,10 +270,28 @@ impl Ki {
     }
 
     async fn platz(&self, a: &Anbieter) -> Option<tokio::sync::SemaphorePermit<'_>> {
-        if a.art != Art::Connector { self.plaetze.acquire().await.ok() } else { None }
+        if a.art.cloud() { self.plaetze.acquire().await.ok() } else { None }
+    }
+
+    /// Dasselbe Zugangstoken wie für den eigenen KI-Rechner, nur ein anderes Modell.
+    fn claude(&self, modell: &str) -> Option<Anbieter> {
+        self.lokal.as_ref().map(|l| Anbieter { art: Art::Claude, url: l.url.clone(), token: l.token.clone(), geraet: l.geraet.clone(), modell: modell.into() })
+    }
+
+    /// Kann Claude gerade schreiben? `None`: Es ist kein KI-Rechner eingerichtet. Ein leerer Text heißt ja, sonst steht darin, was fehlt.
+    pub async fn claude_da(&self) -> Option<String> {
+        let c = self.claude(claude_modell(Schreiber::Sonnet)?)?;
+        let Err(f) = self.da(&c).await else { return Some(String::new()) };
+        // Ist der PC an, aber Claude nicht in der Liste, fehlt nur das Programm.
+        Some(if self.eigener_an().await { "Auf dem KI-Rechner fehlt Claude Code.".into() } else { f })
     }
 
     pub async fn frage(&self, inhalt: Value, laenge: u32) -> K<String> {
+        // Heftinhalte und Bilder gehen nie an Claude, auch wenn es gewählt ist. Antwortet Claude nicht, wartet der Auftrag: Kein anderer Dienst springt ein.
+        if let (Some(modell), false, false, true) = (lage().claude, lage().heft, nur_eigener(), inhalt.is_string()) {
+            let c = self.claude(modell).ok_or_else(|| Unbrauchbar("Für Claude braucht es den eigenen KI-Rechner, und der ist nicht eingerichtet.".into()))?;
+            return self.bei(&c, json!([{"role": "user", "content": inhalt}]), laenge).await;
+        }
         let nachrichten = json!([{"role": "user", "content": inhalt}]);
         // Die Cloud schafft Chat und lange Aufträge nebeneinander.
         if self.waehle(&nachrichten)?.art != Art::Connector { return self.gespraech(nachrichten, laenge).await; }
@@ -316,7 +360,7 @@ impl Ki {
 
     /// Entfernt den Auftrag samt Bildern vom KI-Rechner. Was hier misslingt, holt `aufraeumen` nach.
     async fn loesche(&self, a: &Anbieter, id: &str) -> bool {
-        if a.art != Art::Connector || a.geraet.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)) { return false; }
+        if a.art.cloud() || a.geraet.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)) { return false; }
         self.client.delete(format!("{}/api/jobs/{id}?files=1", a.url)).bearer_auth(&a.geraet).timeout(Duration::from_secs(20)).send().await.is_ok_and(|r| r.status().is_success())
     }
 
@@ -340,9 +384,9 @@ impl Ki {
         let v: Value = r.json().await.map_err(|_| "Antwortet nicht richtig.")?;
         let (liste, feld) = if a.art == CLOUDFLARE { ("result", "name") } else { ("data", "id") };
         if v[liste].as_array().is_some_and(|d| d.iter().any(|m| m[feld] == a.modell.as_str())) {
-            return if a.art != Art::Connector && self.menge_leer() { Err(if a.art == CLOUDFLARE { MENGE_LEER } else { GUTHABEN_LEER }.into()) } else { Ok(()) };
+            return if a.art.cloud() && self.menge_leer() { Err(if a.art == CLOUDFLARE { MENGE_LEER } else { GUTHABEN_LEER }.into()) } else { Ok(()) };
         }
-        Err(if a.art == Art::Connector { if self.cloud.is_some() { "Der KI-Rechner ist aus. Heftfotos warten, bis er läuft.".into() } else { "Der KI-Rechner ist aus. Aufträge warten, bis er läuft.".into() } } else { format!("Das Modell {} gibt es dort nicht.", a.modell) })
+        Err(if a.art == Art::Claude { "Der KI-Rechner ist aus. Mit Claude geht es weiter, sobald er läuft.".into() } else if a.art == Art::Connector { if self.cloud.is_some() { "Der KI-Rechner ist aus. Heftfotos warten, bis er läuft.".into() } else { "Der KI-Rechner ist aus. Aufträge warten, bis er läuft.".into() } } else { format!("Das Modell {} gibt es dort nicht.", a.modell) })
     }
 
     /// Fragt bis zu dreimal, bis `lies` die Antwort annimmt.
@@ -605,5 +649,40 @@ pub mod tests {
         let alle: Vec<_> = (0..20).map(|_| { let k = k.clone(); tokio::spawn(async move { mit("chat", false, k.frage(json!("x"), 5)).await.unwrap() }) }).collect();
         for a in alle { assert_eq!(a.await.unwrap(), "ok"); }
         assert_eq!(meist.load(SeqCst), 4);
+    }
+
+    #[tokio::test]
+    async fn claude_nur_auf_wunsch_und_nie_mit_heftseiten() {
+        let gesehen = Arc::new(std::sync::Mutex::new(vec![]));
+        let g = gesehen.clone();
+        let url = server(axum::Router::new().route("/v1/chat/completions", axum::routing::post(move |axum::Json(v): axum::Json<Value>| async move {
+            g.lock().unwrap().push(v.clone());
+            // So viele Token meldet Claude mit dem Nachdenken.
+            axum::Json(json!({"choices": [{"message": {"content": v["model"]}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 7, "completion_tokens": 9000}}))
+        })).route("/v1/models", axum::routing::get(|| async { axum::Json(json!({"data": [{"id": "test"}]})) }))).await;
+        let k = ki(Some(anbieter(Art::Connector, &url)), Some(anbieter(CLOUDFLARE, "http://127.0.0.1:9")));
+        let opus = claude_modell(Schreiber::Opus);
+        for (zweck, heft, inhalt) in [("zettel", true, json!("x")), ("quizfragen", false, json!("x")), ("probearbeit", false, json!("x")), ("zettel", false, crate::ki::mit_bild("x", &[1]))] {
+            assert_eq!(mit(zweck, heft, mit_claude(opus, k.frage(inhalt, 5))).await.unwrap(), "test", "{zweck}");
+        }
+        assert_eq!(mit("zettel", false, mit_claude(claude_modell(Schreiber::Lokal), k.frage(json!("x"), 5))).await.unwrap(), "test");
+        assert_eq!(mit("zettel", false, mit_claude(opus, k.frage(json!("x"), 5))).await.unwrap(), "claude-code/opus");
+        let v = gesehen.lock().unwrap().last().unwrap().clone();
+        assert_eq!((&v["reasoning_effort"], &v["max_tokens"]), (&json!("medium"), &json!(null)));
+        assert_eq!(k.heute_verbraucht(), 0, "zählt nicht zur Cloud");
+        assert_eq!(k.claude_da().await.unwrap(), "Auf dem KI-Rechner fehlt Claude Code.");
+        // Ist der PC aus, wartet Claude. Cloudflare springt nicht ein.
+        let k = ki(Some(anbieter(Art::Connector, "http://127.0.0.1:9")), Some(anbieter(CLOUDFLARE, &url)));
+        assert!(matches!(mit("zettel", false, mit_claude(opus, k.frage(json!("x"), 5))).await, Err(NichtDa(_))));
+        assert_eq!(ki(None, None).claude_da().await, None);
+    }
+
+    #[test]
+    fn meldungen_von_claude_verraten_nichts() {
+        let f = |status: u16, code: &str, t: &str| Anbieter { art: Art::Claude, ..anbieter(Art::Claude, "") }.fehler(status, &json!({"error": {"code": code, "message": t}}));
+        for (status, code, t, sagt) in [(503, "no_worker", "offline", "aus"), (404, "model_not_found", "x", "aus"), (502, "worker_error", "Claude Code is not logged in on this worker", "nicht angemeldet"), (502, "worker_error", "You've hit your limit geheim", "Limit"), (502, "worker_error", "geheim", "Problem")] {
+            assert!(matches!(f(status, code, t), NichtDa(g) if g.contains(sagt) && !g.contains("geheim")), "{t}");
+        }
+        assert!(matches!(f(502, "worker_error", "Prompt is too long"), Unbrauchbar(_)));
     }
 }

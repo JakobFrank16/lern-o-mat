@@ -43,6 +43,20 @@ Der Schlüssel steht nur auf dem Server, siehe [deploy/README.md](../deploy/READ
 - Vertrag: Die Schnittstelle ist in der EU nur für Geschäftskunden gedacht, nicht für Privatpersonen ([Regeln](https://legal.mistral.ai/terms/eu-consumers-terms-of-service), Stand 25.12.2026).
 - Alter: Mistral verlangt ein Mindestalter und bei Minderjährigen die Zustimmung der Eltern. Wer die App für Mitschüler betreibt, muss sie einholen und mit Mistral einen Vertrag zur Auftragsverarbeitung schließen.
 
+## Claude
+
+Beim Erstellen aus dem Internet wählt der Admin, wer schreibt: lokale KI, Claude Sonnet oder Claude Opus. Voreingestellt ist die lokale KI. Der ai-connector startet dafür Claude Code auf dem eigenen PC, mit dem Claude-Konto, das dort angemeldet ist. Ein API-Schlüssel ist nicht nötig.
+
+- **Voraussetzung:** Der PC ist an und verbunden, Claude Code ist installiert und angemeldet (`claude auth login`). Ist der PC aus oder das Limit des Abos erreicht, wartet der Auftrag. Kein anderer Dienst springt ein.
+- **Kosten:** Es zählt zum Limit des Abos, zusammen mit allem, was man sonst mit Claude macht. Sind im Claude-Konto zusätzliche Nutzungsguthaben eingeschaltet, kann es darüber hinaus Geld kosten.
+- **An Anthropic gehen dann:** Themen, Fach, Klasse, Schulart, Texte aus dem Internet und der daraus entstehende Lernzettel, auch für die Grafiken. Nie Heftfotos, abgelesene Seiten, Fragen aus dem Chat, Antworten, Namen oder E-Mail-Adressen. Themen, zu denen Heftseiten gehören, schreibt der eigene KI-Rechner. Ob Anthropic mit den Texten trainiert, stellt man im Claude-Konto unter „Datenschutz“ ein.
+- Die ersten Fragen gehören zum Lernzettel und kommen mit ihm. Weitere Quizfragen, Tipps und Probearbeiten schreibt die übrige KI wie in der Tabelle oben.
+- **Nur für den Admin:** Ein Abo gilt für die eigene Nutzung. Mitschüler können Claude deshalb nicht auslösen, und Chat und Korrekturen benutzen es nicht ([Regeln](https://code.claude.com/docs/en/legal-and-compliance)). Der ai-connector lässt Claude Code außerdem nur auf dem PC der Person laufen, der auch das App-Token gehört.
+- **Sicherheit:** Fremde Internetseiten könnten Anweisungen an die KI enthalten. `verbinden.ps1` und `lokal.sh` legen deshalb `agents.json` an: Claude Code darf weder Dateien lesen noch Befehle ausführen oder ins Internet.
+- Claude Code bewahrt Verläufe eine Zeit lang auf dem PC auf, im Ordner des Workers unter `agents`.
+
+Einrichten oder nach einer Änderung: `make ki-verbinden`.
+
 ## KI im Browser
 
 Der Knopf „Ohne PC“ im Chat startet am PC oder Laptop eine kleine KI im Browser ([`geraet-ki.js`](../frontend/oeffentlich/geraet-ki.js), Regeln in `gemeinsam/src/geraet.rs`).

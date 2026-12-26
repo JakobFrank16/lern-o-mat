@@ -205,6 +205,8 @@ pub struct KiStatus {
     pub grenze: i64,
     /// Dürfen Heftfotos und abgelesene Seiten in die Cloud?
     pub hefte_cloud: bool,
+    /// Claude auf dem eigenen KI-Rechner. Leer: bereit, sonst was fehlt. `None`: kein KI-Rechner eingerichtet.
+    pub claude: Option<String>,
     pub verbrauch: Vec<KiVerbrauch>,
 }
 
@@ -215,6 +217,16 @@ pub struct KiHinweis { pub cloud: Option<String>, #[serde(default)] pub zuerst_e
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Umfang { Kurz, #[default] Mittel, Lang }
+
+/// Welche KI einen Lernzettel schreibt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Schreiber { #[default] Lokal, Sonnet, Opus }
+
+impl Schreiber {
+    pub const ALLE: [Self; 3] = [Self::Lokal, Self::Sonnet, Self::Opus];
+    pub fn name(self) -> &'static str { match self { Self::Lokal => "Lokale KI", Self::Sonnet => "Claude Sonnet", Self::Opus => "Claude Opus" } }
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NeuesVorhaben {
@@ -239,6 +251,9 @@ pub struct NeuesVorhaben {
     pub land: String,
     #[serde(default = "schulart")]
     pub schulart: String,
+    /// Wer den Lernzettel aus dem Internet schreibt. Heftseiten bleiben immer beim eigenen KI-Rechner.
+    #[serde(default)]
+    pub schreiber: Schreiber,
     /// Danach gleich einen Lernpfad anlegen.
     #[serde(default)]
     pub pfad: Option<PfadWunsch>,

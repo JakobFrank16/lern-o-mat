@@ -41,6 +41,8 @@ start() {
   [[ -s "$STATE/app-token" ]] || api POST /api/clients -d '{"name":"lern-o-mat"}' | json "d['token']" >"$STATE/app-token"
   if ! worker_da; then
     cmp -s "$AIC/bin/ai-connector.exe" "$WIN/ai-connector.exe" || cp "$AIC/bin/ai-connector.exe" "$WIN/ai-connector.exe"
+    # Claude Code schreibt nur Text, ohne Dateien und Internet, wie in verbinden.ps1.
+    printf '{"allowedTools": ["TodoWrite"], "maxSessions": 2}' >"$WIN/worker/agents.json"
     # Nur Ollama anbieten; MLXLAB_HOME hält alles in einem Ordner.
     (cd "$WIN" && MLXLAB_RUNTIMES=ollama MLXLAB_HOME="$WINBASIS\\home" WSLENV="MLXLAB_RUNTIMES:MLXLAB_HOME" \
       setsid nohup ./ai-connector.exe worker --config "$WINBASIS\\worker.json" --state "$WINBASIS\\worker" >"$STATE/worker.log" 2>&1 &)

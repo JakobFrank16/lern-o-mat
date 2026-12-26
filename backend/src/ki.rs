@@ -1,5 +1,5 @@
 //! Aufträge an die KI, die im Hintergrund laufen. Wer antwortet, entscheidet `anbieter.rs`.
-use crate::anbieter::{KiFehler::*, K, mit};
+use crate::anbieter::{KiFehler::*, K, mit, mit_claude};
 use crate::db::{als_json, aus_json, jetzt};
 use crate::pruefung::{begriffe_aus, berichtige};
 use crate::quellen::{self, Recherche};
@@ -53,6 +53,17 @@ pub fn beauftrage(m: &Mitte, art: &str, vorhaben: Option<i64>, ziel: i64) -> R<i
     Ok(id)
 }
 
+/// Das gewählte Claude-Modell, wenn dieser Auftrag dorthin darf. Gehören Heftseiten zum Thema, bleibt alles daraus hier, auch der fertige Lernzettel.
+fn claude_modell(m: &Mitte, a: &Auftrag) -> Option<&'static str> {
+    let (_, v, themen) = api::vorhaben_roh(m, a.vorhaben?).ok()??;
+    let ohne_heft = match a.art.as_str() {
+        "recherche" | "zettel" => themen.get(a.ziel as usize)?.seiten.is_empty(),
+        "bebildern" => m.db.zahl("SELECT aus_aufschrieben FROM zettel WHERE id = ?", [a.ziel]).ok()? == 0,
+        _ => false,
+    };
+    crate::anbieter::claude_modell(v.schreiber).filter(|_| ohne_heft)
+}
+
 /// Enthält der Auftrag Fotos oder abgelesenen Text? Dann bleibt er auf dem eigenen KI-Rechner. Fertige Kapitel gelten nicht mehr als Heft.
 fn mit_heft(m: &Mitte, a: &Auftrag) -> bool {
     match a.art.as_str() {
@@ -100,7 +111,7 @@ pub async fn arbeite(m: Mitte) {
         let _ = m.db.tu("UPDATE auftraege SET status = 'laeuft' WHERE id = ?", [a.id]);
         const ZWECKE: [&str; 13] = ["eigenarbeit", "quizfragen", "kuerzer", "ausfuehrlicher", "themenliste", "abschrift", "lesen", "zuordnen", "recherche", "zettel", "bebildern", "hilfen", "probearbeit"];
         let zweck = ZWECKE.into_iter().find(|z| *z == a.art).unwrap_or("sonstiges");
-        let arbeit = mit(zweck, mit_heft(&m, &a), async { match a.art.as_str() {
+        let arbeit = mit(zweck, mit_heft(&m, &a), mit_claude(claude_modell(&m, &a), async { match a.art.as_str() {
             "themenliste" => themenliste(&m, &a).await,
             "lesen" => lesen(&m, &a).await,
             "abschrift" => abschrift::lesen(&m, a.ziel).await,
@@ -113,15 +124,20 @@ pub async fn arbeite(m: Mitte) {
             "quizfragen" => crate::steller::quizfragen(&m, &a).await,
             "eigenarbeit" => crate::steller::eigenarbeit(&m, &a).await,
             _ => crate::steller::probearbeit(&m, &a).await,
-        } });
+        } }));
         // Sonst fragt die KI für etwas weiter, das niemand mehr will, und verbraucht die Tagesmenge.
         let ergebnis = tokio::select! { r = arbeit => r, _ = abgebrochen(&m, a.id) => continue };
         match ergebnis {
             Ok(()) => { let _ = m.db.tu("UPDATE auftraege SET status = 'fertig', fortschritt = '' WHERE id = ? AND status = 'laeuft'", [a.id]); }
             Err(NichtDa(g)) => {
-                // Alle dieser Art warten, die anderen dürfen weiter: Der eigene Rechner kann aus sein, während die Cloud läuft.
+                // Alle dieser Art warten, die anderen dürfen weiter: Der eigene Rechner kann aus sein, während die Cloud läuft. Claude und die übrigen halten sich nicht auf.
                 let _ = m.db.tu("UPDATE auftraege SET status = 'wartet', fortschritt = ? WHERE id = ? AND status = 'laeuft'", params![g, a.id]);
-                let _ = m.db.tu("UPDATE auftraege SET ab = ? WHERE status = 'wartet' AND art = ?", params![jetzt() + m.pause as i64, a.art]);
+                let claude = claude_modell(&m, &a).is_some();
+                // Ein erreichtes Limit dauert Stunden. Jeder Versuch startet Claude Code neu, deshalb seltener.
+                let ab = jetzt() + m.pause as i64 * if claude { 10 } else { 1 };
+                for b in m.db.alle("SELECT id, art, vorhaben, ziel FROM auftraege WHERE status = 'wartet' AND art = ?", [&a.art], |r| Ok(Auftrag { id: r.get(0)?, art: r.get(1)?, vorhaben: r.get(2)?, ziel: r.get(3)? })).unwrap_or_default() {
+                    if claude_modell(&m, &b).is_some() == claude { let _ = m.db.tu("UPDATE auftraege SET ab = ? WHERE id = ?", [ab, b.id]); }
+                }
                 continue;
             }
             Err(Unbrauchbar(g)) => {

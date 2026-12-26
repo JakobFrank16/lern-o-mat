@@ -71,6 +71,9 @@ fn Formular(von: Option<Anfrage>) -> impl IntoView {
     let mitnehmen = RwSignal::new(material > 0);
     let quelle = RwSignal::new(usize::from(anfrage.is_some() && material == 0));
     let internet = Memo::new(move |_| quelle.get() == 1);
+    // Welche KI schreibt. Die letzte Wahl bleibt gemerkt.
+    let schreiber = RwSignal::new(gemerkt("schreiber").and_then(|n| Schreiber::ALLE.iter().position(|s| s.name() == n)).unwrap_or(0));
+    let gewaehlt = Memo::new(move |_| Schreiber::ALLE[schreiber.get()]);
     let laufend = lade::<Vec<Vorhaben>>("/api/vorhaben");
     let ki = lade::<KiStatus>("/api/ki");
     let seiten = lade::<Vec<Seite_>>("/api/seiten");
@@ -106,6 +109,7 @@ fn Formular(von: Option<Anfrage>) -> impl IntoView {
         laeuft.set(true);
         fehler.set(String::new());
         if anfrage.is_none() { merke("fach", &fach.get_untracked()); merke("klasse", &klasse.get_untracked()); }
+        if internet.get_untracked() { merke("schreiber", gewaehlt.get_untracked().name()); }
         let (land, schulart) = schule.schule();
         spawn_local(async move {
             let a = NeuesVorhaben {
@@ -114,6 +118,7 @@ fn Formular(von: Option<Anfrage>) -> impl IntoView {
                 themen: themen_aus(&themen.get_untracked()),
                 automatisch: automatisch.get_untracked(), seiten: auswahl.get_untracked().into_iter().collect(),
                 internet: internet.get_untracked(), recherche: recherche.get_untracked(), land, schulart, pfad: None,
+                schreiber: if internet.get_untracked() { gewaehlt.get_untracked() } else { Schreiber::Lokal },
             };
             if a.internet && a.themen.is_empty() { fehler.set("Gib mindestens ein Thema an. Dann weiß die App, wonach sie suchen soll.".into()); laeuft.set(false); return; }
             let r = match anfrage {
@@ -143,6 +148,21 @@ fn Formular(von: Option<Anfrage>) -> impl IntoView {
                 else if !eigener { view! { <p class="warnung">"Fotos lassen sich gerade nicht ablesen: Der eigene KI-Rechner ist nicht eingerichtet."</p> }.into_any() }
                 else { view! { <p class="leise">"Fotos und abgelesene Seiten bleiben auf dem eigenen KI-Rechner. Er muss dafür an sein."</p> }.into_any() }
             })}
+            <Show when=move || internet.get()>
+                <p><strong>"Welche KI soll schreiben?"</strong></p>
+                <Regler stellung=schreiber stufen=&["Lokale KI", "Claude Sonnet", "Claude Opus"] name="Welche KI den Lernzettel schreibt"/>
+                {move || {
+                    let k = ki.wert.get().and_then(Result::ok);
+                    let claude = k.as_ref().and_then(|k| k.claude.clone());
+                    match gewaehlt.get() {
+                        Schreiber::Lokal => view! { <p class="leise">{if k.is_some_and(|k| k.anbieter.iter().any(|a| a.name == "Cloudflare")) { "Kostenlos auf dem eigenen KI-Rechner. Ist er aus, übernimmt Cloudflare, solange die freie Menge reicht." } else { "Kostenlos auf dem eigenen KI-Rechner." }}</p> }.into_any(),
+                        _ if k.is_some() && claude.is_none() => view! { <p class="warnung">"Claude läuft auf dem eigenen KI-Rechner, und der ist nicht eingerichtet. Nimm die lokale KI."</p> }.into_any(),
+                        s => view! { <p class="leise">{if s == Schreiber::Opus { "Opus ist gründlicher, braucht aber mehr von deinem Claude-Limit als Sonnet. " } else { "Sonnet ist schnell und reicht meistens. " }}
+                            "Claude läuft über dein Claude-Abo auf dem KI-Rechner. Der muss dafür an sein. An Anthropic gehen nur Themen, Klasse und Texte aus dem Internet. Themen mit Heftseiten schreibt die lokale KI, ebenso weitere Quizfragen und Probearbeiten."</p>
+                            {claude.filter(|f| !f.is_empty()).map(|f| view! { <p class="warnung">{f}</p> })} }.into_any(),
+                    }
+                }}
+            </Show>
             {schule.ohne_klasse()}
             <label for="fach">"Fach"</label>
             <select id="fach" on:change=move |ev| { fach.set(event_target_value(&ev)); auswahl.set(HashSet::new()); }>
@@ -175,7 +195,7 @@ fn Formular(von: Option<Anfrage>) -> impl IntoView {
             <Show when=move || !internet.get()><label class="wahl"><input type="checkbox" bind:checked=recherche/><span>"Mit Bildungsplan und Fachquellen vergleichen"<br/><span class="leise">"Zeigt Widersprüche und was laut Bildungsplan fehlt. Am Inhalt ändert das nichts."</span></span></label></Show>
             <label class="wahl"><input type="checkbox" bind:checked=automatisch/><span>"Ohne Nachfragen durchlaufen lassen"</span></label>
             <p class="fehler" role="alert">{fehler}</p>
-            <button disabled=laeuft>{move || if laeuft.get() { "Einen Moment …" } else if internet.get() && !mitnehmen.get() { "Lernzettel erstellen" } else { "Weiter zu den Fotos" }}</button>
+            <button disabled=move || laeuft.get() || internet.get() && gewaehlt.get() != Schreiber::Lokal && ki.wert.get().and_then(Result::ok).is_some_and(|k| k.claude.is_none())>{move || if laeuft.get() { "Einen Moment …" } else if internet.get() && !mitnehmen.get() { "Lernzettel erstellen" } else { "Weiter zu den Fotos" }}</button>
         </form>
         <a class="knopf alt" href="#/aufschriebe">"Meine Aufschriebe ansehen"</a>
     }

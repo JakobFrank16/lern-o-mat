@@ -102,6 +102,19 @@ function Dienst($schalter) {
     if ($LASTEXITCODE) { throw "ai-connector worker $schalter ist fehlgeschlagen." }
 }
 
+# Claude Code schreibt hier nur Text. Es bekommt Texte aus dem Internet, deshalb darf es weder Dateien lesen noch selbst ins Netz.
+# Eine leere Liste hieße „Standard“, darum steht hier ein Werkzeug, das nichts anfasst.
+function BeschraenkeClaude {
+    [IO.File]::WriteAllText((Join-Path $Ordner 'agents.json'), '{"allowedTools": ["TodoWrite"], "maxSessions": 2}')
+}
+
+function ZeigeClaude {
+    if (-not (Get-Command claude -ErrorAction SilentlyContinue)) { Schlecht 'Claude Code fehlt. Nur nötig, wenn Claude Lernzettel schreiben soll.'; return }
+    $da = $false
+    try { $da = (& claude auth status --json | Out-String | ConvertFrom-Json).loggedIn } catch { }
+    if ($da) { Gut 'Claude Code ist angemeldet.' } else { Schlecht 'Claude Code ist nicht angemeldet. Führe „claude auth login“ aus.' }
+}
+
 function Anhalten {
     if (Test-Path $Programm) { Dienst '--uninstall' }
     @(Laufende) | Stop-Process -Force
@@ -117,6 +130,7 @@ function ZeigeStatus {
     if ($null -eq $m) { Schlecht 'Ollama läuft nicht.' }
     elseif ($m -contains $Modell) { Gut "Ollama hat das Modell $Modell." }
     else { Schlecht "Ollama fehlt das Modell $Modell." }
+    ZeigeClaude
 }
 
 function PruefeModell {
@@ -173,6 +187,7 @@ if ($Neu -or -not (Test-Path $Programm)) {
     Gut 'Programm geladen.'
 }
 
+BeschraenkeClaude
 Dienst '--install'
 for ($i = 0; $i -lt 60 -and -not (Verbunden); $i++) { Start-Sleep -Milliseconds 500 }
 ZeigeStatus

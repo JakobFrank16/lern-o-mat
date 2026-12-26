@@ -135,6 +135,9 @@ pub async fn vorhaben_anlegen(m: &Mitte, mut a: NeuesVorhaben, fotos_folgen: boo
     if !LAENDER.contains(&a.land.as_str()) || !SCHULARTEN.contains(&a.schulart.as_str()) { return Err(Fehler::eingabe("Wähle Bundesland und Schulart.")); }
     if a.internet && a.themen.is_empty() { return Err(Fehler::eingabe("Gib mindestens ein Thema an. Ohne Thema weiß die App nicht, wonach sie suchen soll.")); }
     if let Some(p) = &mut a.pfad { pfad::wunsch_pruefen(p)?; }
+    // Aus Aufschrieben schreibt immer der eigene KI-Rechner.
+    if !a.internet { a.schreiber = Schreiber::Lokal; }
+    if a.schreiber != Schreiber::Lokal && m.ki.lokal.is_none() { return Err(Fehler::eingabe("Claude braucht den eigenen KI-Rechner, und der ist nicht eingerichtet.")); }
     if a.themen.len() > 40 { return Err(Fehler::eingabe("Höchstens 40 Themen auf einmal.")); }
     if !a.werk.is_empty() && namen(m, &a.werk)?.is_empty() && let Some(n) = ki::schlage_nach(m, &a.werk).await {
         m.db.tu("INSERT OR REPLACE INTO werke VALUES (?, ?)", params![a.werk, als_json(&n)])?;
@@ -288,10 +291,12 @@ pub async fn werk_setzen(State(m): State<Mitte>, _: Admin, Query(q): Query<Titel
 pub async fn ki_status(State(m): State<Mitte>, _: Admin) -> R<Json<KiStatus>> {
     let mut anbieter = vec![];
     for a in m.ki.cloud.iter().chain(&m.ki.lokal) { anbieter.push(KiAnbieter { name: a.name().into(), modell: a.modell.clone(), meldung: m.ki.da(a).await.err().unwrap_or_default() }); }
+    let claude = m.ki.claude_da().await;
+    if let Some(f) = &claude { anbieter.push(KiAnbieter { name: "Claude".into(), modell: "Sonnet und Opus über Claude Code, nur auf Wunsch".into(), meldung: f.clone() }); }
     let wartend = m.db.zahl("SELECT count(*) FROM auftraege WHERE status IN ('wartet', 'laeuft')", [])? as u32;
     let verbrauch = m.db.alle("SELECT zweck, anbieter, count(*), sum(ergebnis != 'gut'), sum(eingabe), sum(ausgabe) FROM ki_protokoll WHERE am > ? GROUP BY zweck, anbieter ORDER BY sum(eingabe + ausgabe) DESC", [jetzt() - 30 * 86400],
         |r| Ok(KiVerbrauch { zweck: r.get(0)?, anbieter: r.get(1)?, anfragen: r.get(2)?, fehler: r.get(3)?, eingabe: r.get(4)?, ausgabe: r.get(5)? }))?;
-    Ok(Json(KiStatus { anbieter, wartend, heute: m.ki.heute_verbraucht(), grenze: m.ki.tagesgrenze, hefte_cloud: m.ki.hefte_in_cloud && m.ki.cloud.is_some(), verbrauch }))
+    Ok(Json(KiStatus { anbieter, wartend, heute: m.ki.heute_verbraucht(), grenze: m.ki.tagesgrenze, hefte_cloud: m.ki.hefte_in_cloud && m.ki.cloud.is_some(), claude, verbrauch }))
 }
 
 /// Alle dürfen wissen, wohin ihre Fragen gehen.

@@ -67,7 +67,7 @@ Den Windows-PC verbindet `ki/verbinden.ps1`. Anleitung, Zugänge und Fehlersuche
 Ohne diese Datei geht nichts in die Cloud. Zu Kosten und Datenschutz erst [docs/ki-verbindung.md](../docs/ki-verbindung.md) lesen.
 
 ```sh
-ssh -t vServer 'install -m 600 /dev/null /etc/lern-o-mat/cloud.env && nano /etc/lern-o-mat/cloud.env'
+ssh -t vServer 'umask 077; touch /etc/lern-o-mat/cloud.env && nano /etc/lern-o-mat/cloud.env'
 ```
 
 ```ini
@@ -84,5 +84,5 @@ MAIL_VON=…
 MAIL_ADMIN=…
 ```
 
-Das Anlegen braucht einen vollen Zugang, ebenso einmalig `make deploy-dienst`, damit der Dienst die Datei liest.
+Gibt es die Datei schon, bleibt ihr Inhalt erhalten. Das Anlegen braucht einen vollen Zugang, ebenso einmalig `make deploy-dienst`, damit der Dienst die Datei liest.
 Danach `make deploy-restart`. Unter „Verwaltung“ → „KI“ steht, ob die Verbindung klappt und wie viel verbraucht wurde.
