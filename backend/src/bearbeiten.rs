@@ -83,28 +83,32 @@ pub async fn hilfe(State(m): State<Mitte>, n: Nutzer, Path((id, frage)): Path<(i
 
 // ── Probearbeiten ─────────────────────────────────────────────────────────
 
-fn lade_probe(m: &Mitte, id: i64) -> R<ProbearbeitText> {
-    m.db.eins("SELECT titel, aufgaben FROM probearbeiten WHERE id = ? AND pfad IS NULL", [id], |r| Ok(ProbearbeitText { titel: r.get(0)?, aufgaben: aus_json(&r.get::<_, String>(1)?) }))?.ok_or_else(Fehler::fehlt)
+/// Selbst bestellte Arbeiten sieht auch der Admin nicht.
+fn lade_probe(m: &Mitte, id: i64) -> R<(String, Vec<Aufgabe>)> {
+    m.db.eins("SELECT titel, aufgaben FROM probearbeiten WHERE id = ? AND pfad IS NULL AND nutzer IS NULL", [id], |r| Ok((r.get(0)?, aus_json(&r.get::<_, String>(1)?))))?.ok_or_else(Fehler::fehlt)
 }
 
-pub async fn probe(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> R<Json<ProbearbeitText>> { Ok(Json(lade_probe(&m, id)?)) }
+pub async fn probe(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> R<Json<ProbearbeitText>> { let (titel, a) = lade_probe(&m, id)?; Ok(Json(ProbearbeitText { titel, aufgaben: a.iter().map(AufgabenText::aus).collect() })) }
 
 pub async fn probe_aendern(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, Json(p): Json<ProbearbeitText>) -> Leer {
-    let alt = lade_probe(&m, id)?;
+    let (_, alt) = lade_probe(&m, id)?;
     let titel: String = p.titel.trim().chars().take(120).collect();
-    if titel.is_empty() || p.aufgaben.is_empty() || p.aufgaben.len() > 40 || p.aufgaben.iter().any(|a| a.text.trim().is_empty() || a.loesung.trim().is_empty() || !(1..=30).contains(&a.punkte)) { return Err(Fehler::eingabe("Jede Aufgabe braucht Text, Lösung und 1 bis 30 Punkte.")); }
+    if titel.is_empty() || p.aufgaben.len() != alt.len() { return Err(Fehler::eingabe("Die Arbeit braucht einen Titel und alle ihre Aufgaben.")); }
+    let mut neu = alt.clone();
+    let mut w = Wuerfel(rand::random());
+    for (a, t) in neu.iter_mut().zip(&p.aufgaben) { t.uebernimm(a, &mut w).map_err(|f| Fehler::eingabe(&f))?; }
     // Antworten und Punkte gehören zu einer Aufgabe an ihrem Platz.
-    let gleich = p.aufgaben.len() == alt.aufgaben.len() && p.aufgaben.iter().zip(&alt.aufgaben).all(|(a, b)| a.punkte == b.punkte);
+    let gleich = neu.iter().zip(&alt).all(|(a, b)| a.punkte == b.punkte && (a.form == b.form || a.form == Form::Frei));
     let zusammengesetzt = m.db.alle("SELECT p.id, p.aufgaben FROM probearbeiten p, json_each(p.quellen) j WHERE j.value = ?", [id], |r| Ok((r.get::<_, i64>(0)?, aus_json::<Vec<Aufgabe>>(&r.get::<_, String>(1)?))))?;
     let begonnen = m.db.zahl("SELECT count(*) FROM bearbeitungen WHERE probearbeit = ?1 OR probearbeit IN (SELECT p.id FROM probearbeiten p, json_each(p.quellen) j WHERE j.value = ?1)", [id])? > 0;
-    if begonnen && !gleich { return Err(Fehler(StatusCode::CONFLICT, "Diese Arbeit hat schon jemand begonnen. Ändern lassen sich nur noch Texte und Lösungen, nicht Anzahl und Punkte.".into())); }
+    if begonnen && !gleich { return Err(Fehler(StatusCode::CONFLICT, "Diese Arbeit hat schon jemand begonnen. Ändern lassen sich nur noch Texte und Erklärungen, nicht Punkte und Antworten zum Ankreuzen oder Zuordnen.".into())); }
     let mut c = m.db.sperre();
     let t = c.transaction()?;
-    t.execute("UPDATE probearbeiten SET titel = ?, aufgaben = ?, minuten = ? WHERE id = ?", params![titel, als_json(&p.aufgaben), minuten(&p.aufgaben), id])?;
+    t.execute("UPDATE probearbeiten SET titel = ?, aufgaben = ? WHERE id = ?", params![titel, als_json(&neu), id])?;
     for (z, mut aufgaben) in zusammengesetzt {
         // Mit anderer Anzahl setzt der Lernpfad seine Arbeit beim nächsten Öffnen neu zusammen.
         if !gleich { t.execute("DELETE FROM probearbeiten WHERE id = ?", [z])?; continue; }
-        for a in &mut aufgaben { if let Some(i) = alt.aufgaben.iter().position(|x| x == a) { *a = p.aufgaben[i].clone(); } }
+        for a in &mut aufgaben { if let Some(i) = alt.iter().position(|x| x == a) { *a = neu[i].clone(); } }
         t.execute("UPDATE probearbeiten SET aufgaben = ? WHERE id = ?", params![als_json(&aufgaben), z])?;
     }
     t.commit()?;
@@ -113,6 +117,6 @@ pub async fn probe_aendern(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>
 
 /// Löscht die Arbeit und alle Bearbeitungen dazu.
 pub async fn probe_weg(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> Leer {
-    m.db.tu("DELETE FROM probearbeiten WHERE id = ?1 AND pfad IS NULL OR id IN (SELECT p.id FROM probearbeiten p, json_each(p.quellen) j WHERE j.value = ?1)", [id])?;
+    m.db.tu("DELETE FROM probearbeiten WHERE id = ?1 AND pfad IS NULL AND nutzer IS NULL OR id IN (SELECT p.id FROM probearbeiten p, json_each(p.quellen) j WHERE j.value = ?1)", [id])?;
     OK
 }

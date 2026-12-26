@@ -75,6 +75,7 @@ pub async fn sperre(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, Json(
 
 fn profil_pruefen(mut p: Profil) -> R<Profil> {
     if !LAENDER.contains(&p.land.as_str()) || !SCHULARTEN.contains(&p.schulart.as_str()) || p.klasse.is_some_and(|k| !(5..=13).contains(&k)) { return Err(Fehler::eingabe("Wähle Bundesland, Schulart und Klasse aus der Liste.")); }
+    if p.noten.as_ref().is_some_and(|n| !n.gueltig()) { return Err(Fehler::eingabe("Prüfe den Notenschlüssel: Jede Note braucht einen Namen, und die Prozente werden von oben nach unten kleiner.")); }
     p.thema = p.thema.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
     Ok(p)
 }
@@ -149,7 +150,7 @@ pub async fn freigaben(State(m): State<Mitte>, _: Admin) -> R<Json<Vec<Freigabe>
 pub async fn freigabe_neu(State(m): State<Mitte>, _: Admin, Json(f): Json<NeueFreigabe>) -> Leer {
     let art = match f.art { Teil::Lesen => "lesen", Teil::Quiz => "quiz", Teil::Probe => "probe" };
     if (f.art == Teil::Probe) != f.probe.is_some() { return Err(Fehler::eingabe("Wähle genau eine Probearbeit.")); }
-    let da = m.db.zahl("SELECT EXISTS (SELECT 1 FROM gruppen WHERE id = ?1) AND EXISTS (SELECT 1 FROM lernzettel WHERE id = ?2) AND (?3 IS NULL OR EXISTS (SELECT 1 FROM probearbeiten WHERE id = ?3 AND zettel = ?2 AND pfad IS NULL))", params![f.gruppe, f.zettel, f.probe])?;
+    let da = m.db.zahl("SELECT EXISTS (SELECT 1 FROM gruppen WHERE id = ?1) AND EXISTS (SELECT 1 FROM lernzettel WHERE id = ?2) AND (?3 IS NULL OR EXISTS (SELECT 1 FROM probearbeiten WHERE id = ?3 AND zettel = ?2 AND pfad IS NULL AND nutzer IS NULL))", params![f.gruppe, f.zettel, f.probe])?;
     if da == 0 { return Err(Fehler::fehlt()); }
     // Schon freigegeben: nichts zu tun.
     let am = jetzt();

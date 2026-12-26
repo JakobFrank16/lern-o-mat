@@ -87,6 +87,8 @@ pub fn bei_zurueck(tu: impl Fn(usize) + 'static) {
 }
 pub fn zurueck_um(n: i32) { if let Ok(h) = window().history() { let _ = h.go_with_delta(n); } }
 
+/// Wie `gehe`, aber „Zurück“ führt nicht mehr zur jetzigen Seite.
+pub fn ersetze(ziel: &str) { let _ = window().location().replace(&format!("{}#{ziel}", window().location().search().unwrap_or_default())); }
 pub fn gehe(ziel: &str) { let _ = window().location().set_hash(ziel); }
 
 pub fn datum(sekunden: i64) -> String {

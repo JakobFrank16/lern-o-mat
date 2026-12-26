@@ -1,4 +1,4 @@
-//! Quiz und Karteikarten, für einen Zettel oder als Teil des Lernpfads.
+//! Fragen und Karteikarten in den Stationen des Lernpfads.
 use crate::netz::*;
 use gemeinsam::lernpfad::FrageRef;
 use gemeinsam::*;
@@ -9,23 +9,6 @@ use std::collections::{HashSet, VecDeque};
 /// Sucht eine Frage in den Kapiteln eines Lernzettels.
 pub fn finde(z: &Zettel, f: FrageRef) -> Option<Frage> {
     z.kapitel.iter().find(|k| k.id == f.zettel)?.inhalt.fragen.iter().find(|x| x.id == f.frage).cloned()
-}
-
-#[component]
-pub fn Seite(id: i64, quiz: bool) -> impl IntoView {
-    lade::<Zettel>(format!("/api/zettel/{id}")).zeige(move |z| {
-        let mut fragen: Vec<_> = z.reihenfolge.iter().filter_map(|n| Some((n.zettel, finde(&z, *n)?))).collect();
-        // Schwieriges bleibt vorn, der Rest wird gemischt.
-        let ab = z.schwierig.len().min(fragen.len());
-        mische(&mut fragen[..ab]);
-        mische(&mut fragen[ab..]);
-        if quiz { fragen.truncate(12); }
-        let fertig = Callback::new(move |(richtig, gesamt): (u32, u32)| {
-            spawn_local(async move { let _ = sende::<()>("POST", &format!("/api/zettel/{id}/quiz"), &serde_json::json!({"richtig": richtig, "gesamt": gesamt})).await; });
-        });
-        let zurueck = Callback::new(move |()| gehe(&format!("/lernen/{id}")));
-        view! { <p class="leise">{z.kurz.titel}</p>{if quiz { view! { <Abfrage fragen wiederholen=false fertig zurueck/> }.into_any() } else { view! { <Karten fragen zurueck/> }.into_any() }} }
-    })
 }
 
 /// Buntes Konfetti, das einmal herunterfällt.
@@ -39,7 +22,7 @@ pub fn Konfetti() -> impl IntoView {
 
 /// Tipps vor der Antwort, einer nach dem anderen; danach die Erklärung. Geladen wird erst, wenn jemand sie braucht.
 #[component]
-fn FrageHilfe(frage: FrageRef, gewaehlt: Signal<Option<bool>>) -> impl IntoView {
+pub fn FrageHilfe(frage: FrageRef, gewaehlt: Signal<Option<bool>>) -> impl IntoView {
     let hilfe = RwSignal::new(None::<Hilfe>);
     let (tipps, laedt) = (RwSignal::new(0usize), StoredValue::new(false));
     let hole_sie = move || {

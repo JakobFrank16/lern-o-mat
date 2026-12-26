@@ -1,5 +1,5 @@
-//! Lernmodus: ein Lernzettel Seite für Seite, dazu der Fortschritt.
-use crate::{gestaltung::wort, abfrage::Konfetti, glas::{Lesewerkzeug, still}, netz::*, zettel::{note_schild, punkte, schritt, wichtigstes}};
+//! Lernmodus: ein Lernzettel Seite für Seite.
+use crate::{gestaltung::wort, abfrage::Konfetti, glas::{Lesewerkzeug, still}, netz::*, zettel::{punkte, schritt, wichtigstes}};
 use gemeinsam::*;
 use leptos::prelude::*;
 
@@ -43,7 +43,7 @@ pub fn Seite(id: i64) -> impl IntoView {
             <For each=move || [nr.get()] key=|i| *i children=move |i| {
                 let Some((k, s)) = seiten.get(i).copied() else {
                     return view! { <div class="zettel"><Konfetti/><h1>"Durchgelesen ✓"</h1><p>"Prüfe jetzt, was hängen geblieben ist."</p>
-                        {quiz.then(|| view! { <a class="knopf" href=format!("#/karten/{id}")>"Karteikarten"</a><a class="knopf alt" href=format!("#/quiz/{id}")>"Quiz starten"</a> })}
+                        {quiz.then(|| view! { <a class="knopf" href=format!("#/quiz/{id}")>"Quiz starten"</a><a class="knopf alt" href=format!("#/lernen/{id}")>"Zum Lernen"</a> })}
                         <button class="alt" on:click=move |_| springe(0)>"Von vorne lesen"</button></div> }.into_any();
                 };
                 let (thema, x) = (kapitel[k].thema.clone(), &kapitel[k].inhalt);
@@ -58,23 +58,4 @@ pub fn Seite(id: i64) -> impl IntoView {
             {move || (nr.get() < n).then(|| view! { <Lesewerkzeug blaettern erste=Signal::derive(move || nr.get() == 0) zeichen=(gemerkt_hier, um)/> })}
         }
     })
-}
-
-pub fn stand_balken(s: &ZettelStand) -> impl IntoView + use<> {
-    let p = |x: u32| 100 * x / s.fragen.max(1);
-    view! { <div class="balken doppelt" role="img" aria-label=format!("{} von {} Fragen gewusst, {} sicher", s.gewusst, s.fragen, s.sicher)><i class="blass" style=format!("width:{}%", p(s.gewusst))></i><i style=format!("width:{}%", p(s.sicher))></i></div> }
-}
-
-#[component]
-pub fn Fortschritt() -> impl IntoView {
-    view! { <h1>{move || wort("seite-fortschritt")}</h1>
-        {lade::<Vec<PfadKurz>>("/api/pfade").zeige(|l| (!l.is_empty()).then(|| view! { <div class="zettel"><h2>"Lernpfade"</h2>{l.into_iter().map(|p| view! { <a class="zeile" href=format!("#/pfad/{}", p.id)>
-            <span class="breit"><strong>{p.titel}</strong><span class="balken"><i style=format!("width:{}%", p.fortschritt)></i></span><span class="leise">{format!("{} % · ", p.fortschritt)}<span class="stern">"★"</span>{format!(" {} von {}", p.sterne, p.sterne_moeglich)}</span></span></a> }).collect_view()}</div> }))}
-        {lade::<Vec<ZettelStand>>("/api/fortschritt").zeige(|mut l| { l.retain(|s| s.fragen > 0 || !s.noten.is_empty()); if l.is_empty() { view! { <div class="zettel"><p>"Hier siehst du, wie viel du schon kannst, sobald du lernst."</p></div> }.into_any() } else {
-            view! { <div class="raster">{l.into_iter().map(|s| view! { <div class="zettel"><p class="leise">{s.fach.clone()}</p><h2>{s.titel.clone()}</h2>{stand_balken(&s)}
-                <p>{format!("{} von {} Fragen gewusst, davon {} sicher.", s.gewusst, s.fragen, s.sicher)}</p>
-                {s.noten.into_iter().map(|b| view! { <a class="zeile" href=format!("#/probe/{}", b.id)><span>{format!("Probearbeit vom {}", datum(b.am))}</span><span class="schild">{note_schild(b.note)}</span></a> }).collect_view()}</div> }).collect_view()}</div>
-                <p class="leise">"Das siehst nur du."</p> }.into_any()
-        } })}
-    }
 }

@@ -90,7 +90,7 @@ fn auf_fassung_2(c: &mut Connection) -> rusqlite::Result<()> {
     c.execute_batch("PRAGMA foreign_keys=ON;")
 }
 
-const FASSUNG: i64 = 13;
+const FASSUNG: i64 = 14;
 
 /// Fassung 3: Eine Probearbeit umfasst alle Themen und Stufen, im Lernpfad auch über mehrere Zettel. Grafiken im Chat, Sterne, Rückmeldung der KI.
 /// Ältere Arbeiten bleiben für alle, die sie schon bearbeitet haben.
@@ -224,6 +224,30 @@ DELETE FROM lernstoff WHERE NOT weg AND NOT EXISTS (SELECT 1 FROM karten k JOIN 
 DELETE FROM auftraege WHERE art = 'themen';
 PRAGMA user_version=13; COMMIT;";
 
+/// Fassung 14: Quiz mit vielen Aufgabenarten, Probearbeiten auch für eine Person allein, gemeinsamer Lernstand.
+/// `quizfragen`: Vorrat je Kapitel. `runden`: ein Quiz mit seinen Fragen, Antworten und Punkten. `leistungen`: jede ausgewertete Antwort, `frage` sagt welche, `herkunft` das Quiz oder die Bearbeitung.
+/// `arbeitswuensche`: bestellte Probearbeiten, bis die KI sie geschrieben hat. Gehört eine Arbeit einer Person (`nutzer`), stehen in `mit` alle ihre Lernzettel.
+/// `beginn` und `bis` gehören zum Prüfungsmodus; ohne `bis` gibt es keine Zeitgrenze.
+const FASSUNG_14: &str = "BEGIN;
+CREATE TABLE quizfragen (id INTEGER PRIMARY KEY AUTOINCREMENT, kapitel INTEGER NOT NULL REFERENCES zettel ON DELETE CASCADE, stufe INTEGER NOT NULL, aufgabe TEXT NOT NULL, am INTEGER NOT NULL);
+CREATE INDEX quizfragen_kapitel ON quizfragen (kapitel);
+CREATE TABLE runden (id INTEGER PRIMARY KEY AUTOINCREMENT, nutzer INTEGER NOT NULL REFERENCES nutzer ON DELETE CASCADE, titel TEXT NOT NULL, zettel TEXT NOT NULL, kapitel TEXT NOT NULL, stufe INTEGER NOT NULL, anzahl INTEGER NOT NULL,
+  fragen TEXT NOT NULL, fertig INTEGER NOT NULL DEFAULT 0, am INTEGER NOT NULL);
+CREATE INDEX runden_nutzer ON runden (nutzer);
+CREATE TABLE leistungen (id INTEGER PRIMARY KEY AUTOINCREMENT, nutzer INTEGER NOT NULL REFERENCES nutzer ON DELETE CASCADE, kapitel INTEGER NOT NULL REFERENCES zettel ON DELETE CASCADE, frage TEXT NOT NULL, art TEXT NOT NULL, stufe INTEGER NOT NULL,
+  anteil REAL NOT NULL, quelle TEXT NOT NULL, herkunft INTEGER NOT NULL, am INTEGER NOT NULL);
+CREATE INDEX leistungen_nutzer ON leistungen (nutzer, kapitel);
+CREATE TABLE arbeitswuensche (id INTEGER PRIMARY KEY AUTOINCREMENT, nutzer INTEGER NOT NULL REFERENCES nutzer ON DELETE CASCADE, titel TEXT NOT NULL, zettel TEXT NOT NULL, stufe INTEGER NOT NULL, minuten INTEGER NOT NULL, teilen INTEGER NOT NULL DEFAULT 0, am INTEGER NOT NULL);
+ALTER TABLE probearbeiten ADD COLUMN nutzer INTEGER REFERENCES nutzer ON DELETE CASCADE;
+ALTER TABLE probearbeiten ADD COLUMN mit TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE probearbeiten ADD COLUMN stufe INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bearbeitungen ADD COLUMN beginn INTEGER;
+ALTER TABLE bearbeitungen ADD COLUMN bis INTEGER;
+ALTER TABLE bearbeitungen ADD COLUMN dauer INTEGER;
+ALTER TABLE bearbeitungen ADD COLUMN markiert TEXT NOT NULL DEFAULT '[]';
+INSERT INTO auftraege (art, vorhaben, ziel, erstellt) SELECT 'quizfragen', NULL, id, unixepoch() FROM zettel ORDER BY id;
+PRAGMA user_version=14; COMMIT;";
+
 impl Db {
     pub fn oeffne(pfad: &Path) -> rusqlite::Result<Self> {
         let c = Connection::open(pfad)?;
@@ -257,6 +281,7 @@ impl Db {
         if version < 11 { c.execute_batch(FASSUNG_11)?; }
         if version < 12 { c.execute_batch(FASSUNG_12)?; }
         if version < 13 { c.execute_batch(FASSUNG_13)?; }
+        if version < 14 { c.execute_batch(FASSUNG_14)?; }
         // Beim letzten Beenden unterbrochene Aufträge laufen neu.
         c.execute("UPDATE auftraege SET status='wartet' WHERE status='laeuft'", [])?;
         Ok(Self(Mutex::new(c)))
@@ -385,7 +410,7 @@ mod tests {
         assert_eq!(l, [("Sezuan".to_string(), false), ("Optik".to_string(), true)]);
         assert_eq!(d.alle("SELECT ganz FROM zettel ORDER BY id", [], |r| r.get::<_, i64>(0)).unwrap(), [1, 1, 2]);
         assert_eq!(d.eins("SELECT p.titel || b.antworten FROM bearbeitungen b JOIN probearbeiten p ON p.id = b.probearbeit WHERE p.zettel = 1", [], |r| r.get::<_, String>(0)).unwrap().unwrap(), "Theater[\"meins\"]");
-        for (t, n) in [("karten", 1), ("quiz", 1), ("gelesen", 1), ("pfade", 1), ("auftraege WHERE art = 'bebildern'", 3)] { assert_eq!(d.zahl(&format!("SELECT count(*) FROM {t}"), []).unwrap(), n, "{t}"); }
+        for (t, n) in [("karten", 1), ("quiz", 1), ("gelesen", 1), ("pfade", 1), ("auftraege WHERE art = 'bebildern'", 3), ("auftraege WHERE art = 'quizfragen'", 3), ("probearbeiten WHERE nutzer IS NULL", 1)] { assert_eq!(d.zahl(&format!("SELECT count(*) FROM {t}"), []).unwrap(), n, "{t}"); }
         // Fassung 4: Wer schon ein Konto hatte, kommt weiter hinein, und niemand sieht plötzlich mehr als vorher.
         assert_eq!(d.eins("SELECT status || ifnull(email, '-') || profil FROM nutzer", [], |r| r.get::<_, String>(0)).unwrap().unwrap(), "aktiv-{}");
         assert_eq!(d.zahl("SELECT count(*) FROM freigaben", []).unwrap(), 0);

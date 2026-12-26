@@ -66,7 +66,7 @@ impl SchulFelder {
         Self::neu(&Profil { land: gemerkt("land").unwrap_or(p.land), schulart: gemerkt("schulart").unwrap_or(p.schulart), ..Default::default() })
     }
     pub fn schule(self) -> (String, String) { let s = (self.land.get_untracked(), self.art.get_untracked()); merke("land", &s.0); merke("schulart", &s.1); s }
-    fn profil(self, thema: String) -> Profil { Profil { land: self.land.get_untracked(), schulart: self.art.get_untracked(), klasse: self.klasse.get_untracked().parse().ok(), thema } }
+    fn profil(self, thema: String, noten: Option<Notenschluessel>) -> Profil { Profil { noten, land: self.land.get_untracked(), schulart: self.art.get_untracked(), klasse: self.klasse.get_untracked().parse().ok(), thema } }
     pub fn ohne_klasse(self) -> impl IntoView {
         let l = |w: &[&str]| w.iter().map(|x| (x.to_string(), x.to_string())).collect::<Vec<_>>();
         view! { {auswahl("land", "Bundesland", l(LAENDER), self.land)}{auswahl("schulart", "Schulart", l(SCHULARTEN), self.art)} }
@@ -88,7 +88,7 @@ pub fn Registrieren() -> impl IntoView {
         laeuft.set(true);
         fehler.set(String::new());
         spawn_local(async move {
-            let r = Registrierung { name: name.get_untracked(), email: email.get_untracked(), passwort: passwort.get_untracked(), nachricht: nachricht.get_untracked(), profil: schule.profil(String::new()) };
+            let r = Registrierung { name: name.get_untracked(), email: email.get_untracked(), passwort: passwort.get_untracked(), nachricht: nachricht.get_untracked(), profil: schule.profil(String::new(), None) };
             match sende::<()>("POST", "/api/registrieren", &r).await { Ok(()) => gesendet.set(true), Err(e) => fehler.set(e) }
             laeuft.set(false);
         });
@@ -115,17 +115,43 @@ pub fn Registrieren() -> impl IntoView {
         </form> }.into_any() }
 }
 
+/// Ab wie viel Prozent es welche Note gibt: eine Vorlage oder selbst geändert.
+#[component]
+fn NotenFelder(n: RwSignal<Notenschluessel>) -> impl IntoView {
+    const EIGENER: &str = "Eigener Notenschlüssel";
+    let bekannt = Notenschluessel::vorlagen();
+    let namen: Vec<String> = bekannt.iter().map(|v| v.name.clone()).chain([EIGENER.to_string()]).collect();
+    let aendere = move |tu: &dyn Fn(&mut Notenschluessel)| n.update(|n| { tu(n); n.name = EIGENER.into(); });
+    // Nur wenn sich die Zahl der Zeilen ändert, neu zeichnen, sonst verliert das Feld beim Tippen den Fokus.
+    let zeilen = Memo::new(move |_| n.with(|n| n.noten.len()));
+    view! {
+        <label for="notenschluessel">"Notenschlüssel für deine Probearbeiten"</label>
+        <select id="notenschluessel" prop:value=move || n.with(|n| n.name.clone()) on:change=move |ev| { let w = event_target_value(&ev); match bekannt.iter().find(|v| v.name == w) { Some(v) => n.set(v.clone()), None => aendere(&|_| ()) } }>
+            {namen.into_iter().map(|w| { let da = n.with_untracked(|n| n.name == w); view! { <option value=w.clone() selected=da>{w.clone()}</option> } }).collect_view()}</select>
+        <details class="noten"><summary>"Prozente ansehen und ändern"</summary>
+            {move || (0..zeilen.get()).map(|i| view! { <div class="noten-zeile">
+                <input aria-label=format!("Name der {}. Note", i + 1) maxlength="20" prop:value=move || n.with(|n| n.noten.get(i).map(|x| x.0.clone())) on:input=move |ev| { let w = event_target_value(&ev); aendere(&|n| if let Some(x) = n.noten.get_mut(i) { x.0.clone_from(&w) }) }/>
+                <span>"ab"</span><input type="number" min="1" max="100" aria-label=format!("Prozent für die {}. Note", i + 1) prop:value=move || n.with(|n| n.noten.get(i).map(|x| x.1.to_string())) on:change=move |ev| { let w = event_target_value(&ev).parse().unwrap_or(0); aendere(&|n| if let Some(x) = n.noten.get_mut(i) { x.1 = w }) }/><span>"%"</span></div> }).collect_view()}
+            <div class="noten-zeile"><input aria-label="Name der letzten Note" maxlength="20" prop:value=move || n.with(|n| n.sonst.clone()) on:input=move |ev| { let w = event_target_value(&ev); aendere(&|n| n.sonst.clone_from(&w)) }/><span>"darunter"</span></div>
+            <button type="button" class="alt klein" disabled=move || { zeilen.get() >= 20 } on:click=move |_| aendere(&|n| { let p = n.noten.last().map_or(50, |x| x.1.saturating_sub(1).max(1)); n.noten.push((String::new(), p)) })>"Note hinzufügen"</button>
+            <button type="button" class="alt klein" disabled=move || { zeilen.get() < 2 } on:click=move |_| aendere(&|n| { n.noten.pop(); })>"Letzte entfernen"</button>
+        </details>
+    }
+}
+
 #[component]
 fn MeineSchule() -> impl IntoView {
     lade::<Profil>("/api/profil").zeige(|p| {
         let (schule, thema, stand) = (SchulFelder::neu(&p), RwSignal::new(p.thema.clone()), RwSignal::new(String::new()));
-        view! { <form class="zettel" on:submit=move |ev| { ev.prevent_default(); let p = schule.profil(thema.get_untracked());
+        let noten = RwSignal::new(p.noten.clone().unwrap_or_default());
+        view! { <form class="zettel" on:submit=move |ev| { ev.prevent_default(); let p = schule.profil(thema.get_untracked(), Some(noten.get_untracked()).filter(|n| *n != Notenschluessel::default()));
             spawn_local(async move { let r = sende::<()>("PUT", "/api/profil", &p).await; let _ = stand.try_set(match r { Ok(()) => "Gespeichert ✓".into(), Err(e) => e }); }) }>
             <h2>"Meine Schule"</h2>
             <p class="leise">"Damit die KI im Chat passend antwortet."</p>
             {schule.mit_klasse()}
             <label for="thema">"Woran arbeitest du gerade? (Fach und Thema)"</label>
             <input id="thema" maxlength="120" placeholder="Biologie: Zellatmung" bind:value=thema/>
+            <NotenFelder n=noten/>
             <button>"Speichern"</button><span class="leise" role="status">{stand}</span>
         </form> }
     })

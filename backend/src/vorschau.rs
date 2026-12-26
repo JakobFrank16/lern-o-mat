@@ -55,9 +55,10 @@ fn fuelle(m: &Mitte, neu: &Db, nutzer: i64) -> R<()> {
     k("lernzettel", "SELECT id, titel, fach, klasse, freigegeben, erstellt FROM lernzettel WHERE id IN (SELECT value FROM json_each(?2)) AND ?1 >= 0 AND ?3")?;
     k("zettel", "SELECT id, ganz, thema, fach, klasse, aus_aufschrieben, inhalt, freigegeben, erstellt FROM zettel WHERE ganz IN (SELECT value FROM json_each(?2)) AND ?1 >= 0 AND ?3")?;
     k("hilfen", "SELECT h.* FROM hilfen h JOIN zettel z ON z.id = h.kapitel WHERE z.ganz IN (SELECT value FROM json_each(?2)) AND ?1 >= 0 AND ?3")?;
-    // Arbeiten eines Lernpfads gehören einer Person.
-    k("probearbeiten", "SELECT id, zettel, titel, schwer, minuten, aufgaben, gesamt FROM probearbeiten WHERE pfad IS NULL AND zettel IN (SELECT value FROM json_each(?2)) AND ?1 >= 0 AND ?3")?;
-    let gilt = "f.zurueck IS NULL AND x.nutzer = ?1 AND f.zettel IN (SELECT value FROM json_each(?2)) AND (f.probe IS NULL OR f.probe IN (SELECT id FROM probearbeiten WHERE pfad IS NULL)) AND ?3";
+    k("quizfragen", "SELECT q.* FROM quizfragen q JOIN zettel z ON z.id = q.kapitel WHERE z.ganz IN (SELECT value FROM json_each(?2)) AND ?1 >= 0 AND ?3")?;
+    // Arbeiten eines Lernpfads und selbst bestellte gehören einer Person.
+    k("probearbeiten", "SELECT id, zettel, titel, schwer, minuten, aufgaben, gesamt, stufe FROM probearbeiten WHERE pfad IS NULL AND nutzer IS NULL AND zettel IN (SELECT value FROM json_each(?2)) AND ?1 >= 0 AND ?3")?;
+    let gilt = "f.zurueck IS NULL AND x.nutzer = ?1 AND f.zettel IN (SELECT value FROM json_each(?2)) AND (f.probe IS NULL OR f.probe IN (SELECT id FROM probearbeiten WHERE pfad IS NULL AND nutzer IS NULL)) AND ?3";
     k("freigaben", &format!("SELECT f.id, '' AS ziel, f.art, f.zettel, f.probe, f.erstellt FROM freigaben f JOIN freigabe_nutzer x ON x.freigabe = f.id WHERE {gilt}"))?;
     k("freigabe_nutzer", &format!("SELECT x.freigabe, ?3 AS nutzer, 0 AS einzeln, x.seit FROM freigaben f JOIN freigabe_nutzer x ON x.freigabe = f.id WHERE {gilt}"))?;
     // Links ohne ihr Geheimnis: Mit der Kopie lässt sich keiner einlösen.
@@ -78,6 +79,15 @@ fn beispiele(m: &Mitte, neu: &Db, sichtbar: &[ZettelKurz]) -> R<()> {
         let fragen: Vec<(i64, i64)> = api::kapitel(m, z.id)?.iter().flat_map(|k| k.inhalt.fragen.iter().map(|f| (k.id, i64::from(f.id)))).collect();
         for (i, (kapitel, frage)) in fragen.iter().take(fragen.len().div_ceil(2)).enumerate() {
             neu.tu("INSERT OR IGNORE INTO karten VALUES (?, ?, ?, ?, ?)", params![TESTPERSON, kapitel, frage, [1, 3, 2][i % 3], heute().to_string()])?;
+        }
+        // Ein paar Ergebnisse je Thema, vom schwachen bis zum sicheren.
+        let mut themen: Vec<i64> = fragen.iter().map(|f| f.0).collect();
+        themen.dedup();
+        for (i, kapitel) in themen.iter().take(6).enumerate() {
+            for (j, art) in ["auswahl", "zuordnen", "luecken", "wahr"].into_iter().enumerate() {
+                let anteil = if (i + j) % 3 == 0 { 0.0 } else { 1.0 };
+                neu.tu("INSERT INTO leistungen (nutzer, kapitel, frage, art, stufe, anteil, quelle, herkunft, am) VALUES (?, ?, ?, ?, 1, ?, 'quiz', 0, ?)", params![TESTPERSON, kapitel, format!("beispiel-{j}"), art, anteil, jetzt()])?;
+            }
         }
         neu.tu("INSERT INTO quiz (nutzer, zettel, richtig, gesamt, am) VALUES (?, ?, 7, 10, ?)", [TESTPERSON, z.id, jetzt()])?;
     }
@@ -162,15 +172,37 @@ pub async fn weiter(State(m): State<Mitte>, _: Admin, Path((nr, _)): Path<(Strin
     Ok(r)
 }
 
+fn beispiel_bewertung(a: &Aufgabe) -> Rueckmeldung {
+    let erfuellt: Vec<f64> = (0..a.erwartung.len()).map(|i| if i % 3 == 2 { 0.0 } else { 1.0 }).collect();
+    let anteil = if erfuellt.is_empty() { 0.7 } else { erfuellt.iter().sum::<f64>() / erfuellt.len() as f64 };
+    Rueckmeldung { punkte: Some(a.punkte_fuer(anteil)), gut: "Beispiel: Das hast du richtig erklärt.".into(), fehlt: "Beispiel: Hier fehlt noch die Begründung.".into(), tipp: "Beispiel: Erkläre es jemandem laut.".into(), erfuellt, teile: vec![] }
+}
+
 /// Beantwortet sofort, worauf die Testperson wartet, mit festen Beispielen statt KI.
 fn bediene(m: &Mitte) -> R<()> {
     m.db.tu("UPDATE nachrichten SET stand = 'fertig', text = ? WHERE stand = 'wartet'",
         ["Das ist eine **Beispielantwort** aus der Vorschau. Die KI wurde nicht gefragt.\n\n# So sieht eine Antwort aus\n- Hier steht ein wichtiger Punkt.\n- Hier steht noch einer.\n\n**Merke:** Wichtiges ist fett."])?;
     for (auftrag, id) in m.db.alle("SELECT id, ziel FROM auftraege WHERE art = 'korrektur' AND status = 'wartet'", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
         let aufgaben: Vec<Aufgabe> = m.db.eins("SELECT p.aufgaben FROM bearbeitungen b JOIN probearbeiten p ON p.id = b.probearbeit WHERE b.id = ?", [id], |r| r.get::<_, String>(0))?.map(|a| aus_json(&a)).unwrap_or_default();
-        let feedback: Vec<Rueckmeldung> = aufgaben.iter().map(|a| Rueckmeldung { punkte: Some((f64::from(a.punkte) * 1.4).round() / 2.0), gut: "Beispiel: Das hast du richtig erklärt.".into(), fehlt: "Beispiel: Hier fehlt noch die Begründung.".into() }).collect();
+        let antworten: Vec<String> = m.db.eins("SELECT antworten FROM bearbeitungen WHERE id = ?", [id], |r| r.get::<_, String>(0))?.map(|a| aus_json(&a)).unwrap_or_default();
+        let mut feedback = crate::arbeit::selbst_ausgewertet(&aufgaben, &antworten, false);
+        for (f, a) in feedback.iter_mut().zip(&aufgaben).filter(|(f, _)| **f == Rueckmeldung::default()) { *f = beispiel_bewertung(a); }
         m.db.tu("UPDATE bearbeitungen SET feedback = ?, punkte = ? WHERE id = ?", params![als_json(&feedback), als_json(&feedback.iter().map(|f| f.punkte).collect::<Vec<_>>()), id])?;
+        crate::arbeit::verbuche(m, id)?;
         m.db.tu("UPDATE auftraege SET status = 'fertig' WHERE id = ?", [auftrag])?;
+    }
+    for (auftrag, id) in m.db.alle("SELECT id, ziel FROM auftraege WHERE art = 'quizkorrektur' AND status = 'wartet'", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
+        let fragen: Vec<RundenFrage> = m.db.eins("SELECT fragen FROM runden WHERE id = ?", [id], |r| r.get::<_, String>(0))?.map(|f| aus_json(&f)).unwrap_or_default();
+        for (i, f) in fragen.iter().enumerate().filter(|(_, f)| f.stand == FragenStand::Wartet) { crate::runde::bewertet(m, id, i, &f.antwort, beispiel_bewertung(&f.aufgabe), false)?; }
+        m.db.tu("UPDATE auftraege SET status = 'fertig' WHERE id = ?", [auftrag])?;
+    }
+    // Eine bestellte Arbeit entsteht aus den Aufgaben, die es schon gibt.
+    for (id, zettel) in m.db.alle("SELECT id, zettel FROM arbeitswuensche", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+        let da: Vec<Vec<Aufgabe>> = m.db.alle("SELECT aufgaben FROM probearbeiten WHERE nutzer IS NULL AND zettel IN (SELECT value FROM json_each(?)) GROUP BY zettel", [&zettel], |r| Ok(aus_json(&r.get::<_, String>(0)?)))?;
+        let aufgaben = if da.is_empty() { vec![Aufgabe { text: "Beispiel: Erkläre das Thema in eigenen Worten.".into(), punkte: 4, loesung: "Beispiel".into(), ..Default::default() }] } else { ganze_arbeit(da) };
+        m.db.tu("INSERT INTO probearbeiten (zettel, titel, schwer, minuten, aufgaben, gesamt, nutzer, mit, stufe) SELECT json_extract(zettel, '$[0]'), titel, 0, minuten, ?, 1, nutzer, zettel, stufe FROM arbeitswuensche WHERE id = ?", params![als_json(&aufgaben), id])?;
+        m.db.tu("DELETE FROM arbeitswuensche WHERE id = ?", [id])?;
+        m.db.tu("DELETE FROM auftraege WHERE art = 'eigenarbeit' AND ziel = ?", [id])?;
     }
     m.db.tu("UPDATE abschriften SET text = '{\"0\":\"Beispiel: So steht dein abgelesener Text hier.\"}' WHERE text IS NULL AND fehler IS NULL", [])?;
     Ok(())

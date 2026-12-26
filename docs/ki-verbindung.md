@@ -2,12 +2,12 @@
 
 Es gibt zwei Wege, einzeln oder zusammen: den eigenen KI-Rechner und einen Cloud-Dienst (Cloudflare oder Mistral). Nur mit Cloud-Dienst antwortet der Chat auf jedem Gerät, auch wenn der PC aus ist.
 
-| Eingerichtet | Heftfotos, ausgefüllte Probearbeiten, abgelesene Seiten, Bilder im Chat | Chat und Korrektur | Alles andere (Tipps, Probearbeiten, Recherche) |
-|---|---|---|---|
-| nur KI-Rechner | KI-Rechner | KI-Rechner | KI-Rechner |
-| KI-Rechner und Cloudflare | KI-Rechner | Cloudflare | KI-Rechner; ist er aus, Cloudflare |
-| KI-Rechner und Mistral | KI-Rechner | Mistral | Mistral |
-| nur Cloud-Dienst | geht nicht | Cloud-Dienst | Cloud-Dienst |
+| Eingerichtet | Heftfotos, ausgefüllte Probearbeiten, abgelesene Seiten, Bilder im Chat | Chat und Korrektur | Quizfragen und Probearbeiten schreiben | Alles andere (Tipps, Grafiken, Recherche) |
+|---|---|---|---|---|
+| nur KI-Rechner | KI-Rechner | KI-Rechner | KI-Rechner | KI-Rechner |
+| KI-Rechner und Cloudflare | KI-Rechner | Cloudflare | KI-Rechner; ist er aus, wartet es | KI-Rechner; ist er aus, Cloudflare |
+| KI-Rechner und Mistral | KI-Rechner | Mistral | KI-Rechner; ist er aus, wartet es | Mistral |
+| nur Cloud-Dienst | geht nicht | Cloud-Dienst | geht nicht | Cloud-Dienst |
 
 Mit `MISTRAL_HEFTE=1` gehen auch Heftfotos in die Cloud, bei beiden Diensten. Sind beide Schlüssel da, gilt Cloudflare.
 
@@ -19,12 +19,12 @@ Es antwortet Gemma 4 26B (Apache 2.0) über Workers AI. Geprüft am 25.12.2026 i
 - Menge: Das reicht je nach Länge des Lernzettels für ungefähr 100 bis 200 Fragen am Tag, zusammen für alle. Die Menge beginnt um 0 Uhr UTC neu (1 oder 2 Uhr nachts).
 - Eigene Grenze: Die App hört bei geschätzt 9.000 Neurons von selbst auf, also vor dem Ende der kostenlosen Menge. Danach antwortet nur noch der KI-Rechner. Ist er aus, nimmt der Chat bis zum nächsten Tag keine Fragen an; Korrekturen warten. Nachkaufen kann in der App niemand. Andere Programme mit demselben Konto zählt die App nicht mit.
 - Admin: Fragen und Korrekturen des Admins beantwortet der KI-Rechner, solange er an ist. So bleibt die Menge den anderen.
-- Lernzettel ohne PC: Ist der KI-Rechner aus, erstellt Cloudflare auch Lernzettel zu Themen aus dem Internet, dazu Grafiken, Tipps und Probearbeiten. Ein Thema braucht etwa 500 Neurons (Probelauf mit Gemma 4 12B und kurzen Quellen), bei langen Quellen geschätzt bis 2.500. Ab 4.000 am Tag, Chat und Korrekturen mitgezählt, ist Schluss damit. Der Rest bleibt für Chat und Korrektur. Lernzettel aus Heftfotos warten immer auf den KI-Rechner.
+- Lernzettel ohne PC: Ist der KI-Rechner aus, erstellt Cloudflare auch Lernzettel zu Themen aus dem Internet, dazu Grafiken und Tipps. Quizfragen und Probearbeiten schreibt nur der KI-Rechner. Ein Thema braucht etwa 500 Neurons (Probelauf mit Gemma 4 12B und kurzen Quellen), bei langen Quellen geschätzt bis 2.500. Ab 4.000 am Tag, Chat und Korrekturen mitgezählt, ist Schluss damit. Der Rest bleibt für Chat und Korrektur. Lernzettel aus Heftfotos warten immer auf den KI-Rechner.
 - Alter: Ein Mindestalter für die Nutzer einer App steht dort nicht. Bei Minderjährigen schließen die Eltern den Vertrag.
 - Daten: Cloudflare speichert Fragen und Antworten nicht und trainiert nicht damit. Es ist eine Firma aus den USA und rechnet weltweit, nicht nur in der EU. Der Vertrag zur Auftragsverarbeitung gehört dazu.
 - Pflicht: Nutzer müssen wissen, dass eine KI antwortet und wohin die Fragen gehen. Das steht im Chat.
 
-**An Cloudflare gehen dann:** Fragen aus dem Chat, das Schulprofil, der Text des Lernzettels, auch wenn er aus Heftseiten entstanden ist, und die Antworten aus Probearbeiten zur Korrektur. Ist der KI-Rechner aus, auch Themen, Fachtexte aus dem Internet und fertige Lernzettel, um daraus Lernzettel, Grafiken, Tipps und Probearbeiten zu machen. Nie Name oder E-Mail-Adresse.
+**An Cloudflare gehen dann:** Fragen aus dem Chat, das Schulprofil, der Text des Lernzettels, auch wenn er aus Heftseiten entstanden ist, und die Antworten aus Quiz und Probearbeiten zur Korrektur. Ist der KI-Rechner aus, auch Themen, Fachtexte aus dem Internet und fertige Lernzettel, um daraus Lernzettel, Grafiken und Tipps zu machen. Nie Name oder E-Mail-Adresse.
 
 Einrichten: Konto auf https://dash.cloudflare.com/sign-up anlegen, ohne Zahlungsmittel. Dort unter „Workers AI“ → „Use REST API“ den API-Schlüssel erstellen und die Konto-ID kopieren. Beides auf dem Server eintragen, siehe [deploy/README.md](../deploy/README.md).
 
@@ -34,7 +34,7 @@ Geprüft und verworfen: OVHcloud (EU, auch für Privatpersonen, kostet aber und 
 
 Der Schlüssel steht nur auf dem Server, siehe [deploy/README.md](../deploy/README.md). Fällt Mistral aus oder ist die Tagesgrenze erreicht, warten Aufträge und Fragen. Ist das Guthaben aufgebraucht, übernimmt der eigene KI-Rechner, und die App versucht Mistral jede Stunde wieder. Kurze Störungen versucht die App dreimal.
 
-**An Mistral gehen dann:** Fragen aus dem Chat, das Schulprofil (Bundesland, Schulart, Klasse, Thema), der Text der Lernzettel, auch wenn er aus Heftseiten entstanden ist, und die Antworten aus Probearbeiten. Nie Name oder E-Mail-Adresse.
+**An Mistral gehen dann:** Fragen aus dem Chat, das Schulprofil (Bundesland, Schulart, Klasse, Thema), der Text der Lernzettel, auch wenn er aus Heftseiten entstanden ist, und die Antworten aus Quiz und Probearbeiten. Nie Name oder E-Mail-Adresse.
 
 **Vor dem Einschalten klären:**
 

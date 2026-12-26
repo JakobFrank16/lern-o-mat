@@ -163,14 +163,14 @@ pub fn FreigabeBlatt(id: i64, #[prop(optional)] von: Option<Ort>, #[prop(optiona
             }.into_any() }}
             {loeschen.then(|| view! {
                 <h3>"Zettel löschen"</h3>
-                <p class="leise">{match n { 0 => "Quiz, Karten, Probearbeiten und Ergebnisse verschwinden mit.".to_string(), 1 => format!("Quiz, Karten, Probearbeiten und Ergebnisse verschwinden mit, auch bei {}.", f.empfaenger[0].name), n => format!("Quiz, Karten, Probearbeiten und Ergebnisse verschwinden mit, auch bei den {n} Personen mit Zugriff.") }}" Das lässt sich nicht zurückholen."</p>
+                <p class="leise">{match n { 0 => "Quiz, Probearbeiten und Ergebnisse verschwinden mit.".to_string(), 1 => format!("Quiz, Probearbeiten und Ergebnisse verschwinden mit, auch bei {}.", f.empfaenger[0].name), n => format!("Quiz, Karten, Probearbeiten und Ergebnisse verschwinden mit, auch bei den {n} Personen mit Zugriff.") }}" Das lässt sich nicht zurückholen."</p>
                 <Sicher text="Zettel löschen" frage="Wirklich endgültig löschen?" klasse="alt weg" tu=loesche/>
             })}
         }
     });
 
     let auswahl = move || view! {
-        <p>"Wähle Gruppen, einzelne Personen oder beides. Sie sehen dann Lernzettel, Quiz, Karten und Probearbeiten."</p>
+        <p>"Wähle Gruppen, einzelne Personen oder beides. Sie sehen dann Lernzettel, Quiz und Probearbeiten."</p>
         <h3>"Personengruppen"</h3>
         {move || { let l = alle_gruppen.get(); if l.is_empty() { view! { <p class="leise">"Noch keine. Du kannst sie in der Verwaltung unter „Personengruppen“ anlegen."</p> }.into_any() } else { l.into_iter().map(|g| {
             let (gid, zahl, name) = (g.id, g.nutzer.len(), g.name.clone());

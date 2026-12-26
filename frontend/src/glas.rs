@@ -32,6 +32,8 @@ pub fn Symbol(name: &'static str) -> impl IntoView {
         "profil" => "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20c.8-3.6 3.8-5.5 7.5-5.5s6.7 1.9 7.5 5.5",
         "zurueck" => "M15 5l-7 7 7 7",
         "vor" => "M9 5l7 7-7 7",
+        "hoch" => "M5 15l7-7 7 7",
+        "runter" => "M5 9l7 7 7-7",
         "zeichen" => "M7 4h10v16l-5-4-5 4z",
         "ton" => "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11",
         "stopp" => "M7 7h10v10H7z",
@@ -177,7 +179,7 @@ pub fn Einstellungen() -> impl IntoView {
 fn tab_info(t: Tab) -> (&'static str, &'static [&'static str]) {
     match t {
         Tab::Zettel => ("lernen", &["zettel", "lesen", "neu", "vorhaben", "aufschriebe", "bearbeiten", "probe-bearbeiten"]),
-        Tab::Lernen => ("karten", &["lernen", "karten", "pfad", "neuer-pfad", "quiz"]),
+        Tab::Lernen => ("karten", &["lernen", "karten", "pfad", "neuer-pfad", "quiz", "quizrunde", "arbeiten", "neue-arbeit"]),
         Tab::Chat => ("chat", &["chat"]),
         Tab::Fortschritt => ("fortschritt", &["fortschritt", "probe"]),
         Tab::Profil => ("profil", &["profil", "konto", "admin", "anfragen", "anfrage", "neues"]),

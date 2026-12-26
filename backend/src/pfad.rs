@@ -1,5 +1,6 @@
 //! Lernpfad: Planen, Stationen, Fortschritt. Gerechnet wird in `gemeinsam::lernpfad`, hier stehen Speicher und Rechte.
-use crate::api::{self, bearbeitung, beginne, kapitel, zettel_kurz};
+use crate::api::{self, kapitel, zettel_kurz};
+use crate::arbeit::{bearbeitung, oeffne};
 use crate::auth::Nutzer;
 use crate::db::{als_json, aus_json, heute, jetzt};
 use crate::{Fehler, Mitte, R, lernen};
@@ -95,7 +96,7 @@ pub async fn themen(State(m): State<Mitte>, n: Nutzer) -> R<Json<Vec<PfadThema>>
 // ── Plan ──────────────────────────────────────────────────────────────────
 
 /// Alles, was über den Stand eines Pfads gespeichert ist, und der Stoff dazu.
-struct Lage {
+struct Fortgang {
     material: Material,
     stoff: Vec<Stoff>,
     schritte: Vec<Schritt>,
@@ -106,7 +107,7 @@ struct Lage {
     fertig: BTreeMap<(u32, StationsArt), (u8, Option<NaiveDate>)>,
 }
 
-impl Lage {
+impl Fortgang {
     fn lade(m: &Mitte, n: &Nutzer, p: &PfadRoh) -> R<Self> {
         let material = material(m, n, &p.zettel)?;
         let stoff = material.stoff();
@@ -143,7 +144,7 @@ impl Lage {
 
 pub fn pfad_ganz(m: &Mitte, n: &Nutzer, p: PfadRoh) -> R<Pfad> {
     let tag = heute();
-    let l = Lage::lade(m, n, &p)?;
+    let l = Fortgang::lade(m, n, &p)?;
     let plan = l.plan(m, &p)?;
     let mindestens = l.mindestens(&plan);
     let zettel = l.material.zettel.clone();
@@ -270,7 +271,8 @@ pub fn pfad_ganz(m: &Mitte, n: &Nutzer, p: PfadRoh) -> R<Pfad> {
     let probe = PfadProbe { bereit, geschrieben, frei, note: letzte.and_then(|b| bearbeitung(m, n, b).ok()).and_then(|b| b.note) };
     let kurz = PfadKurz { id: p.id, titel: p.titel, datum: p.datum, ziel: p.ziel, tage: tage_bis, fortschritt, heute_offen: heute_offen as u32, sterne, sterne_moeglich, einheiten: anzahl, einheiten_fertig: geschafft,
         auto: p.auto, termin: p.termin, bleibt: ((p.benutzt + BEHALTEN_TAGE * lernen::TAG - jetzt()) / lernen::TAG).max(if p.termin { tage_bis } else { 0 }).max(0) };
-    Ok(Pfad { kurz, minuten: p.minuten, mindestens, einheiten, probe, zettel, kapitel: l.material.kapitel.iter().map(|k| k.1.id).collect(), wuensche: p.wuensche, neue_themen })
+    let rat = crate::stand::rat_im_pfad(m, n, p.id, &l.material.kapitel.iter().map(|(z, k)| (*z, k.id, k.thema.clone())).collect::<Vec<_>>())?;
+    Ok(Pfad { rat, kurz, minuten: p.minuten, mindestens, einheiten, probe, zettel, kapitel: l.material.kapitel.iter().map(|k| k.1.id).collect(), wuensche: p.wuensche, neue_themen })
 }
 
 pub fn pfad_roh(m: &Mitte, n: &Nutzer, id: i64) -> R<PfadRoh> {
@@ -359,7 +361,7 @@ pub async fn pfad_neu(State(m): State<Mitte>, n: Nutzer, Json(p): Json<NeuerPfad
 /// Teilt den Stoff neu ein, ohne Angabe wie von der App vorgeschlagen.
 fn umplanen(m: &Mitte, n: &Nutzer, id: i64, anzahl: Option<u32>) -> R<()> {
     let p = pfad_roh(m, n, id)?;
-    let l = Lage::lade(m, n, &p)?;
+    let l = Fortgang::lade(m, n, &p)?;
     if l.refs.is_empty() { return Ok(()); }
     l.plane(m, &p, anzahl.unwrap_or_else(|| lernpfad::vorschlag(&l.schritte, p.minuten, p.termin.then(|| (p.datum - heute()).num_days()))))?;
     Ok(())
@@ -431,7 +433,7 @@ pub async fn pfad_probe(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) 
     if !p.probe.frei { return Err(Fehler(StatusCode::CONFLICT, "Die Probearbeit ist noch gesperrt.".into())); }
     let mut quellen = vec![];
     for z in &p.zettel { quellen.extend(neueste_arbeit(&m, &n, z.id)?); }
-    if let [eine] = quellen[..] { return beginne(&m, &n, eine); }
+    if let [eine] = quellen[..] { return oeffne(&m, &n, eine); }
     let da = m.db.eins(&format!("SELECT p.id FROM probearbeiten p JOIN lernzettel z ON z.id = p.zettel WHERE p.pfad = ?2 AND {} ORDER BY p.id DESC LIMIT 1", api::arbeit_sichtbar()), [n.0.id, id], |r| r.get(0))?;
     let arbeit = match da {
         Some(a) => a,
@@ -442,7 +444,7 @@ pub async fn pfad_probe(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) 
             m.db.neu("INSERT INTO probearbeiten (zettel, titel, schwer, minuten, aufgaben, gesamt, pfad, quellen) VALUES (?, ?, 0, ?, ?, 1, ?, ?)", params![p.zettel[0].id, p.kurz.titel, minuten(&aufgaben), als_json(&aufgaben), id, als_json(&quellen)])?
         }
     };
-    beginne(&m, &n, arbeit)
+    oeffne(&m, &n, arbeit)
 }
 
 /// Schließt eine Station ab, wenn sie offen ist und ihre Fragen sitzen. Antwort: 0 heißt noch nicht geschafft, sonst die Sterne (ohne Sterne: 1).

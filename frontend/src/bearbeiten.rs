@@ -19,7 +19,7 @@ pub fn Seite(id: i64) -> impl IntoView {
         <p class="leise">"Änderungen gelten sofort für alle, die den Lernzettel sehen. Frühere Fassungen lassen sich zurückholen."</p>
         {g.zeige(move |z| view! {
             {z.kapitel.into_iter().map(|k| view! { <KapitelForm k zettel=id g/> }).collect_view()}
-            {z.probearbeiten.into_iter().map(|p| view! { <a class="knopf alt" href=format!("#/probe-bearbeiten/{}", p.id)>{format!("{}Probearbeit bearbeiten: {}", if p.schwer { "Schwere " } else { "" }, p.titel)}</a> }).collect_view()}
+            {z.probearbeiten.into_iter().filter(|p| !p.eigen).map(|p| view! { <a class="knopf alt" href=format!("#/probe-bearbeiten/{}", p.id)>{format!("{}Probearbeit bearbeiten: {}", if p.schwer { "Schwere " } else { "" }, p.titel)}</a> }).collect_view()}
         })}
         <a class="knopf alt" href=format!("#/zettel/{id}")>"Zurück zum Lernzettel"</a>
     }
@@ -91,6 +91,7 @@ fn KapitelForm(k: Kapitel, zettel: i64, g: Geladen<Zettel>) -> impl IntoView {
             </div> }/>
             <button type="button" class="alt klein" on:click=move |_| { let n = naechster.get_value(); naechster.set_value(n + 1); fragen.update(|l| l.push(FrageFeld::neu(n, &Frage { id: u32::MAX, stufe: 1, ..Default::default() }))) }>"Frage hinzufügen"</button>
         </details>
+        <Vorrat kapitel=id/>
         <p class="fehler" role="alert">{fehler}</p>
         <button on:click=speichern>"Speichern"</button><span class="leise" role="status">{stand}</span>
         <button type="button" class="alt" on:click=move |_| spawn_local(async move { match hole::<Vec<Version>>(&format!("/api/kapitel/{id}/versionen")).await { Ok(v) => versionen.set(Some(v)), Err(e) => fehler.set(e) } })>"Frühere Fassungen"</button>
@@ -99,26 +100,78 @@ fn KapitelForm(k: Kapitel, zettel: i64, g: Geladen<Zettel>) -> impl IntoView {
     </details> }
 }
 
+/// Wie man die Lösung einer Aufgabenart in Zeilen schreibt.
+fn zeilen_hilfe(a: AufgabenArt) -> Option<&'static str> {
+    match a {
+        AufgabenArt::Auswahl | AufgabenArt::Mehrfach | AufgabenArt::Wahr => Some("Antworten (je Zeile eine, vor richtigen +, vor falschen -)"),
+        AufgabenArt::Zuordnen | AufgabenArt::Beschriften => Some("Paare (je Zeile „links = rechts“, ohne Partner „= rechts“)"),
+        AufgabenArt::Luecken => Some("Text, Lösungen in [[ ]], mehrere mit | getrennt"),
+        AufgabenArt::Ordnen => Some("Schritte in der richtigen Reihenfolge (je Zeile einer)"),
+        AufgabenArt::Rechnen => Some("Ergebnis und Einheit"),
+        AufgabenArt::Frei => Some("Erwartungshorizont (je Zeile ein Gedanke, je einer ein Punkt)"),
+    }
+}
+
+/// Eine Aufgabe als Eingabefelder.
+#[derive(Clone)]
+struct AufgabeFeld { t: AufgabenText, titel: RwSignal<String>, material: RwSignal<String>, text: RwSignal<String>, zeilen: RwSignal<String>, loesung: RwSignal<String>, punkte: RwSignal<String>, stufe: RwSignal<u8> }
+impl AufgabeFeld {
+    fn neu(t: &AufgabenText) -> Self { let s = |x: &str| RwSignal::new(x.to_string()); Self { titel: s(&t.titel), material: s(&t.material), text: s(&t.text), zeilen: s(&t.zeilen), loesung: s(&t.loesung), punkte: RwSignal::new(t.punkte.to_string()), stufe: RwSignal::new(t.stufe), t: t.clone() } }
+    fn stand(&self) -> AufgabenText { AufgabenText { titel: self.titel.get_untracked(), material: self.material.get_untracked(), text: self.text.get_untracked(), zeilen: self.zeilen.get_untracked(), loesung: self.loesung.get_untracked(), punkte: self.punkte.get_untracked().parse().unwrap_or(0), stufe: self.stufe.get_untracked(), ..self.t.clone() } }
+    fn zeige(&self, kopf: String, quiz: bool) -> impl IntoView + use<> {
+        let hilfe = self.t.art.and_then(zeilen_hilfe);
+        let art = self.t.art.map(AufgabenArt::name);
+        let (titel, material, text, zeilen, loesung, punkte, stufe) = (self.titel, self.material, self.text, self.zeilen, self.loesung, self.punkte, self.stufe);
+        view! { <h3>{kopf}" "<span class="schild">{art}</span></h3>
+            {(!quiz && !self.t.teil).then(|| view! { <Feld name="Überschrift" wert=titel zeilen=1/><Feld name="Material (Text, auf den sich alle Teile beziehen)" wert=material/> })}
+            <Feld name="Aufgabe" wert=text/>
+            {hilfe.map(|h| view! { <Feld name=h wert=zeilen/> })}
+            <Feld name=if self.t.art == Some(AufgabenArt::Frei) { "Musterlösung" } else { "Erklärung zur Lösung" } wert=loesung/>
+            {if quiz { view! { <label class="feld"><span>"Schwierigkeit"</span><select on:change=move |ev| stufe.set(event_target_value(&ev).parse().unwrap_or(1))>
+                {(1..=3u8).map(|n| view! { <option value=n.to_string() selected=stufe.get_untracked() == n>{STUFEN[usize::from(n)]}</option> }).collect_view()}</select></label> }.into_any() }
+              else { view! { <label class="feld"><span>"Punkte"</span><input type="number" min="1" max="30" bind:value=punkte/></label> }.into_any() }}
+        }
+    }
+}
+
+/// Fragen, die die KI fürs Quiz auf Vorrat geschrieben hat.
+#[component]
+fn Vorrat(kapitel: i64) -> impl IntoView {
+    let auf = RwSignal::new(false);
+    let (stand, fehler) = (RwSignal::new(""), RwSignal::new(String::new()));
+    let mehr = move |_| spawn_local(async move { match sende::<()>("POST", &format!("/api/kapitel/{kapitel}/quizfragen"), &()).await { Ok(()) => { fehler.set(String::new()); stand.set("Die KI schreibt neue Fragen. Das dauert ein paar Minuten.") } Err(e) => fehler.set(e) } });
+    view! { <details on:toggle=move |_| auf.set(true)><summary>"Weitere Aufgaben fürs Quiz"</summary>
+        <p class="leise">"Zuordnen, Lücken, Rechnen und freie Antworten. Das Quiz mischt sie mit den Fragen oben."</p>
+        <Show when=move || auf.get()>{ let g = lade::<Vec<VorratsFrage>>(format!("/api/kapitel/{kapitel}/quizfragen")); g.zeige(move |l| if l.is_empty() { view! { <p class="leise">"Noch keine."</p> }.into_any() } else { l.into_iter().map(|v| {
+            let (id, feld, meldung) = (v.id, StoredValue::new(AufgabeFeld::neu(&AufgabenText::aus(&v.aufgabe))), RwSignal::new(String::new()));
+            view! { <details class="eintrag"><summary>{format!("{}: {}", v.aufgabe.art().name(), v.aufgabe.text.chars().take(70).collect::<String>())}</summary>
+                {feld.with_value(|f| f.zeige(STUFEN[usize::from(v.aufgabe.stufe.min(3))].into(), true))}
+                <button type="button" class="klein" on:click=move |_| { let t = feld.with_value(AufgabeFeld::stand); spawn_local(async move { let r = sende::<()>("PUT", &format!("/api/quizfragen/{id}"), &t).await; let _ = meldung.try_set(match r { Ok(()) => "Gespeichert ✓".into(), Err(e) => e }); }) }>"Speichern"</button>
+                <Sicher text="Löschen" tu=move |()| spawn_local(async move { match sende::<()>("DELETE", &format!("/api/quizfragen/{id}"), &()).await { Ok(()) => g.neu(), Err(e) => meldung.set(e) } })/><span class="leise" role="status">{meldung}</span></details> }
+        }).collect_view().into_any() }) }</Show>
+        <button type="button" class="alt klein" on:click=mehr>"Neue Aufgaben schreiben lassen"</button><span class="leise" role="status">{stand}</span><p class="fehler" role="alert">{fehler}</p>
+    </details> }
+}
+
 #[component]
 pub fn Probe(id: i64) -> impl IntoView {
     lade::<ProbearbeitText>(format!("/api/probearbeiten/{id}")).zeige(move |p| {
         let titel = RwSignal::new(p.titel.clone());
-        let felder: Vec<_> = p.aufgaben.iter().map(|a| (a.clone(), RwSignal::new(a.text.clone()), RwSignal::new(a.loesung.clone()), RwSignal::new(a.punkte.to_string()))).collect();
-        let felder = StoredValue::new(felder);
+        let felder = StoredValue::new(p.aufgaben.iter().map(AufgabeFeld::neu).collect::<Vec<_>>());
         let (stand, fehler) = (RwSignal::new(""), RwSignal::new(String::new()));
         let speichern = move |_| {
             stand.set("");
             fehler.set(String::new());
-            let t = ProbearbeitText { titel: titel.get_untracked(), aufgaben: felder.get_value().into_iter().map(|(a, text, loesung, punkte)| Aufgabe { text: text.get_untracked(), loesung: loesung.get_untracked(), punkte: punkte.get_untracked().parse().unwrap_or(0), ..a }).collect() };
+            let t = ProbearbeitText { titel: titel.get_untracked(), aufgaben: felder.with_value(|f| f.iter().map(AufgabeFeld::stand).collect()) };
             spawn_local(async move { match sende::<()>("PUT", &format!("/api/probearbeiten/{id}"), &t).await { Ok(()) => { let _ = stand.try_set("Gespeichert ✓"); } Err(e) => { let _ = fehler.try_set(e); } } });
         };
+        // Nummern wie in der Arbeit, auch ohne die ganzen Aufgaben.
+        let namen = nummern(&p.aufgaben.iter().map(|a| Aufgabe { teil: a.teil, ..Default::default() }).collect::<Vec<_>>());
         view! { <div class="zettel">
             <h1>"Probearbeit bearbeiten"</h1>
             <label class="feld"><span>"Titel"</span><input maxlength="120" bind:value=titel/></label>
-            {felder.get_value().into_iter().enumerate().map(|(i, (_, text, loesung, punkte))| view! { <div class="eintrag"><h3>{format!("Aufgabe {}", i + 1)}</h3>
-                <Feld name="Aufgabe" wert=text/><Feld name="Musterlösung" wert=loesung/>
-                <label class="feld"><span>"Punkte"</span><input type="number" min="1" max="30" bind:value=punkte/></label></div> }).collect_view()}
-            <p class="leise">"Hat schon jemand begonnen, lassen sich nur noch die Texte ändern."</p>
+            {felder.with_value(|f| f.iter().zip(namen).map(|(f, n)| view! { <div class="eintrag">{f.zeige(format!("Aufgabe {n}"), false)}</div> }).collect_view())}
+            <p class="leise">"Hat schon jemand begonnen, lassen sich nur noch Texte und Erklärungen ändern."</p>
             <p class="fehler" role="alert">{fehler}</p>
             <button on:click=speichern>"Speichern"</button><span class="leise" role="status">{stand}</span>
             <Sicher text="Probearbeit löschen" frage="Wirklich? Auch alle Ergebnisse dazu gehen verloren." klasse="alt weg" tu=move |()| spawn_local(async move { match sende::<()>("DELETE", &format!("/api/probearbeiten/{id}"), &()).await { Ok(()) => gehe("/zettel"), Err(e) => fehler.set(e) } })/>

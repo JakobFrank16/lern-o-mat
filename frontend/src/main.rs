@@ -2,6 +2,8 @@
 mod abfrage;
 mod admin;
 mod anfragen;
+mod arbeiten;
+mod aufgabe;
 mod bearbeiten;
 mod bild;
 mod chat;
@@ -17,6 +19,8 @@ mod netz;
 mod pfad;
 mod plan;
 mod probe;
+mod quiz;
+mod stand;
 mod vorschau;
 mod zettel;
 
@@ -89,14 +93,16 @@ fn App() -> impl IntoView {
         let seite = if p.is_empty() { start.get().weg().to_string() } else { t(0) };
         match (seite.as_str(), admin) {
             ("zettel", _) if id > 0 => view! { <zettel::Eins id/> }.into_any(),
-            ("quiz", _) => view! { <abfrage::Seite id quiz=true/> }.into_any(),
-            ("karten", _) if id > 0 => view! { <abfrage::Seite id quiz=false/> }.into_any(),
+            ("quiz", _) => view! { <quiz::Neu zettel=id thema=t(2).parse().unwrap_or(0)/> }.into_any(),
+            ("quizrunde", _) => view! { <quiz::Seite id/> }.into_any(),
+            ("arbeiten", _) => view! { <arbeiten::Liste/> }.into_any(),
+            ("neue-arbeit", _) => view! { <arbeiten::Neu zettel=id/> }.into_any(),
             ("neuer-pfad", _) if id > 0 => view! { <plan::Neu zettel=id/> }.into_any(),
-            ("lernen", _) if id > 0 => view! { <lernen::Eins id/> }.into_any(),
+            ("lernen" | "karten", _) if id > 0 => view! { <lernen::Eins id/> }.into_any(),
             // Geplant wird immer von einem Lernzettel aus.
             ("lernen" | "karten" | "neuer-pfad", _) => view! { <lernen::Uebersicht/> }.into_any(),
             ("lesen", _) => view! { <lesen::Seite id/> }.into_any(),
-            ("fortschritt", _) => view! { <lesen::Fortschritt/> }.into_any(),
+            ("fortschritt", _) => view! { <stand::Fortschritt/> }.into_any(),
             ("probe", _) => view! { <probe::Seite id/> }.into_any(),
             ("chat", _) if id > 0 => view! { <chat::Seite id/> }.into_any(),
             ("chat", _) => view! { <chat::Liste/> }.into_any(),
@@ -118,7 +124,7 @@ fn App() -> impl IntoView {
     };
     let da = move || admin.get().is_some() && pfad.with(|p| p.first().is_none_or(|t| t != "link"));
     // Beim Lesen, Üben und Chatten macht die Tab-Leiste Platz für das Werkzeug.
-    let vertieft = Memo::new(move |_| pfad.with(|p| matches!(p.first().map_or("", String::as_str), "lesen" | "quiz" | "probe") || (p.len() > 1 && matches!(p[0].as_str(), "karten" | "chat")) || (p.len() > 1 && p[0] == "anfrage" && p[1] != "neu")));
+    let vertieft = Memo::new(move |_| pfad.with(|p| matches!(p.first().map_or("", String::as_str), "lesen" | "quiz" | "quizrunde" | "neue-arbeit" | "probe") || (p.len() > 1 && p[0] == "chat") || (p.len() > 1 && p[0] == "anfrage" && p[1] != "neu")));
     let wurzel = Memo::new(move |_| pfad.with(|p| p.is_empty() || (p.len() == 1 && matches!(p[0].as_str(), "zettel" | "lernen" | "karten" | "chat" | "fortschritt" | "profil"))));
     let zurueck = move |_| { let h = window().history().ok(); if h.as_ref().and_then(|h| h.length().ok()).unwrap_or(0) > 1 { let _ = h.map(|h| h.back()); } else { gehe("/") } };
     view! {

@@ -1,5 +1,5 @@
 //! Der Weg durch einen Lernpfad: Stationen, ihre Einzelheiten, das Lernen darin und die Belohnung danach.
-use crate::{abfrage::{Abfrage, Karten, Konfetti, finde}, figur::{Figur, Spricht}, glas::{Lesewerkzeug, Symbol, tick}, konto::Sicher, netz::*, plan::{Kalender, farbe, minuten_text}, zettel::{note_schild, schritt}};
+use crate::{abfrage::{Abfrage, Karten, Konfetti, finde}, figur::{Figur, Spricht}, glas::{Lesewerkzeug, Symbol, tick}, konto::Sicher, netz::*, plan::{Kalender, farbe, minuten_text}, stand::Raete, zettel::schritt};
 use chrono::NaiveDate;
 use gemeinsam::lernpfad::{FrageRef, SchrittRef, StationsArt};
 use gemeinsam::*;
@@ -296,6 +296,7 @@ fn Weg(l: Lauf, auf: RwSignal<Option<Ort>>) -> impl IntoView {
             </div>
             <p class="fehler" role="alert">{l.fehler}</p>
             <Neues l p=p.clone()/>
+            <Raete rat=p.rat.clone() titel="Das wiederholst du am besten" im_pfad=true/>
             <ol class="strecke" style=format!("height:{}px", y + 30)>
                 <svg class="band" aria-hidden="true" viewBox=format!("0 0 100 {}", y + 30) preserveAspectRatio="none"><path class="rand" d=band.clone() vector-effect="non-scaling-stroke"/><path d=band vector-effect="non-scaling-stroke"/><path class="spur" d=gegangen vector-effect="non-scaling-stroke"/></svg>
                 {teile}
@@ -377,7 +378,7 @@ fn Blatt(l: Lauf, auf: RwSignal<Option<Ort>>) -> impl IntoView {
         let a = art(s.art);
         let wartet = s.art == StationsArt::Aufgaben && !p.probe.bereit;
         let fragen = s.fragen.len() + s.auffrischen.len();
-        let note = (s.art == StationsArt::Aufgaben && p.probe.geschrieben).then(|| p.probe.note.map(|n| format!("Deine letzte Note: {}", note_schild(Some(n)).trim_start_matches("Note ")))).flatten();
+        let note = (s.art == StationsArt::Aufgaben && p.probe.geschrieben).then(|| p.probe.note.clone().map(|n| format!("Deine letzte Note: {n}"))).flatten();
         let unten = if s.stand == StationsStand::Gesperrt {
             let davor = dran(&p);
             view! { <div class="sperre"><Symbol name="schloss"/><p>{match &davor {

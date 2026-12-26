@@ -3,6 +3,7 @@ mod abschrift;
 mod anbieter;
 mod anfragen;
 mod api;
+mod arbeit;
 mod auth;
 mod bearbeiten;
 mod chat;
@@ -17,6 +18,9 @@ mod pfad;
 mod post;
 mod pruefung;
 mod quellen;
+mod runde;
+mod stand;
+mod steller;
 #[cfg(test)]
 mod tests;
 mod verwaltung;
@@ -194,19 +198,30 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/zettel/{id}/titel", put(api::umbenennen))
         .route("/api/zettel/{id}/freigabe", get(freigabe::zeige).put(api::freigeben).post(freigabe::setze).delete(freigabe::beende))
         .route("/api/zettel/{id}/export", get(api::export))
-        .route("/api/zettel/{id}/quiz", post(api::quiz))
         .route("/api/zettel/{id}/grafiken", post(api::grafiken_neu))
-        .route("/api/zettel/{id}/probearbeit", post(api::probearbeit_neu))
         .route("/api/fortschritt", get(api::fortschritt))
         .route("/api/antwort", post(api::antwort))
         .route("/api/probearbeiten/{id}", get(bearbeiten::probe).put(bearbeiten::probe_aendern).delete(bearbeiten::probe_weg))
-        .route("/api/probearbeiten/{id}/start", post(api::probearbeit_start))
-        .route("/api/bearbeitungen/{id}", get(api::bearbeitung_eins))
-        .route("/api/bearbeitungen/{id}/antworten", put(api::antworten))
-        .route("/api/bearbeitungen/{id}/abgeben", post(api::abgeben))
-        .route("/api/bearbeitungen/{id}/korrektur", post(api::korrektur))
-        .route("/api/bearbeitungen/{id}/punkte", put(api::punkte))
-        .route("/api/bearbeitungen/{id}/pdf", get(api::probe_pdf))
+        .route("/api/probearbeiten/{id}/start", post(arbeit::start))
+        .route("/api/bearbeitungen/{id}", get(arbeit::eine))
+        .route("/api/arbeiten", get(arbeit::alle).post(arbeit::neu))
+        .route("/api/arbeiten/{id}", delete(arbeit::weg))
+        .route("/api/arbeitswuensche/{id}", delete(arbeit::wunsch_weg))
+        .route("/api/lernstand", get(stand::alles))
+        .route("/api/lernstand/{id}", get(stand::eins))
+        .route("/api/runden", post(runde::neu))
+        .route("/api/runden/{id}", get(runde::eins))
+        .route("/api/runden/{id}/antwort", post(runde::antwort))
+        .route("/api/runden/{id}/selbst", post(runde::selbst))
+        .route("/api/runden/{id}/fehler", post(runde::fehler))
+        .route("/api/kapitel/{id}/quizfragen", get(runde::vorrat).post(runde::vorrat_mehr))
+        .route("/api/quizfragen/{id}", put(runde::vorrat_aendern).delete(runde::vorrat_weg))
+        .route("/api/bearbeitungen/{id}/beginnen", post(arbeit::beginnen))
+        .route("/api/bearbeitungen/{id}/antworten", put(arbeit::antworten))
+        .route("/api/bearbeitungen/{id}/abgeben", post(arbeit::abgeben))
+        .route("/api/bearbeitungen/{id}/korrektur", post(arbeit::korrektur))
+        .route("/api/bearbeitungen/{id}/punkte", put(arbeit::punkte))
+        .route("/api/bearbeitungen/{id}/pdf", get(arbeit::pdf))
         .route("/api/bearbeitungen/{id}/abschrift", get(abschrift::stand).post(abschrift::hochladen).delete(abschrift::abbrechen).layer(bild()))
         .route("/api/bearbeitungen/{id}/abschrift/uebernehmen", post(abschrift::uebernehmen))
         .route("/api/lernen", get(lernen::liste))

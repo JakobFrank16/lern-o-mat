@@ -1,6 +1,6 @@
 # Lern-O-Mat
 
-Aus Fotos von Unterrichtsaufschrieben werden Lernzettel, Quiz, Karteikarten, Probearbeiten und ein Lernpfad bis zur Klassenarbeit. Der Admin erstellt, die Klasse lernt mit dem, was er freigibt. Die KI läuft auf dem eigenen PC. Wer möchte, schließt zusätzlich Mistral an, dann muss der PC für die meisten Aufgaben nicht laufen.
+Aus Fotos von Unterrichtsaufschrieben werden Lernzettel, Quiz, Probearbeiten und ein Lernpfad bis zur Klassenarbeit. Der Admin erstellt, die Klasse lernt mit dem, was er freigibt. Die KI läuft auf dem eigenen PC. Wer möchte, schließt zusätzlich Mistral an, dann muss der PC für die meisten Aufgaben nicht laufen.
 
 Was die App können soll: [docs/anforderungen.md](docs/anforderungen.md)
 
@@ -13,7 +13,7 @@ make starten     # bauen und starten: http://localhost:3005
 
 Beim ersten Start steht im Terminal ein Link, mit dem das Admin-Konto angelegt wird. Danach unter „Profil“ → „Verwaltung“ Gruppen anlegen, Anfragen annehmen und Material freigeben oder einen Einladungslink erzeugen.
 
-Ohne KI läuft alles außer Erstellen, Chat und Rückmeldung zur Probearbeit. Aufträge und Fragen warten, bis der KI-Rechner wieder an ist.
+Ohne KI läuft alles außer Erstellen, Chat und Rückmeldung zu freien Antworten in Quiz und Probearbeit. Aufträge und Fragen warten, bis der KI-Rechner wieder an ist.
 
 ## Entwickeln
 

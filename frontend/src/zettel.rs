@@ -168,7 +168,8 @@ fn laenge(id: i64, z: &Zettel, mehrere: bool, tu: Callback<(i64, bool)>) -> impl
     </details> }
 }
 
-pub fn note_schild(n: Option<f64>) -> String { n.map_or("Punkte fehlen noch".into(), |n| format!("Note etwa {}", note_text(n))) }
+/// Schweizer Noten und Punkte der Oberstufe stehen so da, wie sie im Notenschlüssel heißen.
+pub fn note_schild(n: Option<String>) -> String { n.map_or("Punkte fehlen noch".into(), |n| if n.ends_with("Punkte") || n.ends_with("Punkt") { n } else { format!("Note {n}") }) }
 
 #[component]
 pub fn Eins(id: i64) -> impl IntoView {

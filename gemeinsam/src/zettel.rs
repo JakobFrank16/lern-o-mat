@@ -4,7 +4,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 /// Liste aus Texten; nimmt auch einen durchgehenden Text und teilt ihn in Absätze.
-fn texte<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+pub(crate) fn texte<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
     Ok(als_texte(&Value::deserialize(d)?))
 }
 
@@ -19,7 +19,7 @@ fn als_texte(v: &Value) -> Vec<String> {
     roh.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
 }
 
-fn als_text(v: &Value) -> String {
+pub(crate) fn als_text(v: &Value) -> String {
     match v {
         Value::String(s) => s.trim().to_string(),
         Value::Null => String::new(),
@@ -29,7 +29,7 @@ fn als_text(v: &Value) -> String {
     }
 }
 
-fn text<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+pub(crate) fn text<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     Ok(als_text(&Value::deserialize(d)?))
 }
 
@@ -320,7 +320,28 @@ pub struct Aufgabe {
     pub stufe: u8,
     #[serde(deserialize_with = "text")]
     pub thema: String,
+    /// Kapitel, aus dem die Aufgabe stammt; 0 bei älteren Arbeiten.
+    #[serde(skip_serializing_if = "null")]
+    pub kapitel: i64,
+    /// Gehört als Teilaufgabe zur Aufgabe davor.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub teil: bool,
+    /// Überschrift, Material und Abbildung stehen bei der ersten Teilaufgabe und gelten für alle.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub titel: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub material: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grafik: Option<Grafik>,
+    pub form: crate::aufgaben::Form,
+    /// Erwartungshorizont freier Aufgaben: je Punkt eine Zeile. Leer bis zur Abgabe.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub erwartung: Vec<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub tipp: String,
 }
+
+fn null(n: &i64) -> bool { *n == 0 }
 
 fn stufe<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> { Ok(punkte(d)?.min(3) as u8) }
 
@@ -338,26 +359,28 @@ pub fn stufen_fuer(thema: usize, themen: usize) -> &'static [u8] {
     }
 }
 
-/// Setzt aus den Probearbeiten mehrerer Lernzettel eine zusammen. Leichtes steht vorn.
+/// Setzt aus den Probearbeiten mehrerer Lernzettel eine zusammen. Leichtes steht vorn, Teilaufgaben bleiben beisammen.
 pub fn ganze_arbeit(arbeiten: Vec<Vec<Aufgabe>>) -> Vec<Aufgabe> {
-    let mut themen: Vec<Vec<Aufgabe>> = vec![];
+    let mut themen: Vec<Vec<Vec<Aufgabe>>> = vec![];
     for arbeit in arbeiten {
         let ab = themen.len();
-        for a in arbeit {
-            match themen[ab..].iter_mut().find(|t| t[0].thema == a.thema) { Some(t) => t.push(a), None => themen.push(vec![a]) }
+        for g in crate::aufgaben::gruppen(&arbeit) {
+            let g = arbeit[g].to_vec();
+            match themen[ab..].iter_mut().find(|t| t[0][0].thema == g[0].thema) { Some(t) => t.push(g), None => themen.push(vec![g]) }
         }
     }
     let n = themen.len();
+    let schwer = |g: &[Aufgabe]| g.iter().map(|a| a.stufe).max().unwrap_or(0);
     let mut aus = vec![];
     for (i, mut da) in themen.into_iter().enumerate() {
         for s in stufen_fuer(i, n) {
             // Fehlt die Stufe, die nächstliegende.
-            let Some(k) = (0..da.len()).min_by_key(|k| da[*k].stufe.abs_diff(*s)) else { break };
+            let Some(k) = (0..da.len()).min_by_key(|k| schwer(&da[*k]).abs_diff(*s)) else { break };
             aus.push(da.remove(k));
         }
     }
-    aus.sort_by_key(|a| a.stufe);
-    aus
+    aus.sort_by_key(|g| schwer(g));
+    aus.into_iter().flatten().collect()
 }
 
 /// Punkte je Thema: (Thema, erreicht, möglich). Aufgaben ohne eingetragene Punkte zählen nicht mit.
@@ -377,24 +400,15 @@ pub fn sitzt(erreicht: f64, moeglich: u32) -> bool { erreicht >= 0.75 * f64::fro
 /// Bearbeitungszeit aus den Punkten, auf 5 Minuten gerundet.
 pub fn minuten(aufgaben: &[Aufgabe]) -> u32 {
     let p: u32 = aufgaben.iter().map(|a| a.punkte).sum();
-    ((p * 6 / 5).div_ceil(5) * 5).clamp(20, 180)
+    ((p * 11 / 10).div_ceil(5) * 5).clamp(20, 180)
 }
 
-fn punkte<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+pub(crate) fn punkte<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     Ok(match Value::deserialize(d)? {
         Value::Number(n) => n.as_f64().unwrap_or(0.0).round().clamp(0.0, 100.0) as u32,
         Value::String(s) => s.split_whitespace().next().and_then(|z| z.parse().ok()).unwrap_or(0),
         _ => 0,
     })
-}
-
-/// Grobe Note, linear von 1 (alle Punkte) bis 6 (keine).
-pub fn note(erreicht: f64, moeglich: f64) -> Option<f64> {
-    (moeglich > 0.0).then(|| ((6.0 - 5.0 * (erreicht / moeglich).clamp(0.0, 1.0)) * 10.0).round() / 10.0)
-}
-
-pub fn note_text(n: f64) -> String {
-    format!("{n:.1}").replace('.', ",")
 }
 
 #[cfg(test)]
@@ -413,7 +427,7 @@ mod tests {
         let g = ganze_arbeit(vec![vec![a("Inhalt", 1), a("Inhalt", 2), a("Inhalt", 3), a("Theater", 1), a("Theater", 2), a("Theater", 3)], vec![a("Inhalt", 1), a("Inhalt", 3), a("Optik", 2)], vec![]]);
         assert_eq!(g.len(), 7, "4 Themen, je höchstens 2, Optik hat nur eine");
         assert!(g.windows(2).all(|p| p[0].stufe <= p[1].stufe) && [1, 2, 3].iter().all(|s| g.iter().any(|a| a.stufe == *s)) && g.iter().any(|a| a.thema == "Optik"));
-        assert_eq!(minuten(&g), 35);
+        assert_eq!(minuten(&g), 30);
         let w = auswertung(&[a("X", 1), a("", 2), a("X", 3), a("Y", 1)], &[Some(4.0), Some(1.0), Some(2.0), None], "Rest");
         assert_eq!(w, [("X".to_string(), 6.0, 8), ("Rest".to_string(), 1.0, 4)]);
         assert!(sitzt(6.0, 8) && !sitzt(1.0, 4));
@@ -475,12 +489,4 @@ mod tests {
         assert!(!f("a", &["b", "b"]).brauchbar());
     }
 
-    #[test]
-    fn noten() {
-        assert_eq!(note(20.0, 20.0), Some(1.0));
-        assert_eq!(note(0.0, 20.0), Some(6.0));
-        assert_eq!(note(10.0, 20.0), Some(3.5));
-        assert_eq!(note(1.0, 0.0), None);
-        assert_eq!(note_text(2.25), "2,2");
-    }
 }

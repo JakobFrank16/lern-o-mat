@@ -29,8 +29,7 @@ pub const TEXTE: &[(&str, &str, &str)] = &[
     ("seite-lernen", "Lernen", "Überschrift der Seite Lernen"),
     ("pfad", "Lernpfad", "Überschrift beim Lernen"),
     ("pfad-start", "Lernpfad starten", "Knopf beim Lernen"),
-    ("karten", "Karten und Quiz", "Überschrift beim Lernen"),
-    ("karteikarten", "Karteikarten", "Knopf beim Lernen"),
+    ("karten", "Quiz", "Überschrift beim Lernen"),
     ("quiz", "Quiz starten", "Knopf beim Lernen"),
     ("proben", "Probearbeiten", "Überschrift beim Lernen"),
     ("ki-dazu", "Frag die KI dazu", "Knopf beim Lernen"),
@@ -71,7 +70,7 @@ impl ZettelTeil {
 pub enum LernTeil { Pfad, Karten, Proben, Ki }
 impl LernTeil {
     pub const ALLE: [Self; 4] = [Self::Pfad, Self::Karten, Self::Proben, Self::Ki];
-    pub fn name(self) -> &'static str { match self { Self::Pfad => "Lernpfad", Self::Karten => "Karten und Quiz", Self::Proben => "Probearbeiten", Self::Ki => "Frag die KI" } }
+    pub fn name(self) -> &'static str { match self { Self::Pfad => "Lernpfad", Self::Karten => "Quiz", Self::Proben => "Probearbeiten", Self::Ki => "Frag die KI" } }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

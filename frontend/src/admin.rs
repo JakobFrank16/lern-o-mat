@@ -129,7 +129,7 @@ fn Gruppen() -> impl IntoView {
 
 // ── Freigaben ─────────────────────────────────────────────────────────────
 
-fn teil_text(t: Option<Teil>) -> &'static str { match t { Some(Teil::Lesen) => "Lernzettel", Some(Teil::Quiz) => "Quiz und Karten", Some(Teil::Probe) => "Probearbeit", None => "Alles" } }
+fn teil_text(t: Option<Teil>) -> &'static str { match t { Some(Teil::Lesen) => "Lernzettel", Some(Teil::Quiz) => "Quiz", Some(Teil::Probe) => "Probearbeit", None => "Alles" } }
 
 #[component]
 fn Freigaben() -> impl IntoView {
@@ -176,7 +176,7 @@ fn Freigaben() -> impl IntoView {
             {move || gruppe.get().zip(ganz.get()).map(|(g, z)| { let id = z.kurz.id; view! {
                 <p><strong>"Was darf die Gruppe sehen?"</strong></p>
                 {schalter(g, id, Teil::Lesen, None, "Lernzettel lesen".into())}
-                {(z.kurz.fragen > 0).then(|| schalter(g, id, Teil::Quiz, None, "Quiz und Karteikarten".into()))}
+                {(z.kurz.fragen > 0).then(|| schalter(g, id, Teil::Quiz, None, "Quiz".into()))}
                 {z.probearbeiten.into_iter().map(|p| schalter(g, id, Teil::Probe, Some(p.id), format!("{}Probearbeit: {}", if p.schwer { "Schwere " } else { "" }, p.titel))).collect_view()}
                 <p class="leise">"Gilt sofort, für die Personen, die jetzt in der Gruppe sind. Der Lernpfad braucht Lernzettel und Quiz. Wer einen Zettel neu bekommt, fängt bei null an, auch wenn er ihn früher schon hatte."</p>
                 {z.kurz.freigegeben.then(|| view! { <p class="warnung">"Dieser Lernzettel ist für alle Konten freigegeben. Einzelne Schalter wirken erst, wenn du das unten zurücknimmst."</p> })}

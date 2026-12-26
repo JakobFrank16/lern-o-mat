@@ -1,4 +1,4 @@
-//! Der Bereich „Lernen“: Zu jedem Lernzettel gibt es Karten, Quiz und Probearbeiten. Einen Lernpfad plant jede Person selbst.
+//! Der Bereich „Lernen“: Zu jedem Lernzettel gibt es Quiz und Probearbeiten. Einen Lernpfad plant jede Person selbst.
 //! Wer zehn Tage nicht damit lernt, bei dem räumt die App Lernpfad und Kartenstand weg.
 use crate::api;
 use crate::pfad::{pfad_ganz, pfad_roh};
@@ -47,7 +47,7 @@ pub fn setze_termin(m: &Mitte, pfad: i64, titel: &str, datum: Option<chrono::Nai
     Ok(())
 }
 
-/// Löscht Lernpfad, Kartenstände und Quiz-Ergebnisse einer Person zu einem Lernzettel. Lernzettel und Probearbeiten bleiben.
+/// Löscht Lernpfad und Kartenstände einer Person zu einem Lernzettel. Lernzettel, Probearbeiten, Quizrunden und der Lernstand je Thema bleiben.
 pub fn raeume(m: &Mitte, nutzer: i64, zettel: i64) -> R<()> {
     let mut c = m.db.sperre();
     let t = c.transaction()?;
@@ -65,7 +65,7 @@ pub fn von_vorn(c: &rusqlite::Connection, nutzer: i64, zettel: i64) -> rusqlite:
     const KAPITEL: &str = "(SELECT id FROM zettel WHERE ganz = ?2)";
     // Der eigene Lernpfad und jeder andere, in dem nur dieser Lernzettel steckt.
     let pfade = format!("SELECT id FROM pfade WHERE nutzer = ?1 AND (auto = ?2 OR json_array_length(zettel) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(pfade.zettel) WHERE value NOT IN {KAPITEL}))");
-    let arbeiten = format!("SELECT b.id FROM bearbeitungen b JOIN probearbeiten p ON p.id = b.probearbeit WHERE b.nutzer = ?1 AND (p.zettel = ?2 AND p.pfad IS NULL OR p.pfad IN ({pfade}))");
+    let arbeiten = format!("SELECT b.id FROM bearbeitungen b JOIN probearbeiten p ON p.id = b.probearbeit WHERE b.nutzer = ?1 AND (p.zettel = ?2 AND p.pfad IS NULL AND json_array_length(p.mit) < 2 OR p.pfad IN ({pfade}))");
     let wer = [nutzer, zettel];
     let fotos = c.prepare(&format!("SELECT id FROM abschriften WHERE bearbeitung IN ({arbeiten})"))?.query_map(wer, |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
     c.execute(&format!("DELETE FROM auftraege WHERE status != 'laeuft' AND (art = 'abschrift' AND ziel IN (SELECT id FROM abschriften WHERE bearbeitung IN ({arbeiten})) OR art = 'korrektur' AND ziel IN ({arbeiten}))"), wer)?;
@@ -78,6 +78,9 @@ pub fn von_vorn(c: &rusqlite::Connection, nutzer: i64, zettel: i64) -> rusqlite:
     c.execute(&format!("DELETE FROM gelesen WHERE pfad IN ({andere}) AND zettel IN {KAPITEL}"), wer)?;
     c.execute(&format!("DELETE FROM karten WHERE nutzer = ?1 AND zettel IN {KAPITEL}"), wer)?;
     c.execute("DELETE FROM quiz WHERE nutzer = ? AND zettel = ?", wer)?;
+    c.execute(&format!("DELETE FROM leistungen WHERE nutzer = ?1 AND kapitel IN {KAPITEL}"), wer)?;
+    c.execute("DELETE FROM runden WHERE nutzer = ?1 AND EXISTS (SELECT 1 FROM json_each(runden.zettel) WHERE value = ?2)", wer)?;
+    c.execute("DELETE FROM probearbeiten WHERE nutzer = ?1 AND zettel = ?2 AND json_array_length(mit) < 2", wer)?;
     c.execute("DELETE FROM lernstoff WHERE nutzer = ? AND zettel = ?", wer)?;
     // Auch der Lesestand auf dem Gerät gilt damit nicht mehr. Nie zweimal derselbe Zeitpunkt.
     c.execute("INSERT INTO neustart (nutzer, zettel, am) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET am = max(excluded.am, am + 1)", [nutzer, zettel, jetzt()])?;

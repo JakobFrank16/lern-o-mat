@@ -1,5 +1,7 @@
 //! Anfragen und Antworten der Schnittstelle zwischen Frontend und Backend.
+use crate::aufgaben::{AufgabenArt, AufgabenText};
 use crate::lernpfad::{FrageRef, SchrittRef, StationsArt};
+use crate::quiz::{Lage, Notenschluessel};
 use crate::zettel::{Aufgabe, Frage, Grafik, Inhalt};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
@@ -42,8 +44,11 @@ pub struct Profil {
     /// Woran die Person gerade arbeitet, etwa „Biologie: Zellatmung“.
     #[serde(default)]
     pub thema: String,
+    /// Eigener Notenschlüssel; ohne gilt der übliche in Deutschland.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noten: Option<Notenschluessel>,
 }
-impl Default for Profil { fn default() -> Self { Self { land: land(), schulart: schulart(), klasse: None, thema: String::new() } } }
+impl Default for Profil { fn default() -> Self { Self { land: land(), schulart: schulart(), klasse: None, thema: String::new(), noten: None } } }
 
 /// Zugang ohne Einladungslink beantragen.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -369,10 +374,25 @@ pub struct QuizErgebnis { pub richtig: u32, pub gesamt: u32, pub am: i64 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 /// `alt`: aus der Zeit, als Arbeiten nur ein Thema und eine Schwierigkeit hatten.
-pub struct ProbearbeitKurz { pub id: i64, pub titel: String, pub alt: bool, pub schwer: bool, pub bearbeitungen: Vec<BearbeitungKurz> }
+/// `eigen`: selbst zusammengestellt, sieht nur diese Person. `stufe` 0: von leicht bis schwer.
+pub struct ProbearbeitKurz { pub id: i64, pub titel: String, pub alt: bool, pub schwer: bool, pub eigen: bool, pub stufe: u8, pub minuten: u32, pub punkte: u32, pub aufgaben: u32, pub bearbeitungen: Vec<BearbeitungKurz> }
+
+/// Eine neue Probearbeit bestellen. `teilen`: für alle, die den Lernzettel haben (nur Admin, nur ein Lernzettel).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NeueArbeit { pub zettel: Vec<i64>, pub stufe: u8, pub minuten: u32, #[serde(default)] pub teilen: bool }
+
+pub const ARBEIT_MINUTEN: [u32; 3] = [45, 60, 90];
+
+/// Eine bestellte Arbeit, an der die KI noch schreibt oder bei der es nicht geklappt hat.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ArbeitInArbeit { pub id: i64, pub titel: String, pub meldung: String, pub fehler: String }
+
+/// Alle Probearbeiten, die die Person schreiben kann.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Arbeiten { pub da: Vec<ProbearbeitKurz>, pub in_arbeit: Vec<ArbeitInArbeit> }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct BearbeitungKurz { pub id: i64, pub abgegeben: bool, pub note: Option<f64>, pub am: i64 }
+pub struct BearbeitungKurz { pub id: i64, pub abgegeben: bool, pub note: Option<String>, pub prozent: Option<u8>, pub am: i64 }
 
 /// Stichpunkte ausführlicher oder, wenn nicht `mehr`, kürzer.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -419,7 +439,7 @@ pub struct Version { pub id: i64, pub am: i64, pub thema: String, pub anfang: St
 
 /// Probearbeit mit Lösungen, nur zum Bearbeiten durch den Admin.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ProbearbeitText { pub titel: String, pub aufgaben: Vec<Aufgabe> }
+pub struct ProbearbeitText { pub titel: String, pub aufgaben: Vec<AufgabenText> }
 
 /// Hilfe zu einer Quizfrage: Tipps vom allgemeinen zum genauen und eine Erklärung der Antworten.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -460,11 +480,31 @@ pub struct Bearbeitung {
     pub antworten: Vec<String>,
     pub punkte: Vec<Option<f64>>,
     pub abgegeben: bool,
-    pub note: Option<f64>,
+    /// Nach dem Notenschlüssel der Person, sobald alle Punkte feststehen.
+    pub note: Option<String>,
     pub korrektur: Korrektur,
-    /// Je Aufgabe eine Rückmeldung der KI, sobald sie fertig ist.
+    /// Je Aufgabe eine Rückmeldung, sobald sie fertig ist.
     pub feedback: Vec<Rueckmeldung>,
+    pub fach: String,
+    pub themen: Vec<String>,
+    /// 0 von leicht bis schwer, sonst 1 bis 3.
+    pub stufe: u8,
+    /// Auf dem Deckblatt gestartet; vorher sind die Aufgaben noch verdeckt.
+    pub begonnen: bool,
+    pub mit_zeit: bool,
+    /// Sekunden bis zum Ende, unter 0 ist die Zeit um. Nur im Prüfungsmodus.
+    pub rest: Option<i64>,
+    /// So viele Minuten hat die Person gebraucht.
+    pub dauer: Option<u32>,
+    /// Aufgaben, die sie sich noch einmal ansehen will.
+    pub markiert: Vec<usize>,
+    /// Was sie nach der Arbeit üben sollte.
+    pub rat: Vec<Rat>,
 }
+
+/// Zwischenstand einer Arbeit.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Zwischenstand { pub antworten: Vec<String>, #[serde(default)] pub markiert: Vec<usize> }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -477,7 +517,95 @@ pub struct Rueckmeldung {
     pub punkte: Option<f64>,
     pub gut: String,
     pub fehlt: String,
+    /// Tipp zum Weiterlernen.
+    pub tipp: String,
+    /// Zu jedem Punkt im Erwartungshorizont: 0, 0,5 oder 1.
+    pub erfuellt: Vec<f64>,
+    /// Bei geschlossenen Aufgaben, was davon stimmt.
+    pub teile: Vec<bool>,
 }
+
+// ── Quiz ──────────────────────────────────────────────────────────────────
+
+/// `stufe`: 0 passt sich an, sonst 1 bis 3. Ohne `kapitel` geht es um alle Themen der Lernzettel.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NeueRunde { pub zettel: Vec<i64>, #[serde(default)] pub kapitel: Vec<i64>, pub anzahl: u32, pub stufe: u8 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FragenStand {
+    #[default]
+    Offen,
+    /// Die KI liest noch die freie Antwort.
+    Wartet,
+    Fertig,
+}
+
+/// Eine Frage in einer Runde, mit Lösung erst nach der Antwort.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RundenFrage {
+    pub aufgabe: Aufgabe,
+    pub zettel: i64,
+    /// Frage aus dem Lernzettel, sonst Nummer im Fragenvorrat.
+    pub quelle: Option<FrageRef>,
+    pub vorrat: Option<i64>,
+    pub antwort: String,
+    pub stand: FragenStand,
+    /// Von der Person selbst eingeschätzt.
+    pub selbst: bool,
+    pub punkte: Option<f64>,
+    pub rueckmeldung: Rueckmeldung,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Runde {
+    pub id: i64,
+    pub titel: String,
+    pub zettel: Vec<i64>,
+    pub stufe: u8,
+    pub anzahl: u32,
+    pub fragen: Vec<RundenFrage>,
+    pub fertig: bool,
+    pub am: i64,
+    pub auswertung: Option<QuizAuswertung>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct QuizAntwort { pub stelle: usize, pub antwort: String }
+
+/// Eigene Einschätzung einer freien Antwort: welche Punkte des Erwartungshorizonts darin stehen.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Einschaetzung { pub stelle: usize, pub erfuellt: Vec<bool> }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ThemaErgebnis { pub kapitel: i64, pub zettel: i64, pub thema: String, pub punkte: f64, pub moeglich: u32 }
+
+/// Vorschlag, was als Nächstes hilft. `pfad`: der Lernpfad, in dem das Thema vorkommt.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Rat { pub kapitel: i64, pub zettel: i64, pub thema: String, pub grund: String, pub pfad: Option<i64>, pub lesen: bool }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct QuizAuswertung { pub punkte: f64, pub moeglich: u32, pub prozent: u8, pub richtig: u32, pub falsch: u32, pub themen: Vec<ThemaErgebnis>, pub arten: Vec<ArtStand>, pub rat: Vec<Rat> }
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ArtStand { pub art: AufgabenArt, pub koennen: u8, pub zahl: u32 }
+
+/// Was die Person bei einem Thema gerade kann. `frueher`: vor den letzten Antworten.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Themenstand { pub kapitel: i64, pub zettel: i64, pub thema: String, pub koennen: Option<u8>, pub frueher: Option<u8>, pub lage: Lage, pub zahl: u32 }
+
+/// Ein Quiz oder eine Probearbeit im Verlauf.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ergebnis { pub id: i64, pub probe: bool, pub titel: String, pub am: i64, pub prozent: u8, pub note: Option<String> }
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Lernstand { pub themen: Vec<Themenstand>, pub arten: Vec<ArtStand>, pub verlauf: Vec<Ergebnis>, pub rat: Vec<Rat>, /// Angefangenes Quiz.
+    pub offen: Option<i64> }
+
+/// Eine Frage im Vorrat, mit Lösung. Nur für den Admin.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VorratsFrage { pub id: i64, pub aufgabe: Aufgabe }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NeuerPfad {
@@ -604,7 +732,7 @@ pub struct PfadEinheit {
 
 /// Eine Arbeit über alle Lernzettel des Pfads. `bereit`: Die KI ist mit den Aufgaben fertig.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PfadProbe { pub bereit: bool, pub geschrieben: bool, pub frei: bool, pub note: Option<f64> }
+pub struct PfadProbe { pub bereit: bool, pub geschrieben: bool, pub frei: bool, pub note: Option<String> }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pfad {
@@ -620,6 +748,8 @@ pub struct Pfad {
     /// Themen ohne Lernzettel, und was inzwischen dazu da ist.
     pub wuensche: Vec<String>,
     pub neue_themen: Vec<PfadThema>,
+    /// Themen, die nach Quiz und Probearbeiten noch nicht sitzen.
+    pub rat: Vec<Rat>,
 }
 
 /// Ergebnis einer Station: beim ersten Versuch richtig.
