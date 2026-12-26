@@ -8,6 +8,7 @@ mod auth;
 mod bearbeiten;
 mod chat;
 mod db;
+mod durchgang;
 mod export;
 mod freigabe;
 mod internet;
@@ -231,7 +232,9 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/pfade/entwurf", post(pfad::entwurf))
         .route("/api/pfade/{id}", get(pfad::pfad_eins).put(pfad::pfad_aendern).delete(pfad::pfad_weg))
         .route("/api/pfade/{id}/probe", post(pfad::pfad_probe))
-        .route("/api/pfade/{id}/station", post(pfad::station))
+        .route("/api/pfade/{id}/durchgang", post(durchgang::oeffne))
+        .route("/api/pfade/{id}/antwort", post(durchgang::antworte))
+        .route("/api/pfade/{id}/station", post(durchgang::schliesse))
         .route("/api/chats", get(chat::liste).post(chat::neu))
         .route("/api/chats/{id}", get(chat::eins).post(chat::sende).put(chat::aendere).delete(chat::weg))
         .route("/api/chats/{id}/letzte", get(chat::letzte))

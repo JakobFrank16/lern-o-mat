@@ -483,13 +483,9 @@ pub async fn antwort(State(m): State<Mitte>, n: Nutzer, Json(a): Json<Antwort>) 
     let (ganz, inhalt) = m.db.eins("SELECT ganz, inhalt FROM zettel WHERE id = ?", [a.frage.zettel], |r| Ok((r.get::<_, i64>(0)?, aus_json::<Inhalt>(&r.get::<_, String>(1)?))))?.ok_or_else(Fehler::fehlt)?;
     if !zettel_kurz(&m, &n, ganz)?.quiz { return Err(Fehler::fehlt()); }
     if !inhalt.fragen.iter().any(|f| f.id == a.frage.frage) { return Err(Fehler::fehlt()); }
-    if a.bewertung.is_some_and(|b| !(1..=4).contains(&b)) { return Err(Fehler::eingabe("Ungültige Bewertung.")); }
-    karte_beantwortet(&m, n.0.id, a.frage, |k| match a.bewertung { Some(b) => k.nach_bewertung(b, heute()), None => k.nach_antwort(a.richtig, heute()) })?;
-    // Karten schätzt man selbst ein; in den Lernstand kommt nur, was wirklich geprüft wurde.
-    if a.bewertung.is_none() {
-        let stufe = inhalt.fragen.iter().find(|f| f.id == a.frage.frage).map_or(1, |f| f.stufe.clamp(1, 3));
-        crate::stand::merke(&m, n.0.id, "pfad", 0, &[crate::stand::Neu { kapitel: a.frage.zettel, frage: format!("f{}-{}", a.frage.zettel, a.frage.frage), art: AufgabenArt::Auswahl, stufe, anteil: f64::from(u8::from(a.richtig)) }])?;
-    }
+    karte_beantwortet(&m, n.0.id, a.frage, |k| k.nach_antwort(a.richtig, heute()))?;
+    let stufe = inhalt.fragen.iter().find(|f| f.id == a.frage.frage).map_or(1, |f| f.stufe.clamp(1, 3));
+    crate::stand::merke(&m, n.0.id, "pfad", 0, &[crate::stand::Neu { kapitel: a.frage.zettel, frage: format!("f{}-{}", a.frage.zettel, a.frage.frage), art: AufgabenArt::Auswahl, stufe, anteil: f64::from(u8::from(a.richtig)) }])?;
     lernen::benutzt(&m, n.0.id, &[ganz])?;
     OK
 }

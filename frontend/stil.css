@@ -86,7 +86,6 @@ button.richtig:disabled,button.falsch:disabled{opacity:1}
 .tage div.heute{border-color:var(--blue);background:var(--blau-bg)}
 details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;font-weight:600}
 .link{font-family:ui-monospace,monospace;font-size:.85rem;overflow-wrap:anywhere;user-select:all;background:var(--paper);border-radius:12px;padding:10px}
-.antwort{border-radius:22px;font-weight:500}
 button+.zettel,.knopf+.zettel,.fehler:empty+.zettel{margin-top:18px}
 .box,li,td{hyphens:auto}
 .regler{position:relative;display:grid;grid-template-columns:repeat(var(--n),1fr);align-items:center;padding:4px;margin:8px 0;min-height:max(52px,var(--taste));border-radius:999px;background:var(--paper);font-weight:600;font-size:.97rem;line-height:1.2;text-align:center;isolation:isolate;cursor:grab;touch-action:pan-y;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
@@ -104,11 +103,6 @@ input[type=range]::-moz-range-thumb{width:38px;height:26px;border:0;opacity:0}
 input.schalter{-webkit-appearance:none;appearance:none;position:relative;width:58px!important;height:32px!important;margin:0;border-radius:99px;background:var(--line);transition:background-color .25s;cursor:pointer}
 input.schalter::after{content:"";position:absolute;inset:3px auto 3px 3px;width:34px;border-radius:99px;background:#fff;box-shadow:0 2px 6px rgb(0 0 0/.25);transition:translate .4s var(--feder),scale .3s var(--feder)}
 input.schalter:checked{background:#2fb457}input.schalter:checked::after{translate:18px 0}input.schalter:active::after{scale:1.2;background:rgb(255 255 255/.55)}
-/* ── Karteikarten ── */
-.karte3d{perspective:1400px;margin:14px 0;cursor:pointer;touch-action:pan-y;-webkit-user-select:none;user-select:none;border-radius:var(--r);transition:transform .26s ease-in,font-size .25s;-webkit-tap-highlight-color:transparent;animation:plopp .35s var(--ruhig)}.karte3d.zieht{transition:none}
-.blattseiten{display:grid;transform-style:preserve-3d;transition:transform .6s cubic-bezier(.3,1.15,.4,1)}.karte3d.auf .blattseiten{transform:rotateY(180deg)}
-.vorn,.hinten{grid-area:1/1;display:flex;flex-direction:column;justify-content:space-between;align-items:center;gap:16px;min-height:min(24rem,52vh);padding:26px;text-align:center;background:var(--karte);border-radius:var(--r);-webkit-backface-visibility:hidden;backface-visibility:hidden}.hinten{transform:rotateY(180deg)}
-.gross-text{font-size:1.25em;font-weight:600;line-height:1.4;margin:0;max-width:100%}.hinten .gross-text{font-weight:500}
 /* ── Bedienung: Liquid Glass. Nie Glas in Glas. ── */
 .glas{position:relative;background:rgb(var(--glas-farbe)/var(--glas-deck));-webkit-backdrop-filter:blur(var(--glas-blur)) saturate(180%);backdrop-filter:blur(var(--glas-blur)) saturate(180%);border:1px solid var(--glas-rand);box-shadow:0 0 0 .5px var(--glas-kante),inset 0 0 18px rgb(255 255 255/.16),var(--glas-schatten);color:var(--ink);isolation:isolate}
 /* Erst leicht weichzeichnen, dann brechen: So bleibt die Biegung am Rand scharf genug, um sie zu sehen. */
@@ -139,16 +133,11 @@ body::after{content:"";position:fixed;z-index:-1;inset:0;pointer-events:none;bac
 .tabs>i{position:absolute;z-index:-1;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/var(--n));border-radius:999px;background:var(--paper);transform:translateX(calc(var(--i)*100%));transition:transform .5s var(--feder),scale .35s var(--feder);isolation:isolate}
 .tabs a{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;min-height:calc(var(--taste) + 6px);padding:4px 2px;color:var(--ink);text-decoration:none;font-size:min(.7rem,2.75vw);letter-spacing:-.02em;font-weight:600;border-radius:999px;transition:scale .4s var(--feder),color .2s;-webkit-tap-highlight-color:transparent}.tabs a:active{scale:1.12}.tabs a[aria-current]{color:var(--blue)}
 .tabs span{max-width:100%;overflow:hidden;text-overflow:ellipsis}
-body:has(.werkzeug,.bewertung,.frage-a,.frage-b) .tabs{translate:0 130%;opacity:0;pointer-events:none}
+body:has(.werkzeug) .tabs{translate:0 130%;opacity:0;pointer-events:none}
 .werkzeug{width:fit-content;max-width:calc(100% - 2*var(--rand));padding:5px;border-radius:calc(var(--taste)/2 + 6px);animation:werden .45s var(--ruhig);text-align:center}.werkzeug p{max-width:17rem;margin:6px 12px}
 .reihe{display:flex;justify-content:center;gap:4px}
 .ausklapp{display:grid;grid-template-rows:0fr;width:calc(var(--taste)*3);opacity:0;transition:grid-template-rows .5s var(--feder),width .5s var(--feder),opacity .25s}.ausklapp>div{overflow:hidden;min-height:0}
 .werkzeug.auf .ausklapp{grid-template-rows:1fr;width:min(21rem,calc(100vw - 2*var(--rand) - 12px));opacity:1}
-/* Ein Knopf teilt sich in vier und fließt wieder zusammen. */
-.bewertung{position:fixed;z-index:6;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom));margin:auto;width:min(calc(100% - 2*var(--rand)),34rem);display:flex;justify-content:center;gap:0;transition:gap .5s var(--feder);animation:werden .45s var(--ruhig)}
-.bewertung button{flex:0 1 0;width:0;min-width:0;margin:0;padding:12px 0;overflow:hidden;white-space:nowrap;opacity:0;font-size:min(.98rem,3.6vw);letter-spacing:-.01em;color:var(--ink);background:rgb(var(--glas-farbe)/var(--glas-deck));border:1px solid var(--glas-rand);transition:flex-grow .5s var(--feder),opacity .25s,scale .35s var(--feder)}
-.bewertung .b1{flex-grow:1;opacity:1;max-width:none}.bewertung.auf{gap:8px}.bewertung.auf button{flex-grow:1;opacity:1}
-.bewertung.auf .b1{color:var(--schlecht)}.bewertung.auf .b2{color:var(--orange)}.bewertung.auf .b3{color:var(--gut)}.bewertung.auf .b4{color:var(--blue)}
 .suche{position:sticky;z-index:3;top:calc(68px + env(safe-area-inset-top));display:flex;align-items:center;gap:8px;margin:0 0 18px;padding:0 16px;border-radius:999px;font-weight:400}.suche input:not([type=checkbox],[type=range]){background:none;padding-inline:0;border:0;outline:0;-webkit-appearance:none}.suche:focus-within{outline:3px solid var(--blue)}
 .schreiben{position:sticky;z-index:3;bottom:calc(12px + env(safe-area-inset-bottom));padding:8px;border-radius:28px;margin-bottom:calc(-1*var(--taste) - 60px)}.schreiben textarea{min-height:var(--taste);max-height:40vh;border-radius:20px;field-sizing:content;resize:none}
 .leiste{display:flex;flex-wrap:wrap;align-items:center;margin-top:4px}.leiste button{margin-left:auto}.leiste>*{margin-right:4px!important}
@@ -157,15 +146,15 @@ body:has(.werkzeug,.bewertung,.frage-a,.frage-b) .tabs{translate:0 130%;opacity:
 .blatt::backdrop{background:rgb(0 0 0/.28);animation:ein .3s}
 .blatt-innen{padding:0 22px 22px;max-width:34rem;margin:auto}.griff{padding:10px 0 14px;touch-action:none;cursor:grab}.griff i{display:block;width:40px;height:5px;margin:auto;border-radius:9px;background:var(--leise);opacity:.6}
 .voll .blatt-innen{padding-top:env(safe-area-inset-top)}.blatt-kopf{display:flex;justify-content:space-between;align-items:center}.blatt-kopf h2{margin:0}.probe-text{text-align:center;overflow-wrap:anywhere}
-@media(min-width:60rem) and (min-height:34rem){.tabs{bottom:auto;top:calc(8px + env(safe-area-inset-top))}.tabs a{flex-direction:row;gap:6px;min-height:calc(var(--taste) - 6px);font-size:.85rem}.tabs{width:36rem}.tabs .symbol{width:1.25rem;height:1.25rem}body:has(.werkzeug,.bewertung,.frage-a,.frage-b) .tabs{translate:0 -130%}}
+@media(min-width:60rem) and (min-height:34rem){.tabs{bottom:auto;top:calc(8px + env(safe-area-inset-top))}.tabs a{flex-direction:row;gap:6px;min-height:calc(var(--taste) - 6px);font-size:.85rem}.tabs{width:36rem}.tabs .symbol{width:1.25rem;height:1.25rem}body:has(.werkzeug) .tabs{translate:0 -130%}}
 /* Stetige Ecken, wo der Browser sie kann; Kapseln bleiben rund. */
-@supports(corner-shape:squircle){.zettel,.box,figure,.warnung,.vorn,.hinten,.blatt,textarea,select,.inhalt,input:not([type=checkbox],[type=range],[type=search]){corner-shape:squircle}.zettel,.vorn,.hinten{--r:var(--r2,42px)}}
+@supports(corner-shape:squircle){.zettel,.box,figure,.warnung,.blatt,textarea,select,.inhalt,input:not([type=checkbox],[type=range],[type=search]){corner-shape:squircle}.zettel,.vorn,.hinten{--r:var(--r2,42px)}}
 BE.abschnitt{text-align:center;margin:0;padding:8px 14px;border-radius:16px;background:var(--blau-bg)}
 .sterne i{font-style:normal;color:var(--line)}.sterne i.voll,.stern{color:var(--stern)}.gross{font-size:3.2rem;line-height:1.1;text-align:center}UNG
 @keyframes werden{from{opacity:0;scale:.92;-webkit-backdrop-filter:blur(0);backdrop-filter:blur(0)}}@keyframes hoch{from{translate:0 60%;opacity:0}}@keyframes ein{from{opacity:0}}
 @media(prefers-reduced-motion:reduce){*,::before,::after,::backdrop{transition:none!important;animation:none!important}.konfetti{display:none}}
 @media print{body::after{display:none}.oben,.tabs,.werkzeug,button,.knopf{display:none!important}body::before{display:none}.zettel{border:0;padding:0}}
-.balken{position:relative}.balken.doppelt i{position:absolute;left:0;top:0}.balken i.blass{opacity:.35}button.antwort{border-radius:var(--r-in)}button.stelle,.chips button{min-height:0}
+.balken{position:relative}.balken.doppelt i{position:absolute;left:0;top:0}.balken i.blass{opacity:.35}button.stelle,.chips button{min-height:0}
 @media(prefers-contrast:more){.balken{background:var(--paper);outline:1px solid var(--ink)}}
 @supports(corner-shape:squircle){.glas::before,.glas::after{corner-shape:inherit}}
 .schreiben .leiste button,.schreiben .leiste .knopf{padding:8px 13px;font-size:.9rem;margin:4px 0}.schreiben .leiste button{margin-left:auto}.schreiben .leiste{gap:6px}.schreiben .leiste>*{margin-right:0!important}

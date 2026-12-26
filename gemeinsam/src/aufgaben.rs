@@ -42,6 +42,8 @@ impl AufgabenArt {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Geprueft { pub anteil: f64, pub teile: Vec<bool> }
 
+impl Geprueft { pub fn stimmt(&self) -> bool { self.anteil >= 1.0 - 1e-9 } }
+
 /// Hat die Person noch nichts eingetragen?
 pub fn leer(antwort: &str) -> bool {
     let a = antwort.trim();

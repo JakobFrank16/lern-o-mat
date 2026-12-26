@@ -90,7 +90,7 @@ fn auf_fassung_2(c: &mut Connection) -> rusqlite::Result<()> {
     c.execute_batch("PRAGMA foreign_keys=ON;")
 }
 
-const FASSUNG: i64 = 14;
+const FASSUNG: i64 = 15;
 
 /// Fassung 3: Eine Probearbeit umfasst alle Themen und Stufen, im Lernpfad auch über mehrere Zettel. Grafiken im Chat, Sterne, Rückmeldung der KI.
 /// Ältere Arbeiten bleiben für alle, die sie schon bearbeitet haben.
@@ -248,6 +248,12 @@ ALTER TABLE bearbeitungen ADD COLUMN markiert TEXT NOT NULL DEFAULT '[]';
 INSERT INTO auftraege (art, vorhaben, ziel, erstellt) SELECT 'quizfragen', NULL, id, unixepoch() FROM zettel ORDER BY id;
 PRAGMA user_version=14; COMMIT;";
 
+/// Fassung 15: Eine Einheit im Lernpfad ist ein Durchgang. `durchgaenge`: angefangene mit allen Aufgaben und Antworten; `marke` sagt, zu welchem Stand des Lernzettels sie gehören.
+/// In `stationen` stehen von früher noch „lesen“, „karten“, „quiz“ und „wiederholen“. Sie zeigen, welche Einheiten begonnen sind.
+const FASSUNG_15: &str = "BEGIN;
+CREATE TABLE durchgaenge (pfad INTEGER NOT NULL REFERENCES pfade ON DELETE CASCADE, einheit INTEGER NOT NULL, art TEXT NOT NULL, tag TEXT NOT NULL, marke TEXT NOT NULL, stand TEXT NOT NULL, PRIMARY KEY (pfad, einheit, art));
+PRAGMA user_version=15; COMMIT;";
+
 impl Db {
     pub fn oeffne(pfad: &Path) -> rusqlite::Result<Self> {
         let c = Connection::open(pfad)?;
@@ -282,6 +288,7 @@ impl Db {
         if version < 12 { c.execute_batch(FASSUNG_12)?; }
         if version < 13 { c.execute_batch(FASSUNG_13)?; }
         if version < 14 { c.execute_batch(FASSUNG_14)?; }
+        if version < 15 { c.execute_batch(FASSUNG_15)?; }
         // Beim letzten Beenden unterbrochene Aufträge laufen neu.
         c.execute("UPDATE auftraege SET status='wartet' WHERE status='laeuft'", [])?;
         Ok(Self(Mutex::new(c)))

@@ -7,6 +7,7 @@ mod aufgabe;
 mod bearbeiten;
 mod bild;
 mod chat;
+mod durchgang;
 mod erstellen;
 mod figur;
 mod freigabe;

@@ -1,9 +1,9 @@
-//! Lernpfad: Planen, Stationen, Fortschritt. Gerechnet wird in `gemeinsam::lernpfad`, hier stehen Speicher und Rechte.
+//! Lernpfad: Planen, Stationen, Fortschritt. Was in einer Station passiert, steht in `durchgang`. Gerechnet wird in `gemeinsam::lernpfad`, hier stehen Speicher und Rechte.
 use crate::api::{self, kapitel, zettel_kurz};
 use crate::arbeit::{bearbeitung, oeffne};
 use crate::auth::Nutzer;
 use crate::db::{als_json, aus_json, heute, jetzt};
-use crate::{Fehler, Mitte, R, lernen};
+use crate::{Fehler, Mitte, R, durchgang, lernen};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -17,7 +17,7 @@ type Leer = R<StatusCode>;
 const OK: Leer = Ok(StatusCode::NO_CONTENT);
 
 pub struct PfadRoh {
-    id: i64, titel: String, datum: NaiveDate, ziel: u8, zettel: Vec<i64>, erstellt: i64, auto: Option<i64>, termin: bool, benutzt: i64,
+    id: i64, titel: String, datum: NaiveDate, pub ziel: u8, zettel: Vec<i64>, erstellt: i64, auto: Option<i64>, termin: bool, benutzt: i64,
     plan: Vec<Einheit>, minuten: u32, wuensche: Vec<String>,
 }
 
@@ -35,7 +35,7 @@ const PFAD: &str = "SELECT id, titel, datum, ziel, zettel, erstellt, auto, termi
 // ── Stoff ─────────────────────────────────────────────────────────────────
 
 /// Die gewählten Kapitel, soweit die Person sie lesen und üben darf, in der gewählten Reihenfolge.
-struct Material { zettel: Vec<ZettelKurz>, kapitel: Vec<(i64, Kapitel)> }
+pub struct Material { zettel: Vec<ZettelKurz>, pub kapitel: Vec<(i64, Kapitel)> }
 
 fn material(m: &Mitte, n: &Nutzer, ids: &[i64]) -> R<Material> {
     // Gelöschte oder zurückgezogene Zettel fallen einfach heraus.
@@ -96,29 +96,37 @@ pub async fn themen(State(m): State<Mitte>, n: Nutzer) -> R<Json<Vec<PfadThema>>
 // ── Plan ──────────────────────────────────────────────────────────────────
 
 /// Alles, was über den Stand eines Pfads gespeichert ist, und der Stoff dazu.
-struct Fortgang {
-    material: Material,
+pub struct Fortgang {
+    pub material: Material,
     stoff: Vec<Stoff>,
-    schritte: Vec<Schritt>,
+    pub schritte: Vec<Schritt>,
     refs: Vec<SchrittRef>,
     /// Gelernte Schritte mit ihren Sternen.
     gelesen: BTreeMap<SchrittRef, u8>,
-    /// Geschaffte Stationen: Sterne und Tag.
-    fertig: BTreeMap<(u32, StationsArt), (u8, Option<NaiveDate>)>,
+    /// Geschaffte Stationen mit ihren Sternen.
+    fertig: BTreeMap<(u32, StationsArt), u8>,
+    /// Einheiten, in denen schon etwas geschafft ist, mit dem letzten Tag. Dazu zählen auch die früheren Stationen „lesen“, „karten“, „quiz“ und „wiederholen“.
+    bearbeitet: BTreeMap<u32, Option<NaiveDate>>,
+    /// Angefangene Durchgänge.
+    laufend: BTreeMap<(u32, StationsArt), Durchgang>,
 }
 
 impl Fortgang {
-    fn lade(m: &Mitte, n: &Nutzer, p: &PfadRoh) -> R<Self> {
+    pub fn lade(m: &Mitte, n: &Nutzer, p: &PfadRoh) -> R<Self> {
         let material = material(m, n, &p.zettel)?;
         let stoff = material.stoff();
         let schritte = lernpfad::schritte(&stoff, p.ziel);
         let refs = schritte.iter().map(|s| s.schritt).collect();
         let gelesen = m.db.alle("SELECT zettel, schritt, sterne FROM gelesen WHERE pfad = ?", [p.id], |r| Ok((SchrittRef { zettel: r.get(0)?, schritt: r.get(1)? }, r.get(2)?)))?.into_iter().collect();
-        let fertig = m.db.alle("SELECT einheit, art, sterne, am FROM stationen WHERE pfad = ?", [p.id], |r| Ok((r.get::<_, u32>(0)?, r.get::<_, String>(1)?, r.get::<_, u8>(2)?, r.get::<_, String>(3)?)))?
-            .into_iter().filter_map(|(e, a, s, am)| Some(((e, StationsArt::aus(&a)?), (s, am.parse().ok())))).collect();
-        Ok(Self { material, stoff, schritte, refs, gelesen, fertig })
+        let zeilen: Vec<(u32, String, u8, Option<NaiveDate>)> = m.db.alle("SELECT einheit, art, sterne, am FROM stationen WHERE pfad = ?", [p.id], |r| Ok((r.get::<_, u32>(0)?, r.get::<_, String>(1)?, r.get::<_, u8>(2)?, r.get::<_, String>(3)?.parse().ok())))?;
+        let mut bearbeitet = BTreeMap::<u32, Option<NaiveDate>>::new();
+        for (e, _, _, am) in &zeilen { let x = bearbeitet.entry(*e).or_default(); *x = (*x).max(*am); }
+        let fertig = zeilen.into_iter().filter_map(|(e, a, s, _)| Some(((e, StationsArt::aus(&a)?), s))).collect();
+        let tag = heute().to_string();
+        let laufend = durchgang::angefangen(m, p.id)?.into_iter().filter(|x| x.3.erledigt() > 0 && (x.1 != StationsArt::Heute || x.2 == tag)).map(|(e, a, _, d)| ((e, a), d)).collect();
+        Ok(Self { material, stoff, schritte, refs, gelesen, fertig, bearbeitet, laufend })
     }
-    fn begonnen(&self) -> BTreeSet<u32> { self.fertig.keys().map(|k| k.0).filter(|e| *e > 0).collect() }
+    fn begonnen(&self) -> BTreeSet<u32> { self.bearbeitet.keys().copied().chain(self.laufend.keys().map(|k| k.0)).filter(|e| *e > 0).collect() }
     fn gelernt(&self) -> BTreeSet<SchrittRef> { self.gelesen.keys().copied().collect() }
     fn mindestens(&self, plan: &[Einheit]) -> u32 { lernpfad::mindestens(&self.refs, plan, &self.begonnen(), &self.gelernt()) }
 
@@ -147,6 +155,18 @@ pub fn pfad_ganz(m: &Mitte, n: &Nutzer, p: PfadRoh) -> R<Pfad> {
     let l = Fortgang::lade(m, n, &p)?;
     let plan = l.plan(m, &p)?;
     let mindestens = l.mindestens(&plan);
+    // Trägt ein, was in einer Station drankommt und wie weit sie ist. Wurde die Einheit inzwischen anders eingeteilt, zählt ein angefangener Durchgang nicht.
+    let stoff = durchgang::stoff(m, &l.material)?;
+    let mit_stand = |mut s: Station| {
+        let platz = if s.art == StationsArt::Heute { 0 } else { s.einheit };
+        match l.laufend.get(&(platz, s.art)).filter(|d| d.schritte() == s.schritte) {
+            Some(d) => (s.aufgaben, s.erledigt, s.teile, s.gelernt) = (d.aufgaben(), d.geschafft(), d.stuecke.len() as u32, d.gelernt()),
+            None => s.aufgaben = durchgang::stuecke(&s, &l.schritte, &stoff, p.ziel, &mut Wuerfel(0)).iter().filter(|x| x.uebung.is_some()).count() as u32,
+        }
+        let lesen = s.schritte.iter().filter_map(|r| l.schritte.iter().find(|x| x.schritt == *r)).map(|x| x.lesen).sum();
+        s.minuten = lernpfad::minuten(s.art, lesen, s.aufgaben as usize);
+        s
+    };
     let zettel = l.material.zettel.clone();
     // Eine Arbeit für den ganzen Pfad: die eigene, bei nur einem Lernzettel dessen Arbeit.
     let einziger = if let [z] = &zettel[..] { z.id } else { 0 };
@@ -176,36 +196,29 @@ pub fn pfad_ganz(m: &Mitte, n: &Nutzer, p: PfadRoh) -> R<Pfad> {
 
     let namen = l.material.namen(&plan);
     let mut frueher = Vec::<(SchrittRef, Vec<FrageRef>)>::new();
-    let mut einheiten: Vec<PfadEinheit> = plan.iter().zip(namen).enumerate().map(|(stelle, (e, (titel, themen, faecher)))| {
+    let mut einheiten: Vec<PfadEinheit> = plan.iter().zip(namen).map(|(e, (titel, themen, faecher))| {
         let eigene: Vec<&Schritt> = e.schritte.iter().filter_map(|r| l.schritte.iter().find(|s| s.schritt == *r)).collect();
         let je: Vec<&[FrageRef]> = eigene.iter().map(|s| &s.fragen[..]).collect();
-        let quiz = lernpfad::reihum(&je, lernpfad::FRAGEN_JE_QUIZ);
-        let hat_frueher = frueher.iter().any(|f| !f.1.is_empty());
-        let arten = lernpfad::stationen(e, stelle, !quiz.is_empty(), hat_frueher);
-        let kapitel = e.schritte.first().map_or(0, |s| s.zettel);
         let alte = |k, zahl| lernpfad::auffrischen(&frueher, k, &stand.karten, tag, zahl);
-        // Alles gelernt heißt: Die ganze Einheit ist geschafft, auch wenn jemand die Karten übersprungen hat.
+        let art = lernpfad::station(e, frueher.iter().any(|f| !f.1.is_empty()));
         let gelernt = !e.schritte.is_empty() && e.schritte.iter().all(|s| stand.gelesen.contains(s));
-        let hat = |a: StationsArt| gelernt || l.fertig.contains_key(&(e.nr, a));
         let schnitt = || { let s: Vec<u32> = e.schritte.iter().filter_map(|s| l.gelesen.get(s)).map(|s| u32::from(*s)).collect(); ((s.iter().sum::<u32>() + s.len() as u32 / 2) / (s.len() as u32).max(1)) as u8 };
-        let stationen: Vec<Station> = arten.iter().map(|art| {
+        let stationen: Vec<Station> = art.iter().map(|art| {
             let (fragen, auffrischen) = match art {
-                StationsArt::Karten => (lernpfad::reihum(&je, lernpfad::KARTEN_JE_STATION), vec![]),
-                StationsArt::Quiz => (quiz.clone(), alte(kapitel, lernpfad::AUFFRISCHEN)),
-                StationsArt::Wiederholen => (alte(0, lernpfad::FRAGEN_ZUM_WIEDERHOLEN), vec![]),
-                StationsArt::Pruefen => (alte(0, lernpfad::FRAGEN_ZUM_PRUEFEN), vec![]),
-                _ => (vec![], vec![]),
+                StationsArt::Lernen => (lernpfad::reihum(&je, lernpfad::UEBUNGEN), alte(e.schritte[0].zettel, lernpfad::AUFFRISCHEN)),
+                _ => (alte(0, lernpfad::FRAGEN_ZUM_PRUEFEN), vec![]),
             };
-            let sterne = l.fertig.get(&(e.nr, *art)).map(|s| s.0).or_else(|| (gelernt && *art == StationsArt::Quiz).then(schnitt)).unwrap_or(0);
-            Station {
-                einheit: e.nr, art: *art, schritte: e.schritte.clone(), minuten: lernpfad::minuten(*art, eigene.iter().map(|s| s.lesen).sum(), fragen.len() + auffrischen.len()),
-                fragen, auffrischen, sterne, stand: if hat(*art) { StationsStand::Geschafft } else { StationsStand::Gesperrt },
-            }
+            let sterne = l.fertig.get(&(e.nr, *art)).copied();
+            let geschafft = gelernt || e.schritte.is_empty() && sterne.is_some();
+            let s = Station {
+                einheit: e.nr, art: *art, schritte: e.schritte.clone(), minuten: 0, aufgaben: 0, erledigt: 0, teile: 0, gelernt: vec![],
+                fragen, auffrischen, sterne: if geschafft { sterne.unwrap_or_else(schnitt) } else { 0 }, stand: if geschafft { StationsStand::Geschafft } else { StationsStand::Gesperrt },
+            };
+            mit_stand(s)
         }).collect();
-        let fertig = gelernt || stationen.iter().all(|s| s.stand == StationsStand::Geschafft);
+        let fertig = stationen.iter().all(|s| s.stand == StationsStand::Geschafft);
         frueher.extend(eigene.iter().map(|s| (s.schritt, s.fragen.clone())));
-        let am = l.fertig.iter().filter(|(k, _)| k.0 == e.nr).filter_map(|(_, s)| s.1).max();
-        PfadEinheit { nr: e.nr, titel, faecher, themen, tag: am.filter(|_| fertig), fertig, stationen }
+        PfadEinheit { nr: e.nr, titel, faecher, themen, tag: l.bearbeitet.get(&e.nr).copied().flatten().filter(|_| fertig), fertig, stationen }
     }).collect();
     let anzahl = einheiten.len() as u32;
     let geschafft = einheiten.iter().filter(|e| e.fertig).count() as u32;
@@ -223,9 +236,9 @@ pub fn pfad_ganz(m: &Mitte, n: &Nutzer, p: PfadRoh) -> R<Pfad> {
         let mut stationen = vec![];
         if !da.is_empty() {
             let fragen = lernpfad::auffrischen(&frueher, 0, &stand.karten, tag, lernpfad::FRAGEN_ZUM_PRUEFEN);
-            stationen.push(Station { einheit: 0, art: StationsArt::Pruefen, schritte: vec![], minuten: lernpfad::minuten(StationsArt::Pruefen, 0, fragen.len()), fragen, auffrischen: vec![], sterne: l.fertig.get(&(0, StationsArt::Pruefen)).map_or(0, |s| s.0), stand: if geprueft { StationsStand::Geschafft } else { StationsStand::Gesperrt } });
+            stationen.push(mit_stand(Station { einheit: 0, art: StationsArt::Pruefen, schritte: vec![], minuten: 0, aufgaben: 0, erledigt: 0, teile: 0, gelernt: vec![], fragen, auffrischen: vec![], sterne: l.fertig.get(&(0, StationsArt::Pruefen)).copied().unwrap_or(0), stand: if geprueft { StationsStand::Geschafft } else { StationsStand::Gesperrt } }));
         }
-        stationen.push(Station { einheit: 0, art: StationsArt::Aufgaben, schritte: vec![], fragen: vec![], auffrischen: vec![], minuten: if dauer > 0 { dauer as u32 } else { 45 }, sterne: 0, stand: if geschrieben { StationsStand::Geschafft } else { StationsStand::Gesperrt } });
+        stationen.push(Station { einheit: 0, art: StationsArt::Aufgaben, schritte: vec![], fragen: vec![], auffrischen: vec![], minuten: if dauer > 0 { dauer as u32 } else { 45 }, aufgaben: 0, erledigt: 0, teile: 0, gelernt: vec![], sterne: 0, stand: if geschrieben { StationsStand::Geschafft } else { StationsStand::Gesperrt } });
         let mut themen: Vec<String> = l.material.kapitel.iter().map(|k| k.1.thema.clone()).collect();
         let mut faecher: Vec<String> = zettel.iter().map(|z| z.fach.clone()).collect();
         themen.dedup();
@@ -247,22 +260,18 @@ pub fn pfad_ganz(m: &Mitte, n: &Nutzer, p: PfadRoh) -> R<Pfad> {
             + usize::from(!alle_gelernt && p.termin && tage_bis <= 1 && bereit && !geschrieben),
     };
 
-    // Erst wiederholen, dann die erste offene Station. Danach steht offen, was man schon vorziehen darf.
+    // Erst wiederholen, dann die erste offene Station. Nur die Probearbeit darf man vorziehen.
     let wo = einheiten.iter().position(|e| !e.fertig && offen_in(e) > 0);
     let mut dran_vergeben = !offene.is_empty();
-    for e in &mut einheiten {
-        let gelesen = e.stationen.iter().any(|s| s.art == StationsArt::Lesen && s.stand == StationsStand::Geschafft);
-        for s in e.stationen.iter_mut().filter(|s| s.stand != StationsStand::Geschafft) {
-            if s.art == StationsArt::Aufgaben {
-                if bereit && frei { s.stand = if dran_vergeben { StationsStand::Offen } else { StationsStand::Dran }; dran_vergeben = true; }
-            } else if !dran_vergeben { s.stand = StationsStand::Dran; dran_vergeben = true; }
-            else if s.art == StationsArt::Quiz && gelesen && offene.is_empty() { s.stand = StationsStand::Offen; }
-        }
+    for s in einheiten.iter_mut().flat_map(|e| &mut e.stationen).filter(|s| s.stand != StationsStand::Geschafft) {
+        if s.art == StationsArt::Aufgaben {
+            if bereit && frei { s.stand = if dran_vergeben { StationsStand::Offen } else { StationsStand::Dran }; dran_vergeben = true; }
+        } else if !dran_vergeben { s.stand = StationsStand::Dran; dran_vergeben = true; }
     }
     if !heutige.is_empty() && let Some(e) = wo.or(einheiten.len().checked_sub(1)).and_then(|i| einheiten.get_mut(i)) {
         let fertig = offene.is_empty();
         let fragen = if fertig { heutige } else { offene };
-        e.stationen.insert(0, Station { einheit: e.nr, art: StationsArt::Heute, schritte: vec![], minuten: lernpfad::minuten(StationsArt::Heute, 0, fragen.len()), fragen, auffrischen: vec![], sterne: 0, stand: if fertig { StationsStand::Geschafft } else { StationsStand::Dran } });
+        e.stationen.insert(0, mit_stand(Station { einheit: e.nr, art: StationsArt::Heute, schritte: vec![], minuten: 0, aufgaben: 0, erledigt: 0, teile: 0, gelernt: vec![], fragen, auffrischen: vec![], sterne: 0, stand: if fertig { StationsStand::Geschafft } else { StationsStand::Dran } }));
     }
 
     let neue_themen = if p.wuensche.is_empty() || p.auto.is_some() { vec![] } else {
@@ -321,7 +330,7 @@ pub async fn entwurf(State(m): State<Mitte>, n: Nutzer, Json(f): Json<EntwurfFra
     let vorschlag = lernpfad::vorschlag(&schritte, f.minuten, f.datum.map(|d| (d - heute()).num_days()));
     let plan = lernpfad::plane(&refs, &[], &BTreeSet::new(), &BTreeSet::new(), f.anzahl.unwrap_or(vorschlag));
     let tage = lernpfad::tage(plan.len(), 0, heute(), f.datum);
-    let wiederholen = lernpfad::minuten(StationsArt::Wiederholen, 0, lernpfad::FRAGEN_ZUM_WIEDERHOLEN) + lernpfad::minuten(StationsArt::Pruefen, 0, lernpfad::FRAGEN_ZUM_PRUEFEN);
+    let wiederholen = lernpfad::minuten(StationsArt::Pruefen, 0, lernpfad::FRAGEN_ZUM_PRUEFEN);
     let einheiten = plan.iter().zip(x.namen(&plan)).zip(tage).map(|((e, (titel, ..)), tag)| {
         let eigene: Vec<&Schritt> = schritte.iter().filter(|s| e.schritte.contains(&s.schritt)).collect();
         EntwurfEinheit { titel, tag, minuten: if eigene.is_empty() { wiederholen } else { lernpfad::lernzeit(&eigene) } }
@@ -445,40 +454,4 @@ pub async fn pfad_probe(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) 
         }
     };
     oeffne(&m, &n, arbeit)
-}
-
-/// Schließt eine Station ab, wenn sie offen ist und ihre Fragen sitzen. Antwort: 0 heißt noch nicht geschafft, sonst die Sterne (ohne Sterne: 1).
-/// Geschaffte Stationen lassen sich wiederholen; der beste Versuch zählt.
-pub async fn station(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>, Json(e): Json<StationsErgebnis>) -> R<Json<u8>> {
-    let p = pfad_ganz(&m, &n, pfad_roh(&m, &n, id)?)?;
-    let s = p.einheiten.iter().flat_map(|x| &x.stationen).find(|s| s.einheit == e.einheit && s.art == e.art).ok_or_else(Fehler::fehlt)?;
-    if s.stand == StationsStand::Gesperrt { return Err(Fehler(StatusCode::CONFLICT, "Diese Station ist noch gesperrt.".into())); }
-    // Die Wiederholung von heute ergibt sich aus den Karten, die Probearbeit aus der Abgabe.
-    match e.art { StationsArt::Heute => return Ok(Json(u8::from(s.stand == StationsStand::Geschafft))), StationsArt::Aufgaben => return Err(Fehler::eingabe("Gib die Probearbeit ab, dann ist die Station geschafft.")), _ => {} }
-    let eigene = s.fragen.len() as u32;
-    let dazu = if e.art == StationsArt::Quiz { lernpfad::AUFFRISCHEN as u32 } else { 0 };
-    if e.richtig > e.gesamt || !(eigene..=eigene + dazu).contains(&e.gesamt) { return Err(Fehler::eingabe("Ungültiges Ergebnis.")); }
-    let k = api::karten(&m, n.0.id)?;
-    let heute_geuebt = |f: &FrageRef| k.get(f).is_some_and(|k| k.zuletzt == Some(heute()));
-    let heute_gekonnt = |f: &FrageRef| k.get(f).is_some_and(|k| k.fach > 0 && k.zuletzt == Some(heute()));
-    let sterne = match e.art {
-        StationsArt::Lesen => 1,
-        StationsArt::Karten => u8::from(s.fragen.iter().all(heute_geuebt)),
-        StationsArt::Quiz => if s.fragen.iter().all(heute_gekonnt) { lernpfad::sterne(e.richtig, e.gesamt) } else { 0 },
-        // Welche Fragen dran sind, hängt vom Stand der Karten ab und ändert sich beim Üben. Es zählt, dass genug davon heute sitzen.
-        _ => {
-            let gekonnt = k.keys().filter(|f| p.kapitel.contains(&f.zettel)).filter(|f| heute_gekonnt(f)).count() as u32;
-            match (gekonnt >= e.gesamt, e.art) { (false, _) => 0, (_, StationsArt::Pruefen) => lernpfad::sterne(e.richtig, e.gesamt), _ => 1 }
-        }
-    };
-    if sterne == 0 { return Ok(Json(0)); }
-    let wert = if e.art.mit_sternen() { sterne } else { 0 };
-    // Wer Geschafftes wiederholt, verschiebt damit nicht den Tag, an dem es fertig war.
-    let am = if s.stand == StationsStand::Geschafft { String::new() } else { heute().to_string() };
-    m.db.tu("INSERT INTO stationen (pfad, einheit, art, sterne, am) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET sterne = max(sterne, excluded.sterne)", params![id, e.einheit, e.art.kuerzel(), wert, am])?;
-    let ohne_quiz = !p.einheiten.iter().any(|x| x.nr == e.einheit && x.stationen.iter().any(|s| s.art == StationsArt::Quiz));
-    if e.art == StationsArt::Quiz || e.art == StationsArt::Lesen && ohne_quiz {
-        for r in &s.schritte { m.db.tu("INSERT INTO gelesen (pfad, zettel, schritt, sterne) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET sterne = max(sterne, excluded.sterne)", params![id, r.zettel, r.schritt, wert])?; }
-    }
-    Ok(Json(sterne))
 }

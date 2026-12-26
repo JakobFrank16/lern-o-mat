@@ -112,10 +112,6 @@ pub fn tag_name(d: chrono::NaiveDate) -> String {
     match (d - heute()).num_days() { 0 => "Heute".into(), 1 => "Morgen".into(), 2 => "Übermorgen".into(), _ => tag_text(d) }
 }
 
-pub fn mische<T>(v: &mut [T]) {
-    for i in (1..v.len()).rev() { v.swap(i, (js_sys::Math::random() * (i + 1) as f64) as usize); }
-}
-
 /// Die Vorschau merkt sich ihre Einstellungen getrennt von denen des Admins.
 fn schluessel(name: &str) -> String { if vorschau().is_some() { format!("vorschau-{name}") } else { name.into() } }
 pub fn merke(name: &str, wert: &str) { if let Ok(Some(s)) = window().local_storage() { let _ = s.set_item(&schluessel(name), wert); } }

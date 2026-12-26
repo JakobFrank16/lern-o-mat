@@ -1,0 +1,57 @@
+/* Der Durchgang im Lernpfad: Konzept, Aufgaben, Fehlerrunde und Ziel. Farben kommen aus stil.css, hell oder dunkel je nach Einstellung. */
+.dg-knopf{width:100%;min-height:58px;margin:0;padding:12px 20px;border-radius:22px;font-size:1.12rem;font-weight:700;color:#fff;background:var(--knopf);box-shadow:0 5px 0 color-mix(in srgb,var(--knopf) 68%,#000);transition:transform .12s,box-shadow .12s,background-color .2s}
+button.dg-knopf:active{scale:1;transform:translateY(4px);box-shadow:0 1px 0 color-mix(in srgb,var(--knopf) 68%,#000)}
+.dg-knopf.blass{color:var(--ink);background:color-mix(in srgb,var(--ink) 9%,var(--karte));box-shadow:0 5px 0 color-mix(in srgb,var(--ink) 20%,var(--grund))}button.dg-knopf.blass:active{box-shadow:0 1px 0 color-mix(in srgb,var(--ink) 20%,var(--grund))}
+button.dg-knopf:disabled{opacity:1;color:var(--leise);background:color-mix(in srgb,var(--ink) 12%,var(--grund));box-shadow:0 5px 0 color-mix(in srgb,var(--ink) 18%,var(--grund))}
+.dg-fuss{display:grid;gap:14px}.dg-reihe{display:grid;grid-template-columns:minmax(6.4rem,.42fr) 1fr;gap:12px}.dg-hinweis{margin:0;text-align:center;min-height:58px;display:grid;place-items:center}
+/* Der Verlauf hinter den Knöpfen reicht genau so hoch wie sie. */
+.durchgang .assistent-fuss::before{position:absolute;inset:-26px calc(50% - 50vw) 0;height:auto;background:linear-gradient(transparent,var(--grund) 40px)}
+
+/* ── Oben ── */
+.dg-stand{position:relative;flex:1}.durchgang .fortschritt{height:18px}.durchgang .fortschritt i{background:linear-gradient(rgb(255 255 255/.38),rgb(255 255 255/.38)) 10px 4px/calc(100% - 20px) 4px no-repeat,linear-gradient(90deg,var(--knopf),#2fae5b);border-radius:99px}
+.dg-serie{position:absolute;left:0;right:0;top:-24px;display:flex;align-items:center;justify-content:center;gap:4px;margin:0;font-size:.86rem;font-weight:700;color:var(--orange);animation:karte-rein .45s var(--feder)}.dg-serie .symbol{width:1.05rem;height:1.05rem;fill:currentColor}
+.durchgang .assistent-kopf{padding-top:14px}
+.dg-warte{flex:1;display:grid;place-content:center;justify-items:center;gap:14px;text-align:center}.dg-fehler:empty{display:none}
+.dg-marke{display:flex;align-items:center;gap:8px;margin:0 0 14px;font-weight:700;font-size:.92rem;letter-spacing:.01em;color:var(--leise)}.dg-marke .symbol{width:1.3rem;height:1.3rem}.dg-marke.neu{color:var(--blue)}.dg-marke.fehler{color:var(--orange)}.dg-marke.alt{color:var(--gut)}
+
+/* ── Konzept ── */
+.lernraum .dg-konzept h1{font-size:2rem;letter-spacing:-.03em;margin:0 0 .2em;hyphens:auto}.dg-thema{margin:0 0 .4em;color:var(--leise);font-weight:600}
+.dg-text{font-size:calc(1.2rem*var(--lese));margin-top:18px}.dg-text p{margin:0 0 .85em}:is(.dg-text,.dg-ueben .sprechblase) em{font-style:normal;font-weight:700;color:var(--blue)}
+.dg-ueben .sprechblase em{text-decoration:underline wavy 1.5px;text-underline-offset:.28em}
+.dg-beispiel,.dg-anders,.dg-darum{margin:18px 0 0;padding:16px 18px;border-radius:24px;background:var(--karte);line-height:1.5}.dg-beispiel p,.dg-anders p,.dg-darum p{margin:.3em 0 0}.dg-beispiel{background:color-mix(in srgb,#2fae5b 13%,var(--karte))}.dg-beispiel strong{color:var(--gut)}.dg-anders{scroll-margin:90px 0 190px;animation:auftauchen .4s var(--ruhig)}.dg-anders strong{color:var(--blue)}.dg-anders .begriffe{margin-bottom:0}
+.dg-darum{animation:auftauchen .35s var(--ruhig)}.dg-tipp{display:flex;gap:12px;margin:14px 0 0;padding:14px 16px;border-radius:20px;background:color-mix(in srgb,#ffc93d 20%,var(--karte));line-height:1.45;animation:auftauchen .35s var(--ruhig)}.dg-tipp .symbol{flex:none;color:var(--stern)}.dg-tipp span{min-width:0;overflow-wrap:anywhere}
+
+/* ── Üben ── */
+.dg-ueben .spricht{margin-bottom:26px}.dg-ueben .spricht h1{font-size:1.24rem;line-height:1.36;letter-spacing:-.01em;text-wrap:pretty}
+.dg-wahl{display:flex;flex-wrap:wrap;justify-content:center;gap:14px 12px}
+button.dg-pille{position:relative;width:auto;max-width:100%;min-height:56px;margin:0;padding:12px 24px;border-radius:26px;font-size:1.05rem;font-weight:600;line-height:1.3;text-align:center;color:var(--ink);background:var(--karte);border:2px solid var(--line);box-shadow:0 4px 0 var(--line);overflow-wrap:anywhere;hyphens:auto;transition:transform .12s,box-shadow .12s,background-color .2s,border-color .2s,opacity .3s}
+button.dg-pille:active{scale:1;transform:translateY(3px);box-shadow:0 1px 0 var(--line)}button.dg-pille:disabled{opacity:1}.dg-pille .symbol{position:absolute;top:-10px;right:-4px;width:26px;height:26px;padding:5px;border-radius:50%;color:#fff;background:#23894a;stroke-width:3.4;animation:plopp-klein .3s var(--feder)}.dg-pille.schlecht .symbol{background:#c0352d}
+.dg-pille.an{border-color:var(--blue);background:linear-gradient(var(--blau-bg),var(--blau-bg)),var(--karte);box-shadow:0 4px 0 var(--blue)}
+.dg-pille.gut{border-color:#2fae5b;background:linear-gradient(var(--gut-bg),var(--gut-bg)),var(--karte);box-shadow:0 4px 0 #2fae5b}.dg-pille.schlecht{border-color:#f0605a;background:linear-gradient(var(--schlecht-bg),var(--schlecht-bg)),var(--karte);box-shadow:0 4px 0 #f0605a;animation:wackelt .4s}button.dg-pille.weg{opacity:.28;box-shadow:none}
+.dg-paare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.dg-paare>div{display:grid;grid-auto-rows:1fr;gap:14px}.dg-paare .dg-pille{width:100%;padding:10px 12px;font-size:1rem}.dg-paare .dg-pille.gut{opacity:.6;box-shadow:none;transform:translateY(3px)}
+.dg-satz{margin:0 0 28px;font-size:calc(1.24rem*var(--lese));font-weight:600;line-height:2.1;text-align:center;text-wrap:balance}
+button.dg-luecke{display:inline-block;width:auto;min-width:6.4rem;min-height:44px;margin:0 4px;padding:4px 16px;border-radius:16px;vertical-align:middle;font:inherit;line-height:1.3;color:var(--ink);background:var(--paper);border:2px dashed var(--leise)}button.dg-luecke:disabled{opacity:1}
+.dg-luecke.voll{border:2px solid var(--blue);background:linear-gradient(var(--blau-bg),var(--blau-bg)),var(--karte);animation:plopp-klein .3s var(--feder)}.dg-luecke.gut{border-color:#2fae5b;background:linear-gradient(var(--gut-bg),var(--gut-bg)),var(--karte)}.dg-luecke.schlecht{border-color:#f0605a;background:linear-gradient(var(--schlecht-bg),var(--schlecht-bg)),var(--karte)}
+.dg-rueck{--t:var(--gut);display:grid;gap:14px;padding:18px;border-radius:30px;background:color-mix(in srgb,#2fae5b 24%,var(--karte));box-shadow:0 8px 30px rgb(0 0 0/.16);animation:hoch .35s var(--ruhig)}.dg-rueck.schlecht{--t:var(--schlecht);background:color-mix(in srgb,#f0605a 22%,var(--karte))}
+.dg-rueck strong{display:flex;align-items:center;gap:10px;font-size:1.2rem;color:var(--t)}.dg-rueck strong .symbol{stroke-width:3;animation:plopp-gross .5s var(--feder)}.dg-rueck p{margin:4px 0 0;line-height:1.4}
+.dg-rueck.gut .dg-knopf{background:#1f8246;box-shadow:0 5px 0 #125a2e}.dg-rueck.schlecht .dg-knopf{background:#c0352d;box-shadow:0 5px 0 #862019}
+
+/* ── Pause und Ziel ── */
+.dg-zwischen .schritt{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;min-height:min(56dvh,30rem)}.dg-zwischen .lomi{width:min(230px,56vw)}.dg-zwischen .sprechblase{max-width:24rem;padding:20px 26px}.dg-zwischen .sprechblase h1{margin:0}.dg-zwischen .sprechblase p{font-size:1.05rem}
+.dg-beute{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;width:min(100%,27rem)}.dg-beute>div{display:grid;gap:4px;padding:10px 6px 14px;border-radius:24px;color:color-mix(in srgb,var(--b) var(--los),#000);background:color-mix(in srgb,var(--b) 18%,var(--karte));border:2px solid var(--b);animation:karte-rein .5s var(--feder) backwards}
+.dg-beute>div:nth-child(2){animation-delay:.14s}.dg-beute>div:nth-child(3){animation-delay:.28s}.dg-beute dt{font-size:.86rem;font-weight:700}.dg-beute dd{display:flex;align-items:center;justify-content:center;gap:5px;margin:0;font-size:1.36rem;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.dg-beute .symbol{flex:none;width:1.35rem;height:1.35rem}
+.dg-xp{--b:#4b93ff}.dg-punkte{--b:#35b866}.dg-zeit{--b:#a57bff}.dg-beute{margin:0}
+
+.durchgang .ergebnis{display:flex;min-height:0;overflow:visible;padding:20px 0 10px}.dg-fuss .danach{order:1}.durchgang .ergebnis .konfetti{z-index:0}
+
+/* ── Karte eines Abschnitts ── */
+.stations-blatt.glas{background:var(--karte)}.stations-blatt .stations-kopf h2{font-size:1.26rem;hyphens:manual;overflow-wrap:anywhere}
+.dg-start{position:sticky;bottom:0;margin:0 -22px -22px;padding:18px 22px 24px;background:linear-gradient(transparent,var(--karte) 18px)}.dg-start:empty{display:none}
+.dg-status{display:inline-flex;align-items:center;gap:7px;margin:0;padding:5px 13px;border-radius:99px;font-size:.88rem;font-weight:700;color:var(--leise);background:var(--paper)}.dg-status::before{content:"";width:9px;height:9px;border-radius:50%;background:currentColor}.dg-status.laeuft{color:var(--orange);background:color-mix(in srgb,#ff9f4a 20%,var(--karte))}.dg-status.fertig{color:var(--gut);background:var(--gut-bg)}
+.dg-karten-stand{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:16px 0 10px}.dg-karten-stand small{color:var(--leise);font-size:.9rem;font-weight:600}.stations-blatt .balken{height:12px;margin:0 0 14px}
+.dg-inhalt{display:grid;gap:4px;margin:0 0 16px;padding:0;list-style:none}.dg-inhalt li{display:flex;align-items:center;gap:12px;margin:0;padding:8px 10px;border-radius:16px;line-height:1.3}.dg-inhalt b{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;font-size:.88rem;color:var(--leise);background:var(--paper)}.dg-inhalt b .symbol{width:1.05rem;height:1.05rem;stroke-width:3}.dg-inhalt span{flex:1;min-width:0;overflow-wrap:anywhere}.dg-inhalt small{flex:none;font-weight:700;color:var(--blue)}
+.dg-inhalt .da b{color:#fff;background:#23894a}.dg-inhalt .da span{color:var(--leise)}.dg-inhalt .jetzt{background:var(--blau-bg);font-weight:600}.dg-inhalt .jetzt b{color:#fff;background:var(--knopf)}
+@media(max-width:26rem){.lernraum .dg-konzept h1{font-size:1.75rem}.dg-ueben .spricht{grid-template-columns:78px 1fr;gap:14px}.dg-ueben .spricht .lomi{width:78px}.dg-ueben .spricht h1{font-size:1.14rem}.dg-beute{gap:8px}.dg-beute dd{font-size:1.2rem}}
+@media(prefers-contrast:more){.dg-pille,.dg-knopf,.dg-rueck{outline:2px solid var(--leise)}}
+/* Hinweise über dem Weg liegen auf dem Band, nicht darunter. */
+.pfadseite :is(.raete,.hinweis-karte){position:relative;z-index:1}

@@ -1,7 +1,7 @@
-//! Der Weg durch einen Lernpfad: Stationen, ihre Einzelheiten, das Lernen darin und die Belohnung danach.
-use crate::{abfrage::{Abfrage, Karten, Konfetti, finde}, figur::{Figur, Spricht}, glas::{Lesewerkzeug, Symbol, tick}, konto::Sicher, netz::*, plan::{Kalender, farbe, minuten_text}, stand::Raete, zettel::schritt};
+//! Der Weg durch einen Lernpfad: Stationen, ihre Einzelheiten und die Belohnung danach. Das Lernen selbst steht in `durchgang`.
+use crate::{abfrage::Konfetti, durchgang::Durchgang_, figur::{Figur, Spricht}, glas::{Symbol, tick}, konto::Sicher, netz::*, plan::{Kalender, farbe, minuten_text}, stand::Raete};
 use chrono::NaiveDate;
-use gemeinsam::lernpfad::{FrageRef, SchrittRef, StationsArt};
+use gemeinsam::lernpfad::StationsArt;
 use gemeinsam::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -20,10 +20,7 @@ struct Art { symbol: &'static str, name: &'static str, text: &'static str, gesch
 fn art(a: StationsArt) -> Art {
     let (symbol, name, text, geschafft) = match a {
         StationsArt::Heute => ("kreislauf", "Heute wiederholen", "Ein paar Fragen zu dem, was du schon gelernt hast. So bleibt es im Kopf. Danach geht es mit Neuem weiter.", "Aufgefrischt!"),
-        StationsArt::Wiederholen => ("kreislauf", "Wiederholen", "Ein Blick zurück: Fragen aus den Einheiten davor, was am schlechtesten sitzt, zuerst.", "Aufgefrischt!"),
-        StationsArt::Lesen => ("lernen", "Lernzettel lesen", "Lies zuerst in Ruhe die Erklärung. Es geht Schritt für Schritt.", "Gelesen!"),
-        StationsArt::Karten => ("stapel", "Karteikarten", "Dreh die Karten um und schätze selbst ein, wie gut du es wusstest.", "Karten geschafft!"),
-        StationsArt::Quiz => ("quiz", "Quiz", "Zeig, was du verstanden hast. Zwei Drittel müssen beim ersten Versuch stimmen, dann ist die Einheit geschafft.", "Quiz geschafft!"),
+        StationsArt::Lernen => ("lernen", "Lernen", "Du bekommst alles Schritt für Schritt erklärt und übst es gleich. Was nicht klappt, kommt am Ende noch einmal.", "Einheit geschafft!"),
         StationsArt::Pruefen => ("pruefen", "Lernstand prüfen", "Fragen quer durch alles, was du bisher gelernt hast. So siehst du, ob es sitzt.", "Du bist bereit!"),
         StationsArt::Aufgaben => ("pokal", "Probearbeit", "Löse Aufgaben wie in der echten Arbeit, mit leichten und schweren. Danach siehst du die Lösungen und eine Note.", "Abgegeben!"),
     };
@@ -32,6 +29,10 @@ fn art(a: StationsArt) -> Art {
 
 /// Eine Station, eindeutig im Pfad.
 type Ort = (u32, StationsArt);
+/// In einer Einheit ohne neuen Stoff heißt das Prüfen „Wiederholen“.
+fn name(s: &Station) -> &'static str { if s.art == StationsArt::Pruefen && s.einheit != 0 { "Wiederholen" } else { art(s.art).name } }
+/// Angefangen, aber noch nicht fertig: wie viel schon dran war, in Prozent.
+fn begonnen(s: &Station) -> Option<u32> { (s.teile > 0 && s.stand != StationsStand::Geschafft).then(|| 100 * s.erledigt / s.teile.max(1)) }
 fn ort(s: &Station) -> Ort { (s.einheit, s.art) }
 fn alle(p: &Pfad) -> impl Iterator<Item = (usize, &PfadEinheit, &Station)> { p.einheiten.iter().enumerate().flat_map(|(i, e)| e.stationen.iter().map(move |s| (i, e, s))) }
 fn suche(p: &Pfad, o: Ort) -> Option<(usize, PfadEinheit, Station)> { alle(p).find(|x| ort(x.2) == o).map(|(i, e, s)| (i, e.clone(), s.clone())) }
@@ -44,14 +45,12 @@ fn farbe_von(stelle: usize, e: &PfadEinheit) -> &'static str { if e.nr == 0 { "f
 enum Ansicht {
     Weg,
     Lernen(Ort),
-    /// Das Quiz hat noch nicht gereicht.
-    NochNicht(Ort),
-    Geschafft { wo: Ort, sterne: u8, vorher: u8, einheit: bool, meilenstein: Option<&'static str> },
+    Ziel { wo: Ort, beute: Abschluss, vorher: u8, einheit: bool, meilenstein: Option<&'static str> },
 }
 
 /// Was die Ansichten miteinander teilen.
 #[derive(Clone, Copy)]
-struct Lauf { id: i64, g: Geladen<Pfad>, inhalte: RwSignal<HashMap<i64, Zettel>>, ansicht: RwSignal<Ansicht>, fehler: RwSignal<String>, frisch: RwSignal<Option<Ort>> }
+pub struct Lauf { pub id: i64, g: Geladen<Pfad>, pub inhalte: RwSignal<HashMap<i64, Zettel>>, ansicht: RwSignal<Ansicht>, pub fehler: RwSignal<String>, frisch: RwSignal<Option<Ort>> }
 
 impl Lauf {
     fn zeige(self, a: Ansicht) { self.fehler.set(String::new()); self.ansicht.set(a); window().scroll_to_with_x_and_y(0.0, 0.0); }
@@ -65,27 +64,27 @@ impl Lauf {
         if self.ansicht.with_untracked(|a| *a == Ansicht::Weg) { merke_schritt(1); }
         self.zeige(Ansicht::Lernen(o));
     }
-    fn zum_weg(self) { zurueck_um(-1); }
-    fn fragen(self, l: &[FrageRef]) -> Vec<(i64, Frage)> { self.inhalte.with_untracked(|i| l.iter().filter_map(|f| Some((f.zettel, i.values().find_map(|z| finde(z, *f))?))).collect()) }
-    fn bereit(self) -> bool { self.g.wert.with(|w| matches!(w, Some(Ok(p)) if self.inhalte.with(|i| p.zettel.iter().all(|z| i.contains_key(&z.id))))) }
+    pub fn zum_weg(self) { zurueck_um(-1); }
+    pub fn bereit(self) -> bool { self.g.wert.with(|w| matches!(w, Some(Ok(p)) if self.inhalte.with(|i| p.zettel.iter().all(|z| i.contains_key(&z.id))))) }
 
-    /// Meldet das Ergebnis einer Station und zeigt, was sich dadurch geändert hat.
-    fn melde(self, o: Ort, richtig: u32, gesamt: u32) {
+    /// Schließt einen Durchgang ab und zeigt, was sich dadurch geändert hat.
+    pub fn melde(self, ort: StationsOrt) {
         let Self { id, g, fehler, .. } = self;
         spawn_local(async move {
             let r = async {
-                let sterne = sende::<u8>("POST", &format!("/api/pfade/{id}/station"), &StationsErgebnis { einheit: o.0, art: o.1, richtig, gesamt }).await?;
-                Ok::<_, String>((sterne, hole::<Pfad>(&format!("/api/pfade/{id}")).await?))
+                let beute = sende::<Abschluss>("POST", &format!("/api/pfade/{id}/station"), &ort).await?;
+                Ok::<_, String>((beute, hole::<Pfad>(&format!("/api/pfade/{id}")).await?))
             }.await;
-            let (sterne, neu) = match r { Ok(x) => x, Err(e) => { self.zeige(Ansicht::Weg); fehler.set(e); return } };
+            // Wer inzwischen zurück auf dem Weg ist, bleibt dort.
+            if self.ansicht.try_with_untracked(|a| matches!(a, Ansicht::Lernen(_))) != Some(true) { return; }
+            let (beute, neu) = match r { Ok(x) => x, Err(e) => { self.zeige(Ansicht::Weg); fehler.set(e); return } };
             let Some(Some(Ok(alt))) = g.wert.try_get_untracked() else { return };
             let _ = g.wert.try_set(Some(Ok(neu.clone())));
-            if sterne == 0 { self.zeige(if o.1.mit_sternen() { Ansicht::NochNicht(o) } else { Ansicht::Weg }); if !o.1.mit_sternen() { fehler.set("Es ist noch etwas offen. Mach die Station noch einmal.".into()); } return; }
             let einheit = neu.kurz.einheiten_fertig > alt.kurz.einheiten_fertig;
             let meilenstein = lernpfad::meilensteine(neu.kurz.einheiten).into_iter().rev().find(|m| m.0 > alt.kurz.einheiten_fertig && m.0 <= neu.kurz.einheiten_fertig).map(|m| m.1);
-            self.frisch.set(Some(o));
-            tick();
-            self.zeige(Ansicht::Geschafft { wo: o, sterne, vorher: alt.kurz.fortschritt, einheit, meilenstein });
+            let wo = (ort.einheit, ort.art);
+            if beute.sterne > 0 { self.frisch.set(Some(wo)); tick(); }
+            self.zeige(Ansicht::Ziel { wo, beute, vorher: alt.kurz.fortschritt, einheit, meilenstein });
         });
     }
 }
@@ -112,115 +111,66 @@ pub fn Seite(id: i64) -> impl IntoView {
         match l.ansicht.get() {
             Ansicht::Weg => view! { <Weg l auf/><Blatt l auf/> }.into_any(),
             Ansicht::Lernen(o) => match p().and_then(|p| suche(&p, o)) {
-                Some((i, e, s)) => view! { <Station_ l stelle=i e s/> }.into_any(),
+                Some((i, e, s)) => view! { <Durchgang_ l ort=StationsOrt { einheit: s.einheit, art: s.art } kopf=format!("{} · {}", einheit_name(i, &e), name(&s))/> }.into_any(),
                 None => view! { <div class="zettel"><p>"Diese Station gibt es nicht mehr."</p><button on:click=move |_| l.zum_weg()>"Zum Lernpfad"</button></div> }.into_any(),
             },
-            Ansicht::NochNicht(o) => view! { <NochNicht l wo=o/> }.into_any(),
-            Ansicht::Geschafft { wo, sterne, vorher, einheit, meilenstein } => view! { <Geschafft l wo sterne vorher einheit meilenstein/> }.into_any(),
+            Ansicht::Ziel { wo, beute, vorher, einheit, meilenstein } => view! { <Ziel l wo beute vorher einheit meilenstein/> }.into_any(),
         }
     }
 }
 
-// ── Lernen in einer Station ───────────────────────────────────────────────
+// ── Am Ziel ───────────────────────────────────────────────────────────────
 
-#[component]
-fn Station_(l: Lauf, stelle: usize, e: PfadEinheit, s: Station) -> impl IntoView {
-    let o = ort(&s);
-    let kopf = format!("{} · {}", einheit_name(stelle, &e), art(s.art).name);
-    let zurueck = Callback::new(move |()| l.zum_weg());
-    move || {
-        // Die Lernzettel laden nach dem Pfad; ohne sie fehlen Text und Fragen.
-        if !l.bereit() { return view! { <p class="leise" role="status">"Lädt …"</p><p class="fehler" role="alert">{l.fehler}</p> }.into_any(); }
-        let kopf = kopf.clone();
-        match s.art {
-            StationsArt::Lesen => view! { <Lesen l kopf schritte=s.schritte.clone() fertig=Callback::new(move |()| l.melde(o, 0, 0))/> }.into_any(),
-            StationsArt::Karten => {
-                let n = s.fragen.len() as u32;
-                view! { <p class="leise">{kopf}</p><Karten fragen=l.fragen(&s.fragen) zurueck fertig=Callback::new(move |()| l.melde(o, n, n))/><button type="button" class="alt klein" on:click=move |_| l.zum_weg()>"Abbrechen"</button> }.into_any()
-            }
-            _ => {
-                let mut fragen = l.fragen(&[s.fragen.clone(), s.auffrischen.clone()].concat());
-                mische(&mut fragen);
-                view! { <p class="leise">{kopf}</p><Abfrage fragen frueher=s.auffrischen.clone() wiederholen=true merken=true stumm=true fertig=Callback::new(move |(richtig, gesamt)| l.melde(o, richtig, gesamt)) zurueck/> }.into_any()
-            }
-        }
-    }
-}
-
-/// Die Erklärungen einer Einheit, ein Schritt je Seite.
-#[component]
-fn Lesen(l: Lauf, kopf: String, schritte: Vec<SchrittRef>, fertig: Callback<()>) -> impl IntoView {
-    let (n, laeuft) = (RwSignal::new(0usize), RwSignal::new(false));
-    let anzahl = schritte.len();
-    let schritte = StoredValue::new(schritte);
-    let blaettern = Callback::new(move |vor: bool| {
-        if vor && n.get_untracked() + 1 >= anzahl { if !laeuft.get_untracked() { laeuft.set(true); fertig.run(()); } return; }
-        n.update(|n| *n = if vor { *n + 1 } else { n.saturating_sub(1) });
-        window().scroll_to_with_x_and_y(0.0, 0.0);
-    });
-    let zettel = move || schritte.with_value(|s| s.get(n.get()).copied()).and_then(|r| l.inhalte.with_untracked(|i| i.values().find(|z| z.kapitel.iter().any(|k| k.id == r.zettel)).map(|z| z.kurz.id)));
-    view! {
-        <div class="stueckchen" role="progressbar" aria-label="Seite" aria-valuemin="1" aria-valuemax=anzahl aria-valuenow=move || n.get() + 1>{(0..anzahl).map(|i| view! { <i class:an=move || i <= n.get()></i> }).collect_view()}</div>
-        <p class="leise">{kopf}</p>
-        {move || {
-            let r = schritte.with_value(|s| s.get(n.get()).copied())?;
-            let (thema, text) = l.inhalte.with_untracked(|i| i.values().flat_map(|z| &z.kapitel).find(|k| k.id == r.zettel).map(|k| (k.thema.clone(), schritt(&k.inhalt, r.schritt as usize, None))))?;
-            Some(view! { <div class="zettel blaettert"><p class="leise">{thema}</p><div class="erklaerung lesetext">{text}</div>
-                <button disabled=laeuft on:click=move |_| blaettern.run(true)>{if n.get() + 1 < anzahl { "Weiter" } else { "Verstanden" }}</button>
-                <button class="alt" on:click=move |_| crate::chat::beginne(zettel(), None, l.fehler)>"Ich verstehe das nicht: KI fragen"</button>
-                <p class="fehler" role="alert">{l.fehler}</p></div> })
-        }}
-        <Lesewerkzeug blaettern erste=Signal::derive(move || n.get() == 0)/>
-    }
+/// Was der Durchgang gebracht hat: XP, Punkte und Zeit.
+fn beute_zeigen(b: Abschluss) -> impl IntoView {
+    view! { <dl class="dg-beute">
+        <div class="dg-xp"><dt>"XP"</dt><dd><Symbol name="blitz"/>{format!("+{}", b.xp)}</dd></div>
+        <div class="dg-punkte"><dt>"Punkte"</dt><dd><Symbol name="ziel"/>{format!("{} %", b.punkte)}</dd></div>
+        <div class="dg-zeit"><dt>"Zeit"</dt><dd><Symbol name="uhr"/>{format!("{}:{:02}", b.sekunden / 60, b.sekunden % 60)}</dd></div>
+    </dl> }
 }
 
 #[component]
-fn NochNicht(l: Lauf, wo: Ort) -> impl IntoView {
-    let lesen = l.g.wert.with_untracked(|w| w.as_ref().and_then(|w| w.as_ref().ok()).is_some_and(|p| suche(p, (wo.0, StationsArt::Lesen)).is_some()));
-    view! { <div class="lernraum ergebnis">
-        <Figur pose="ruht"/>
-        <h1>"Fast! Das sitzt noch nicht ganz."</h1>
-        <p>"Zwei Drittel müssen beim ersten Versuch stimmen. Lies es noch einmal in Ruhe, dann klappt es bestimmt."</p>
-        <div class="start-knoepfe">
-            {lesen.then(|| view! { <button type="button" class="haupt" on:click=move |_| l.zeige(Ansicht::Lernen((wo.0, StationsArt::Lesen)))>"Erklärung noch einmal lesen"</button> })}
-            <button type="button" class=if lesen { "alt" } else { "haupt" } on:click=move |_| l.zeige(Ansicht::Lernen(wo))>"Gleich noch einmal versuchen"</button>
-            <button type="button" class="alt" on:click=move |_| l.zum_weg()>"Zum Lernpfad"</button>
-        </div>
-    </div> }
-}
-
-#[component]
-fn Geschafft(l: Lauf, wo: Ort, sterne: u8, vorher: u8, einheit: bool, meilenstein: Option<&'static str>) -> impl IntoView {
+fn Ziel(l: Lauf, wo: Ort, beute: Abschluss, vorher: u8, einheit: bool, meilenstein: Option<&'static str>) -> impl IntoView {
     let Some(Some(Ok(p))) = l.g.wert.try_get_untracked() else { return ().into_any() };
+    if beute.sterne == 0 { return view! { <div class="lernraum assistent durchgang">
+        <div class="assistent-mitte ergebnis">
+            <Figur pose="winkt"/>
+            <h1>"Du warst dabei!"</h1>
+            <p>{if beute.fehler == 1 { "Ein Fehler wartet noch auf dich. Verbessere ihn, dann ist die Station geschafft.".to_string() } else { format!("{} Fehler warten noch auf dich. Verbessere sie, dann ist die Station geschafft.", beute.fehler) }}</p>
+            {beute_zeigen(beute)}
+        </div>
+        <div class="assistent-fuss dg-fuss">
+            <button type="button" class="dg-knopf" on:click=move |_| l.zeige(Ansicht::Lernen(wo))>"Fehler verbessern"</button>
+            <button type="button" class="dg-knopf blass" on:click=move |_| l.zum_weg()>"Zum Lernpfad"</button>
+        </div></div> }.into_any(); }
     let (k, naechste) = (p.kurz.clone(), dran(&p));
     let stelle = p.einheiten.iter().position(|e| e.nr == wo.0).unwrap_or(0);
     let f = p.einheiten.get(stelle).map_or("f-blau", |e| farbe_von(stelle, e));
     // Der Balken wächst vom alten auf den neuen Stand.
     let breite = RwSignal::new(vorher);
-    set_timeout(move || { let _ = breite.try_set(k.fortschritt); }, std::time::Duration::from_millis(500));
+    set_timeout(move || { let _ = breite.try_set(k.fortschritt); }, std::time::Duration::from_millis(700));
     let mit_sternen = wo.1.mit_sternen();
-    let fest = einheit || meilenstein.is_some() || (mit_sternen && sterne == 3);
-    let a = art(wo.1);
+    let fest = einheit || meilenstein.is_some() || beute.punkte == 100;
     // Morgen Geplantes darf man vorziehen, aber niemand muss.
     let heute_noch = k.heute_offen > 0;
-    view! { <div class=format!("lernraum ergebnis {f}")>
+    view! { <div class=format!("lernraum assistent durchgang {f}")><div class="assistent-mitte ergebnis">
         {fest.then(|| view! { <Konfetti/> })}
-        <div class="ergebnis-bild"><Figur pose="jubelt"/><span class="ergebnis-kreis"><Symbol name=if mit_sternen || !einheit { a.symbol } else { "haken" }/></span></div>
-        <h1>{if einheit { "Einheit geschafft!" } else { a.geschafft }}</h1>
-        {mit_sternen.then(|| view! { <div class="gross">{self::sterne(sterne)}</div><p>{match sterne { 3 => "Alles beim ersten Mal richtig. Stark!", 2 => "Fast alles richtig. Sehr gut!", _ => "Geschafft! Mach das Quiz später noch einmal, dann bekommst du mehr Sterne." }}</p> })}
+        <Figur pose="jubelt"/>
+        <h1>{if einheit { "Einheit geschafft!" } else { art(wo.1).geschafft }}</h1>
+        <p>{match beute.punkte { 100 => "Alles auf Anhieb richtig. Stark!", 80.. => "Fast alles auf Anhieb richtig. Sehr gut!", 50.. => "Du lernst richtig! Jede Runde macht dich besser.", _ => "Du hast alle Fehler verbessert. Genau so lernt man!" }}</p>
+        {mit_sternen.then(|| view! { <div class="gross">{sterne(beute.sterne)}</div> })}
+        {beute_zeigen(beute)}
         {meilenstein.map(|m| view! { <p class="medaille"><Symbol name="pokal"/><strong>{m}</strong></p> })}
         <div class="ergebnis-stand">
             <div class="balken" role="progressbar" aria-label="Fortschritt" aria-valuemin="0" aria-valuemax="100" aria-valuenow=k.fortschritt><i style=move || format!("width:{}%", breite.get())></i></div>
             <p>{format!("{} von {} Einheiten geschafft · {} %", k.einheiten_fertig, k.einheiten, k.fortschritt)}</p>
         </div>
-        <div class="start-knoepfe">
-            {match naechste {
-                Some((_, _, s)) => { let o = ort(&s); view! {
-                    {(!heute_noch).then(|| view! { <p>"Für heute hast du alles geschafft. Du kannst weitermachen, wenn du magst."</p> })}
-                    <button type="button" class=if heute_noch { "haupt" } else { "alt danach" } on:click=move |_| l.starte(o)>{format!("Weiter: {}", art(s.art).name)}</button> }.into_any() }
-                None => view! { <p>"Du bist durch den ganzen Stoff durch."</p> }.into_any(),
-            }}
-            <button type="button" class=if heute_noch { "alt" } else { "haupt" } on:click=move |_| l.zum_weg()>"Zum Lernpfad"</button>
+        {if naechste.is_none() { Some("Du bist durch den ganzen Stoff durch.") } else if !heute_noch { Some("Für heute hast du alles geschafft. Du kannst weitermachen, wenn du magst.") } else { None }.map(|t| view! { <p>{t}</p> })}
+        </div>
+        <div class="assistent-fuss dg-fuss">
+            {naechste.map(|(_, _, s)| { let o = ort(&s); view! { <button type="button" class=if heute_noch { "dg-knopf" } else { "dg-knopf blass danach" } on:click=move |_| l.starte(o)>{format!("Weiter: {}", if s.art == StationsArt::Lernen { "nächste Einheit" } else { name(&s) })}</button> } })}
+            <button type="button" class=if heute_noch { "dg-knopf blass" } else { "dg-knopf" } on:click=move |_| l.zum_weg()>"Zum Lernpfad"</button>
         </div>
     </div> }.into_any()
 }
@@ -263,7 +213,7 @@ fn Weg(l: Lauf, auf: RwSignal<Option<Ort>>) -> impl IntoView {
         let k = p.kurz.clone();
         if p.einheiten.is_empty() { return view! { <div class="lernraum pfadseite"><div class="schritt"><Spricht pose="ruht"><h1>{k.titel.clone()}</h1><p>"Die Lernzettel zu diesem Lernpfad sind gerade nicht freigegeben. Dein Lernstand bleibt gespeichert."</p></Spricht><Loeschen l/></div></div> }.into_any(); }
         let jetzt = dran(&p);
-        let ziel = match &jetzt { Some((_, _, s)) if k.heute_offen > 0 || s.art == StationsArt::Heute => format!("Als Nächstes: {}", art(s.art).name), Some((_, e, _)) if e.nr != 0 => format!("Für heute fertig ✓ Weiter geht es {}", e.tag.map_or("morgen".into(), |t| tag_name(if t > heute() { t } else { heute() }).to_lowercase())), Some((_, _, s)) => format!("Als Nächstes: {}", art(s.art).name), None => "Alles geschafft!".into() };
+        let ziel = match &jetzt { Some((_, e, s)) if k.heute_offen > 0 || s.art == StationsArt::Heute => format!("Als Nächstes: {}", if s.art == StationsArt::Lernen { &e.titel } else { name(s) }), Some((_, e, _)) if e.nr != 0 => format!("Für heute fertig ✓ Weiter geht es {}", e.tag.map_or("morgen".into(), |t| tag_name(if t > heute() { t } else { heute() }).to_lowercase())), Some((_, _, s)) => format!("Als Nächstes: {}", name(s)), None => "Alles geschafft!".into() };
 
         // Punkte des Bands und Lage der Stationen in einem Durchgang.
         let (mut y, mut nr) = (0, 0);
@@ -320,16 +270,16 @@ fn halt(e: &PfadEinheit, s: &Station, farbe: &'static str, x: i32, auf: RwSignal
     let text = match s.stand {
         StationsStand::Geschafft if s.art.mit_sternen() => sterne(s.sterne).into_any(),
         StationsStand::Geschafft => view! { <small>"Geschafft"</small> }.into_any(),
-        StationsStand::Dran => view! { <small class="los">"Los geht’s"</small> }.into_any(),
+        StationsStand::Dran => view! { <small class="los">{if begonnen(s).is_some() { "In Bearbeitung" } else { "Los geht’s" }}</small> }.into_any(),
         _ => view! { <small>{minuten_text(s.minuten)}</small> }.into_any(),
     };
     view! { <li class=format!("halt {klasse} {farbe}{}{}", if x < 50 { " links" } else { " rechts" }, if gross { " ziel" } else { "" }) class:frisch=frisch id=halt_id(o) style=format!("height:{HALT}px;--x:{x}%")>
-        <button type="button" class="scheibe" aria-label=format!("{}, {}: {stand}", a.name, e.titel) aria-current=(s.stand == StationsStand::Dran).then_some("step") on:click=move |_| auf.set(Some(o))>
+        <button type="button" class="scheibe" aria-label=format!("{}, {}: {stand}", name(s), e.titel) aria-current=(s.stand == StationsStand::Dran).then_some("step") on:click=move |_| auf.set(Some(o))>
             <Symbol name=a.symbol/>
             {match s.stand { StationsStand::Geschafft => Some("haken"), StationsStand::Gesperrt => Some("schloss"), _ => None }.map(|n| view! { <span class="marke-klein"><Symbol name=n/></span> })}
         </button>
         {frisch.then(|| view! { <span class="funken" aria-hidden="true">{(0..12).map(|i| view! { <i style=format!("--w:{}deg", i * 30)></i> }).collect_view()}</span> })}
-        <span class="halt-text">{(s.stand == StationsStand::Dran && !gross).then(|| view! { <Figur pose="winkt"/> })}<strong>{a.name}</strong>{text}</span>
+        <span class="halt-text">{(s.stand == StationsStand::Dran && !gross).then(|| view! { <Figur pose="winkt"/> })}<strong>{name(s)}</strong>{text}</span>
     </li> }
 }
 
@@ -375,33 +325,36 @@ fn Blatt(l: Lauf, auf: RwSignal<Option<Ort>>) -> impl IntoView {
         let p = l.g.wert.get().and_then(Result::ok)?;
         let o = auf.get()?;
         let (i, e, s) = suche(&p, o)?;
-        let a = art(s.art);
         let wartet = s.art == StationsArt::Aufgaben && !p.probe.bereit;
-        let fragen = s.fragen.len() + s.auffrischen.len();
         let note = (s.art == StationsArt::Aufgaben && p.probe.geschrieben).then(|| p.probe.note.clone().map(|n| format!("Deine letzte Note: {n}"))).flatten();
         let unten = if s.stand == StationsStand::Gesperrt {
             let davor = dran(&p);
             view! { <div class="sperre"><Symbol name="schloss"/><p>{match &davor {
                 _ if wartet => "Die Probearbeit wird noch geschrieben. Schau später noch einmal vorbei.".to_string(),
-                Some((i, e, d)) => format!("Noch gesperrt. Schaffe zuerst „{}“ in {}.{}", art(d.art).name, if e.nr == 0 { "„Auf ins Ziel“".into() } else { einheit_name(*i, e) }, if s.art == StationsArt::Aufgaben && p.kurz.termin { " Spätestens am Tag vor der Arbeit öffnet sie sich von selbst." } else { "" }),
+                Some((i, e, d)) => format!("Noch gesperrt. Schaffe zuerst „{}“ in {}.{}", name(d), if e.nr == 0 { "„Auf ins Ziel“".into() } else { einheit_name(*i, e) }, if s.art == StationsArt::Aufgaben && p.kurz.termin { " Spätestens am Tag vor der Arbeit öffnet sie sich von selbst." } else { "" }),
                 None => "Noch gesperrt.".into(),
             }}</p></div>
             {davor.map(|(_, _, d)| { let ziel = ort(&d); view! { <button type="button" class="haupt" on:click=move |_| { auf.set(None); hin(ziel) }>"Dorthin"</button> } })} }.into_any()
         } else {
-            let text = match (s.stand, s.art) { (StationsStand::Geschafft, StationsArt::Heute) => return Some(view! { <Kopf i e=e.clone() s=s.clone()/><p>"Für heute erledigt ✓ Morgen kommt neue Wiederholung dazu, wenn etwas fällig ist."</p><button type="button" class="alt" on:click=move |_| auf.set(None)>"Schließen"</button> }.into_any()), (StationsStand::Geschafft, _) => "Noch einmal machen", _ => "Jetzt starten" };
-            view! { <button type="button" class="haupt" disabled=move || o.1 != StationsArt::Aufgaben && !l.bereit() on:click=move |_| { auf.set(None); l.starte(o) }>{text}</button> }.into_any()
+            let text = match (s.stand, s.art) { (StationsStand::Geschafft, StationsArt::Heute) => return Some(view! { <Kopf i e=e.clone() s=s.clone()/><p>"Für heute erledigt ✓ Morgen kommt neue Wiederholung dazu, wenn etwas fällig ist."</p><button type="button" class="alt" on:click=move |_| auf.set(None)>"Schließen"</button> }.into_any()), (StationsStand::Geschafft, _) => "Noch einmal machen", _ if begonnen(&s).is_some() => "Weitermachen", _ => "Jetzt starten" };
+            view! { <button type="button" class="dg-knopf" disabled=move || o.1 != StationsArt::Aufgaben && !l.bereit() on:click=move |_| { auf.set(None); l.starte(o) }>{text}</button> }.into_any()
         };
+        // Worum es geht, in ein, zwei Sätzen aus dem Lernzettel. Geht es um mehrere Themen, stehen sie unten.
+        let kapitel: std::collections::BTreeSet<i64> = s.schritte.iter().map(|r| r.zettel).collect();
+        let worum = kapitel.first().filter(|_| kapitel.len() == 1).and_then(|k| l.inhalte.with(|i| i.values().flat_map(|z| &z.kapitel).find(|x| x.id == *k).map(|x| x.inhalt.ueberblick.clone()))).filter(|u| !u.is_empty());
         Some(view! {
             <Kopf i e=e.clone() s=s.clone()/>
-            <p class="blatt-text">{a.text}</p>
+            {karten_stand(&s)}
+            <p class="blatt-text">{worum.unwrap_or_else(|| art(s.art).text.into())}</p>
             <dl class="angaben">
                 <div><dt><Symbol name="uhr"/>"Dauer"</dt><dd>{minuten_text(s.minuten)}</dd></div>
+                {(s.aufgaben > 0).then(|| view! { <div><dt><Symbol name="ziel"/>"Aufgaben"</dt><dd>{s.aufgaben}</dd></div> })}
                 <div><dt><Symbol name="lernen"/>{if e.faecher.len() == 1 { "Fach" } else { "Fächer" }}</dt><dd>{if e.faecher.is_empty() { "Alle".to_string() } else { e.faecher.join(", ") }}</dd></div>
-                {(fragen > 0).then(|| view! { <div><dt><Symbol name="quiz"/>"Fragen"</dt><dd>{fragen}</dd></div> })}
             </dl>
-            {(!e.themen.is_empty()).then(|| view! { <div class="themen klein">{e.themen.iter().take(8).map(|t| view! { <span class="thema">{t.clone()}</span> }).collect_view()}{(e.themen.len() > 8).then(|| view! { <span class="thema">{format!("+ {}", e.themen.len() - 8)}</span> })}</div> })}
+            {(s.art == StationsArt::Lernen).then(|| inhalt(l, &s))}
+            {(s.art != StationsArt::Lernen && !e.themen.is_empty()).then(|| view! { <div class="themen klein">{e.themen.iter().take(8).map(|t| view! { <span class="thema">{t.clone()}</span> }).collect_view()}{(e.themen.len() > 8).then(|| view! { <span class="thema">{format!("+ {}", e.themen.len() - 8)}</span> })}</div> })}
             {note.map(|n| view! { <p><strong>{n}</strong></p> })}
-            {unten}
+            <div class="dg-start">{unten}</div>
         }.into_any())
     };
     view! { <dialog class="blatt glas stations-blatt" node_ref=blatt aria-label="Station" on:close=move |_| auf.set(None)
@@ -410,10 +363,32 @@ fn Blatt(l: Lauf, auf: RwSignal<Option<Ort>>) -> impl IntoView {
     </dialog> }
 }
 
+/// Nicht begonnen, in Bearbeitung oder abgeschlossen, mit Balken.
+fn karten_stand(s: &Station) -> impl IntoView + use<> {
+    let (klasse, text, anteil) = match (s.stand, begonnen(s)) { (StationsStand::Geschafft, _) => ("fertig", "Abgeschlossen", 100), (_, Some(p)) => ("laeuft", "In Bearbeitung", p), _ => ("", "Nicht begonnen", 0) };
+    let rest = (anteil > 0 && anteil < 100).then(|| format!("{} von {} geschafft", s.erledigt, s.teile));
+    view! { <div class="dg-karten-stand"><p class=format!("dg-status {klasse}")>{text}</p>{rest.map(|r| view! { <small>{r}</small> })}</div>
+        <div class="balken" role="progressbar" aria-label="Fortschritt in diesem Abschnitt" aria-valuemin="0" aria-valuemax="100" aria-valuenow=anteil><i style=format!("width:{anteil}%")></i></div> }
+}
+
+/// Was in einem Abschnitt vorkommt: was fertig ist und was als Nächstes kommt.
+fn inhalt(l: Lauf, s: &Station) -> impl IntoView + use<> {
+    let fertig = s.stand == StationsStand::Geschafft;
+    let mut zeilen: Vec<(String, bool)> = s.schritte.iter().enumerate().map(|(n, r)| {
+        let titel = l.inhalte.with(|i| i.values().flat_map(|z| &z.kapitel).find(|k| k.id == r.zettel).map(|k| k.inhalt.schritt_titel(r.schritt).unwrap_or_else(|| k.thema.clone())));
+        (titel.unwrap_or_else(|| format!("Schritt {}", n + 1)), fertig || s.gelernt.contains(r))
+    }).collect();
+    if s.aufgaben > 0 { zeilen.push(("Rückblick und deine Fehler".into(), fertig)); }
+    let jetzt = zeilen.iter().position(|z| !z.1).filter(|_| s.stand != StationsStand::Gesperrt);
+    view! { <ol class="dg-inhalt">{zeilen.into_iter().enumerate().map(|(n, (t, da))| view! { <li class:da=da class:jetzt=jetzt == Some(n)>
+        <b>{if da { view! { <Symbol name="haken"/> }.into_any() } else { (n + 1).into_any() }}</b><span>{t}</span>{(jetzt == Some(n)).then(|| view! { <small>"Jetzt"</small> })}</li> }).collect_view()}</ol> }
+}
+
 #[component]
 fn Kopf(i: usize, e: PfadEinheit, s: Station) -> impl IntoView {
-    let a = art(s.art);
-    view! { <div class=format!("stations-kopf {}", farbe_von(i, &e))><span class="scheibe klein" class:zu=s.stand == StationsStand::Gesperrt><Symbol name=a.symbol/></span><div><h2>{a.name}</h2><p>{if e.nr == 0 { "Über alle Themen".to_string() } else { format!("{} · {}", einheit_name(i, &e), e.titel) }}</p>{s.art.mit_sternen().then(|| sterne(s.sterne))}</div></div> }
+    let neu = s.art == StationsArt::Lernen;
+    let (titel, unter) = if neu { (e.titel.clone(), einheit_name(i, &e)) } else { (name(&s).to_string(), if e.nr == 0 { "Über alle Themen".into() } else { format!("{} · {}", einheit_name(i, &e), e.titel) }) };
+    view! { <div class=format!("stations-kopf {}", farbe_von(i, &e))><span class="scheibe klein" class:zu=s.stand == StationsStand::Gesperrt><Symbol name=art(s.art).symbol/></span><div>{neu.then(|| view! { <p>{unter.clone()}</p> })}<h2>{titel}</h2>{(!neu).then(|| view! { <p>{unter.clone()}</p> })}{(s.art.mit_sternen() && s.sterne > 0).then(|| sterne(s.sterne))}</div></div> }
 }
 
 // ── Plan ändern ───────────────────────────────────────────────────────────

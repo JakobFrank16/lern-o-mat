@@ -285,6 +285,12 @@ impl Inhalt {
         g.brauchbar().then_some(g)
     }
 
+    /// Zu welchem Erklärschritt ein Text gehört. None, wenn höchstens ein Wort übereinstimmt. Bei Gleichstand der spätere.
+    pub fn schritt_zu(&self, text: &str) -> Option<u32> {
+        let w = anfaenge(text);
+        self.erklaerschritte.iter().enumerate().map(|(i, s)| (anfaenge(s).intersection(&w).count(), i as u32)).filter(|x| x.0 >= 2).max().map(|x| x.1)
+    }
+
     /// Welcher Erklärschritt eine Frage beantwortet, in der Reihenfolge der Fragen. Der Lernpfad fragt damit nur ab, was schon erklärt ist.
     pub fn schritt_je_frage(&self) -> Vec<u32> {
         let n = self.erklaerschritte.len().max(1);

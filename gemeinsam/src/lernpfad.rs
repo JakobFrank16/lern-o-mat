@@ -1,6 +1,6 @@
 //! Lernpfad: teilt den Stoff in Lerneinheiten und legt sie auf die Tage bis zur Prüfung. Rechnet ohne KI.
 //!
-//! Jede Einheit besteht aus Stationen: lesen, Karten, Quiz, dazwischen Wiederholungen. Der Plan steht fest, bis sich
+//! Jede Einheit ist ein Durchgang aus Erklärungen, Aufgaben und den eigenen Fehlern, siehe `durchgang`. Der Plan steht fest, bis sich
 //! Stoff oder Anzahl ändern. Begonnene und geschaffte Einheiten bleiben dabei, wie sie sind, nur der Rest wird neu verteilt.
 //! Die Tage dazu werden jedes Mal neu berechnet. Verpasstes rückt dadurch von selbst nach.
 use chrono::{Days, NaiveDate};
@@ -51,14 +51,6 @@ impl Kartenstand {
         Self { fach, zuletzt: Some(heute) }
     }
 
-    /// Selbst eingeschätzt: 1 nochmal, 2 schwer (bleibt stehen), 3 gut, 4 einfach (rückt zwei vor).
-    pub fn nach_bewertung(self, bewertung: u8, heute: NaiveDate) -> Self {
-        let mut neu = self.nach_antwort(bewertung > 1, heute);
-        if bewertung == 2 { neu.fach = self.fach.max(1); }
-        if bewertung == 4 && neu.fach > self.fach { neu.fach = (neu.fach + 1).min(HOECHSTES_FACH); }
-        neu
-    }
-
     pub fn faellig(self, heute: NaiveDate) -> bool {
         let pause = [1, 1, 2, 4, 7][self.fach.min(HOECHSTES_FACH) as usize];
         self.zuletzt.is_none_or(|z| z + Days::new(pause) <= heute)
@@ -70,6 +62,9 @@ pub struct Stand {
     pub gelesen: BTreeSet<SchrittRef>,
     pub karten: BTreeMap<FrageRef, Kartenstand>,
 }
+
+/// Höchste Stufe, die zur Zielnote gehört.
+pub fn stufe_zum_ziel(ziel: u8) -> u8 { anspruch(ziel).0 }
 
 /// Höchste Stufe, die zur Zielnote gehört, nötiges Kartenfach und Wiederholungen je Tag.
 fn anspruch(ziel: u8) -> (u8, u8, usize) {
@@ -114,23 +109,22 @@ pub struct Einheit { pub nr: u32, pub schritte: Vec<SchrittRef> }
 pub enum StationsArt {
     /// Was heute zu wiederholen ist. Geht vor allem Neuen, zählt nicht zu den festen Stationen.
     Heute,
-    Wiederholen,
-    Lesen,
-    Karten,
-    Quiz,
+    /// Der Durchgang einer Einheit: erklären, üben, Fehler verbessern.
+    Lernen,
+    /// Fragen quer durch alles, was vorher dran war.
     Pruefen,
     /// Die Probearbeit.
     Aufgaben,
 }
 
 impl StationsArt {
-    pub const ALLE: [Self; 7] = [Self::Heute, Self::Wiederholen, Self::Lesen, Self::Karten, Self::Quiz, Self::Pruefen, Self::Aufgaben];
+    pub const ALLE: [Self; 4] = [Self::Heute, Self::Lernen, Self::Pruefen, Self::Aufgaben];
     pub fn kuerzel(self) -> &'static str {
-        match self { Self::Heute => "heute", Self::Wiederholen => "wiederholen", Self::Lesen => "lesen", Self::Karten => "karten", Self::Quiz => "quiz", Self::Pruefen => "pruefen", Self::Aufgaben => "aufgaben" }
+        match self { Self::Heute => "heute", Self::Lernen => "lernen", Self::Pruefen => "pruefen", Self::Aufgaben => "aufgaben" }
     }
     pub fn aus(s: &str) -> Option<Self> { Self::ALLE.into_iter().find(|x| x.kuerzel() == s) }
-    /// Hier gibt es Sterne nach dem ersten Versuch, und zwei Drittel müssen stimmen.
-    pub fn mit_sternen(self) -> bool { matches!(self, Self::Quiz | Self::Pruefen) }
+    /// Hier gibt es Sterne nach dem ersten Versuch.
+    pub fn mit_sternen(self) -> bool { matches!(self, Self::Lernen | Self::Pruefen) }
 }
 
 /// Teilt eine Liste in gleich große, aufeinanderfolgende Stücke. Gibt es mehr Stücke als Einträge, bleiben die letzten leer.
@@ -174,44 +168,33 @@ pub fn plane(alle: &[SchrittRef], alt: &[Einheit], begonnen: &BTreeSet<u32>, gel
     plan
 }
 
-/// Die festen Stationen einer Einheit. `stelle`: der wievielte Platz im Plan, ab 0. `frueher`: Es gibt schon Fragen zum Wiederholen.
-pub fn stationen(e: &Einheit, stelle: usize, fragen: bool, frueher: bool) -> Vec<StationsArt> {
-    use StationsArt::*;
-    if e.schritte.is_empty() { return if frueher { vec![Wiederholen, Pruefen] } else { vec![] }; }
-    let mut l = vec![];
-    // Jede zweite Einheit ab der dritten beginnt mit einem Blick zurück.
-    if frueher && stelle >= 2 && stelle.is_multiple_of(2) { l.push(Wiederholen); }
-    l.push(Lesen);
-    if fragen { l.extend([Karten, Quiz]); }
-    l
+/// Die feste Station einer Einheit: Neues lernen oder, ohne eigene Schritte, alles davor wiederholen. `frueher`: Es gibt schon Fragen dafür.
+pub fn station(e: &Einheit, frueher: bool) -> Option<StationsArt> {
+    if e.schritte.is_empty() { frueher.then_some(StationsArt::Pruefen) } else { Some(StationsArt::Lernen) }
 }
 
-pub const KARTEN_JE_STATION: usize = 12;
-pub const FRAGEN_JE_QUIZ: usize = 10;
-/// So viele alte Fragen kommen in jedem Quiz dazu.
+/// So viele Aufgaben hat ein Durchgang, bei sehr vielen Schritten mehr.
+pub const UEBUNGEN: usize = 12;
+/// So viele alte Fragen kommen in jedem Durchgang dazu.
 pub const AUFFRISCHEN: usize = 3;
-pub const FRAGEN_ZUM_WIEDERHOLEN: usize = 8;
 pub const FRAGEN_ZUM_PRUEFEN: usize = 12;
 
-/// Fragen für eine Station: reihum aus jedem Schritt, damit nichts fehlt. Bei sehr vielen Schritten aus jedem eine, höchstens 20.
-pub fn reihum(je_schritt: &[&[FrageRef]], hoechstens: usize) -> Vec<FrageRef> {
+/// Aufgaben für einen Durchgang: reihum aus jedem Schritt, damit nichts fehlt. Bei sehr vielen Schritten aus jedem eine, höchstens 20.
+pub fn reihum<T: Clone>(je_schritt: &[&[T]], hoechstens: usize) -> Vec<T> {
     let mit = je_schritt.iter().filter(|f| !f.is_empty()).count();
     let laengste = je_schritt.iter().map(|f| f.len()).max().unwrap_or(0);
-    (0..laengste).flat_map(|i| je_schritt.iter().filter_map(move |f| f.get(i).copied())).take(hoechstens.max(mit).min(20)).collect()
+    (0..laengste).flat_map(|i| je_schritt.iter().filter_map(move |f| f.get(i).cloned())).take(hoechstens.max(mit).min(20)).collect()
 }
 
 /// Geschätzte Dauer einer Station in Minuten.
-pub fn minuten(art: StationsArt, lesen: u32, fragen: usize) -> u32 {
-    let f = fragen as u32;
-    match art { StationsArt::Lesen => lesen.max(1), StationsArt::Karten => (f * 2).div_ceil(5).max(1), StationsArt::Aufgaben => 45, _ => (f * 3).div_ceil(5).max(1) }
+pub fn minuten(art: StationsArt, lesen: u32, aufgaben: usize) -> u32 {
+    if art == StationsArt::Aufgaben { 45 } else { (lesen + (aufgaben as u32 * 3).div_ceil(5)).max(1) }
 }
 
-/// Lernzeit für diese Schritte: lesen, Karten und Quiz.
+/// Lernzeit für diese Schritte: erklären und üben.
 pub fn lernzeit(s: &[&Schritt]) -> u32 {
     let je: Vec<&[FrageRef]> = s.iter().map(|s| &s.fragen[..]).collect();
-    let (k, q) = (reihum(&je, KARTEN_JE_STATION).len(), reihum(&je, FRAGEN_JE_QUIZ).len());
-    let lesen = minuten(StationsArt::Lesen, s.iter().map(|s| s.lesen).sum(), 0);
-    lesen + if k == 0 { 0 } else { minuten(StationsArt::Karten, 0, k) + minuten(StationsArt::Quiz, 0, q) }
+    minuten(StationsArt::Lernen, s.iter().map(|s| s.lesen).sum(), reihum(&je, UEBUNGEN).len())
 }
 
 /// Tage zum Lernen. Die letzten vor der Prüfung gehören dem Wiederholen, wenn genug Zeit bleibt. Am Tag selbst bleibt nur heute.
@@ -258,7 +241,7 @@ pub fn faellige(stoff: &[Stoff], stand: &Stand, ziel: u8, heute: NaiveDate, prue
     wieder.into_iter().take(menge).map(|x| x.1).collect()
 }
 
-/// Station geschafft? Zwei Drittel beim ersten Versuch richtig; alles andere muss danach noch richtig beantwortet sein.
+/// Zwei Drittel beim ersten Versuch richtig: Das reicht, auch ohne die Fehler zu verbessern.
 pub fn verstanden(richtig: u32, gesamt: u32) -> bool { richtig * 3 >= gesamt * 2 }
 
 /// Sterne für eine Station nach dem ersten Versuch; 0 heißt: noch nicht geschafft.
@@ -402,15 +385,13 @@ mod tests {
     }
 
     #[test]
-    fn stationen_einer_einheit() {
-        use StationsArt::*;
+    fn jede_einheit_hat_eine_station() {
         let e = Einheit { nr: 1, schritte: refs()[..2].to_vec() };
-        assert_eq!(stationen(&e, 0, true, false), [Lesen, Karten, Quiz]);
-        assert_eq!(stationen(&e, 1, true, true), [Lesen, Karten, Quiz]);
-        assert_eq!(stationen(&e, 2, true, true), [Wiederholen, Lesen, Karten, Quiz]);
-        assert_eq!(stationen(&e, 0, false, false), [Lesen], "ohne Fragen nur lesen");
-        assert_eq!(stationen(&Einheit { nr: 2, schritte: vec![] }, 3, false, true), [Wiederholen, Pruefen]);
+        assert_eq!((station(&e, false), station(&e, true)), (Some(StationsArt::Lernen), Some(StationsArt::Lernen)));
+        let leer = Einheit { nr: 2, schritte: vec![] };
+        assert_eq!((station(&leer, true), station(&leer, false)), (Some(StationsArt::Pruefen), None));
         for a in StationsArt::ALLE { assert_eq!(StationsArt::aus(a.kuerzel()), Some(a)); }
+        assert_eq!(StationsArt::aus("karten"), None, "gab es früher");
     }
 
     #[test]
@@ -451,14 +432,6 @@ mod tests {
     fn meilensteine_passen_zur_laenge() {
         let ab = |n| meilensteine(n).iter().map(|m| m.0).collect::<Vec<_>>();
         assert_eq!((ab(1), ab(3), ab(7)), (vec![1], vec![1, 3], vec![1, 4, 7]));
-    }
-
-    #[test]
-    fn selbst_bewerten() {
-        let k = |fach| Kartenstand { fach, zuletzt: Some(tag(1)) };
-        assert_eq!([1, 2, 3, 4].map(|b| k(2).nach_bewertung(b, tag(3)).fach), [0, 2, 3, 4]);
-        assert_eq!([1, 2, 3, 4].map(|b| k(0).nach_bewertung(b, tag(3)).fach), [0, 1, 1, 2]);
-        assert_eq!(k(2).nach_bewertung(4, tag(1)).fach, 2, "am selben Tag nur einmal");
     }
 
     #[test]

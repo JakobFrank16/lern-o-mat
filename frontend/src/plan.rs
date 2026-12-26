@@ -186,7 +186,7 @@ pub fn Neu(zettel: i64) -> impl IntoView {
 fn Begruessung() -> impl IntoView {
     let pose = RwSignal::new("winkt");
     view! { <div class="begruessung schritt">
-        <div class="schweben" aria-hidden="true">{["Quiz", "Karten", "Lernzettel"].into_iter().enumerate().map(|(i, t)| view! { <span class=format!("zettelchen z{i} {}", farbe(i))><b>{t}</b><i></i><i></i><i></i></span> }).collect_view()}</div>
+        <div class="schweben" aria-hidden="true">{["Quiz", "Üben", "Lernzettel"].into_iter().enumerate().map(|(i, t)| view! { <span class=format!("zettelchen z{i} {}", farbe(i))><b>{t}</b><i></i><i></i><i></i></span> }).collect_view()}</div>
         <button type="button" class="figur-knopf" aria-label="Lomi begrüßen" on:click=move |_| { tick(); pose.set("jubelt"); set_timeout(move || { let _ = pose.try_set("winkt"); }, std::time::Duration::from_millis(1600)); }><Figur pose/></button>
         <div class="sprechblase oben-spitze"><h1>"Hi, ich bin Lomi!"</h1><p>"Lass uns deinen persönlichen Lernplan erstellen. Ich begleite dich Schritt für Schritt."</p></div>
     </div> }

@@ -72,7 +72,7 @@ fn fuelle(m: &Mitte, neu: &Db, nutzer: i64) -> R<()> {
 /// Künstliche Beispiele, damit Chat und Fortschritt nicht leer sind.
 fn beispiele(m: &Mitte, neu: &Db, sichtbar: &[ZettelKurz]) -> R<()> {
     let c = neu.neu("INSERT INTO chats (nutzer, titel, am, oben) VALUES (?, 'Beispiel: Wie lerne ich am besten?', ?, 1)", [TESTPERSON, jetzt()])?;
-    for (von_ki, text) in [(false, "Wie lerne ich am besten für eine Arbeit?"), (true, "Das ist ein **Beispiel** aus der Vorschau, kein echtes Gespräch.\n\n# So klappt es\n- Fang früh an, jeden Tag ein bisschen.\n- Frag dich selbst ab, zum Beispiel mit den Karten.\n- Schreib am Ende eine Probearbeit.")] {
+    for (von_ki, text) in [(false, "Wie lerne ich am besten für eine Arbeit?"), (true, "Das ist ein **Beispiel** aus der Vorschau, kein echtes Gespräch.\n\n# So klappt es\n- Fang früh an, jeden Tag ein bisschen.\n- Frag dich selbst ab, zum Beispiel im Lernpfad.\n- Schreib am Ende eine Probearbeit.")] {
         neu.tu("INSERT INTO nachrichten (chat, von_ki, text, am) VALUES (?, ?, ?, ?)", params![c, von_ki, text, jetzt()])?;
     }
     if let Some(z) = sichtbar.iter().find(|z| z.quiz && z.fragen > 0) {

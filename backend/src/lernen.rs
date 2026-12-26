@@ -73,7 +73,7 @@ pub fn von_vorn(c: &rusqlite::Connection, nutzer: i64, zettel: i64) -> rusqlite:
     c.execute(&format!("DELETE FROM pfade WHERE id IN ({pfade})"), wer)?;
     // In Pfaden über mehrere Lernzettel zählt nur dieser Teil neu, und der Plan entsteht neu. Gelerntes aus anderen Zetteln steht in `gelesen`.
     let andere = format!("SELECT p.id FROM pfade p WHERE p.nutzer = ?1 AND EXISTS (SELECT 1 FROM json_each(p.zettel) WHERE value IN {KAPITEL})");
-    for tabelle in ["etappen", "stationen"] { c.execute(&format!("DELETE FROM {tabelle} WHERE pfad IN ({andere})"), wer)?; }
+    for tabelle in ["etappen", "stationen", "durchgaenge"] { c.execute(&format!("DELETE FROM {tabelle} WHERE pfad IN ({andere})"), wer)?; }
     c.execute(&format!("UPDATE pfade SET plan = '[]' WHERE id IN ({andere})"), wer)?;
     c.execute(&format!("DELETE FROM gelesen WHERE pfad IN ({andere}) AND zettel IN {KAPITEL}"), wer)?;
     c.execute(&format!("DELETE FROM karten WHERE nutzer = ?1 AND zettel IN {KAPITEL}"), wer)?;

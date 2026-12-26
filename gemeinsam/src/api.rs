@@ -70,7 +70,7 @@ pub struct Gruppe { pub id: i64, pub name: String, pub nutzer: Vec<i64> }
 pub enum Teil {
     /// Lernzettel lesen.
     Lesen,
-    /// Quiz und Karteikarten.
+    /// Quiz und Lernpfad.
     Quiz,
     /// Eine bestimmte Probearbeit.
     Probe,
@@ -424,9 +424,6 @@ pub struct Zettel {
 pub struct Antwort {
     pub frage: FrageRef,
     pub richtig: bool,
-    /// Karteikarten: 1 nochmal, 2 schwer, 3 gut, 4 einfach. Geht vor `richtig`.
-    #[serde(default)]
-    pub bewertung: Option<u8>,
 }
 
 /// Von Hand geänderter Inhalt eines Kapitels. Fragen behalten ihre Nummer; neue haben `u32::MAX`.
@@ -713,6 +710,13 @@ pub struct Station {
     /// Dazu ein paar Fragen aus früheren Einheiten.
     pub auffrischen: Vec<FrageRef>,
     pub minuten: u32,
+    /// Zahl der Aufgaben.
+    pub aufgaben: u32,
+    /// Angefangen, aber noch nicht zu Ende: so viele Stücke von `teile` sitzen schon.
+    pub erledigt: u32,
+    pub teile: u32,
+    /// Schritte, die im angefangenen Durchgang schon dran waren.
+    pub gelernt: Vec<SchrittRef>,
     /// 0 bis 3, der beste Versuch zählt.
     pub sterne: u8,
     pub stand: StationsStand,
@@ -752,9 +756,17 @@ pub struct Pfad {
     pub rat: Vec<Rat>,
 }
 
-/// Ergebnis einer Station: beim ersten Versuch richtig.
+/// Eine Station in einem Pfad.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct StationsErgebnis { pub einheit: u32, pub art: StationsArt, pub richtig: u32, pub gesamt: u32 }
+pub struct StationsOrt { pub einheit: u32, pub art: StationsArt }
+
+/// Antwort auf ein Stück eines Durchgangs, und wie lange es gedauert hat.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StueckAntwort { pub einheit: u32, pub art: StationsArt, pub stelle: usize, pub antwort: String, pub sekunden: u32 }
+
+/// Belohnung nach einem Durchgang. `sterne` 0 heißt: Die Fehler sind noch offen. `punkte`: auf Anhieb richtig in Prozent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Abschluss { pub sterne: u8, pub xp: u32, pub punkte: u8, pub sekunden: u32, pub fehler: u32 }
 
 // ── Chat ──────────────────────────────────────────────────────────────────
 
