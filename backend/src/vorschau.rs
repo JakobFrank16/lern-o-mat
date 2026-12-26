@@ -172,7 +172,6 @@ fn bediene(m: &Mitte) -> R<()> {
         m.db.tu("UPDATE bearbeitungen SET feedback = ?, punkte = ? WHERE id = ?", params![als_json(&feedback), als_json(&feedback.iter().map(|f| f.punkte).collect::<Vec<_>>()), id])?;
         m.db.tu("UPDATE auftraege SET status = 'fertig' WHERE id = ?", [auftrag])?;
     }
-    m.db.tu("UPDATE auftraege SET status = 'fertig', ergebnis = '[\"Beispielthema\"]' WHERE art = 'themen' AND status = 'wartet'", [])?;
     m.db.tu("UPDATE abschriften SET text = '{\"0\":\"Beispiel: So steht dein abgelesener Text hier.\"}' WHERE text IS NULL AND fehler IS NULL", [])?;
     Ok(())
 }

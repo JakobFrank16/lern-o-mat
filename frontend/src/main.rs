@@ -98,7 +98,7 @@ fn App() -> impl IntoView {
             ("probe", _) => view! { <probe::Seite id/> }.into_any(),
             ("chat", _) if id > 0 => view! { <chat::Seite id/> }.into_any(),
             ("chat", _) => view! { <chat::Liste/> }.into_any(),
-            ("neuer-pfad", _) => view! { <plan::Neu/> }.into_any(),
+            ("neuer-pfad", _) => view! { <plan::Neu zettel=(id > 0).then_some(id)/> }.into_any(),
             ("pfad", _) => view! { <pfad::Seite id/> }.into_any(),
             ("neu", true) => view! { <erstellen::Neu von=id/> }.into_any(),
             ("anfragen", true) => view! { <admin::Seite bereich="wuensche".to_string()/> }.into_any(),

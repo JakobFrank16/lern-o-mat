@@ -1,5 +1,5 @@
 //! Der Weg durch einen Lernpfad: Stationen, ihre Einzelheiten, das Lernen darin und die Belohnung danach.
-use crate::{abfrage::{Abfrage, Karten, Konfetti, finde}, figur::{Figur, Spricht}, glas::{Lesewerkzeug, Symbol, tick}, konto::Sicher, netz::*, plan::{DunklerRand, Kalender, farbe, minuten_text}, zettel::{note_schild, schritt}};
+use crate::{abfrage::{Abfrage, Karten, Konfetti, finde}, figur::{Figur, Spricht}, glas::{Lesewerkzeug, Symbol, tick}, konto::Sicher, netz::*, plan::{Kalender, farbe, minuten_text}, zettel::{note_schild, schritt}};
 use chrono::NaiveDate;
 use gemeinsam::lernpfad::{FrageRef, SchrittRef, StationsArt};
 use gemeinsam::*;
@@ -110,13 +110,13 @@ pub fn Seite(id: i64) -> impl IntoView {
     move || if !da.get() { g.zeige(|_| ()).into_any() } else {
         let p = move || g.wert.get_untracked().and_then(Result::ok);
         match l.ansicht.get() {
-            Ansicht::Weg => view! { <DunklerRand/><Weg l auf/><Blatt l auf/> }.into_any(),
+            Ansicht::Weg => view! { <Weg l auf/><Blatt l auf/> }.into_any(),
             Ansicht::Lernen(o) => match p().and_then(|p| suche(&p, o)) {
                 Some((i, e, s)) => view! { <Station_ l stelle=i e s/> }.into_any(),
                 None => view! { <div class="zettel"><p>"Diese Station gibt es nicht mehr."</p><button on:click=move |_| l.zum_weg()>"Zum Lernpfad"</button></div> }.into_any(),
             },
-            Ansicht::NochNicht(o) => view! { <DunklerRand/><NochNicht l wo=o/> }.into_any(),
-            Ansicht::Geschafft { wo, sterne, vorher, einheit, meilenstein } => view! { <DunklerRand/><Geschafft l wo sterne vorher einheit meilenstein/> }.into_any(),
+            Ansicht::NochNicht(o) => view! { <NochNicht l wo=o/> }.into_any(),
+            Ansicht::Geschafft { wo, sterne, vorher, einheit, meilenstein } => view! { <Geschafft l wo sterne vorher einheit meilenstein/> }.into_any(),
         }
     }
 }
@@ -261,7 +261,7 @@ fn Weg(l: Lauf, auf: RwSignal<Option<Ort>>) -> impl IntoView {
     move || {
         let Some(Ok(p)) = l.g.wert.get() else { return ().into_any() };
         let k = p.kurz.clone();
-        if p.einheiten.is_empty() { return view! { <div class="lernraum pfadseite"><div class="schritt"><Spricht pose="ruht"><h1>{k.titel.clone()}</h1><p>"Die Lernzettel zu diesem Lernpfad sind gerade nicht freigegeben. Dein Lernstand bleibt gespeichert."</p></Spricht><Loeschen l auto=k.auto.is_some()/></div></div> }.into_any(); }
+        if p.einheiten.is_empty() { return view! { <div class="lernraum pfadseite"><div class="schritt"><Spricht pose="ruht"><h1>{k.titel.clone()}</h1><p>"Die Lernzettel zu diesem Lernpfad sind gerade nicht freigegeben. Dein Lernstand bleibt gespeichert."</p></Spricht><Loeschen l/></div></div> }.into_any(); }
         let jetzt = dran(&p);
         let ziel = match &jetzt { Some((_, _, s)) if k.heute_offen > 0 || s.art == StationsArt::Heute => format!("Als Nächstes: {}", art(s.art).name), Some((_, e, _)) if e.nr != 0 => format!("Für heute fertig ✓ Weiter geht es {}", e.tag.map_or("morgen".into(), |t| tag_name(if t > heute() { t } else { heute() }).to_lowercase())), Some((_, _, s)) => format!("Als Nächstes: {}", art(s.art).name), None => "Alles geschafft!".into() };
 
@@ -453,12 +453,12 @@ fn Plan(l: Lauf, p: Pfad) -> impl IntoView {
         </details>
         <details class="zettel plan-karte"><summary><Symbol name="lernen"/>"Zum Nachschlagen"</summary>
             {p.zettel.into_iter().map(|z| view! { <a class="zeile" href=format!("#/zettel/{}", z.id)><span>{z.titel}</span></a> }).collect_view()}
-            <Loeschen l auto=k.auto.is_some()/>
+            <Loeschen l/>
         </details>
     }
 }
 
 #[component]
-fn Loeschen(l: Lauf, auto: bool) -> impl IntoView {
-    view! { <Sicher text=if auto { "Lernpfad und Kartenstand löschen" } else { "Lernpfad löschen" } frage="Wirklich löschen? Dein Lernstand geht verloren." klasse="alt weg" tu=move |()| spawn_local(async move { match sende::<()>("DELETE", &format!("/api/pfade/{}", l.id), &()).await { Ok(()) => gehe("/lernen"), Err(e) => l.fehler.set(e) } })/> }
+fn Loeschen(l: Lauf) -> impl IntoView {
+    view! { <Sicher text="Lernpfad löschen" frage="Wirklich löschen? Dein Fortschritt darin geht verloren." klasse="alt weg" tu=move |()| spawn_local(async move { match sende::<()>("DELETE", &format!("/api/pfade/{}", l.id), &()).await { Ok(()) => gehe("/lernen"), Err(e) => l.fehler.set(e) } })/> }
 }

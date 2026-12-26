@@ -314,28 +314,6 @@ pub fn meint(wunsch: &str, thema: &str) -> bool {
     alle(&w, &t) || alle(&t, &w)
 }
 
-/// Kommt das Thema in einem Text vor? Mindestens drei Viertel seiner Stichworte müssen dort stehen.
-pub fn kommt_vor(thema: &str, worte: &BTreeSet<String>) -> bool {
-    let t = stichworte(thema);
-    let da = t.iter().filter(|x| worte.contains(*x) || worte.iter().any(|y| verwandt(x, y))).count();
-    !t.is_empty() && da * 4 >= t.len() * 3
-}
-
-/// Zeilen, die wie Überschriften aussehen: kurz, ohne Satzzeichen am Ende. Als Vorschläge für Themen.
-pub fn ueberschriften(text: &str, hoechstens: usize) -> Vec<String> {
-    let mut aus = Vec::<String>::new();
-    for z in text.lines() {
-        let z = z.trim_start_matches(|c: char| !c.is_alphabetic()).trim_end_matches([':', ' ', '\t', '#', '*']).trim();
-        let worte = z.split_whitespace().count();
-        let laenge = z.chars().count();
-        if !(4..=60).contains(&laenge) || worte > 6 || z.ends_with(['.', ',', ';', '?', '!']) || !z.starts_with(char::is_uppercase) || stichworte(z).is_empty() { continue; }
-        if aus.iter().any(|a| a.eq_ignore_ascii_case(z)) { continue; }
-        aus.push(z.into());
-        if aus.len() == hoechstens { break; }
-    }
-    aus
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,10 +445,6 @@ mod tests {
         assert!(!meint("Lineare Funktionen", "Quadratische Funktionen"));
         assert!(!meint("Zellatmung", "Zellteilung"));
         assert!(!meint("die", "Die Zelle") && !meint("", "Zelle"));
-        let text = "Themen der Arbeit:\n1. Quadratische Funktionen\n- Scheitelpunktform\nWir haben gelernt, dass man das so macht.\n\n1. Quadratische Funktionen";
-        let worte: BTreeSet<_> = stichworte(text).into_iter().collect();
-        assert!(kommt_vor("Quadratische Funktionen", &worte) && !kommt_vor("Zellteilung und Zellzyklus", &worte));
-        assert_eq!(ueberschriften(text, 5), ["Themen der Arbeit", "Quadratische Funktionen", "Scheitelpunktform"]);
     }
 
     #[test]

@@ -1,12 +1,11 @@
 //! Einen Lernpfad planen: Schritt für Schritt, je Ansicht eine Frage. Am Ende entsteht der Pfad auf dem Server.
-use crate::{Wer, bild, erstellen::FAECHER, figur::{Figur, Spricht}, glas::{Symbol, tick}, konto::SchulFelder, netz::*};
+use crate::{Wer, erstellen::FAECHER, figur::{Figur, Spricht}, glas::{Symbol, tick}, konto::SchulFelder, netz::*};
 use chrono::{Datelike, Days, Months, NaiveDate};
-use gemeinsam::anfragen::{MATERIAL_ZAHL, NeueAnfrage};
+use gemeinsam::anfragen::NeueAnfrage;
 use gemeinsam::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use std::collections::BTreeSet;
-use wasm_bindgen::{JsCast, JsValue};
 
 /// Zeichen für die Kachel eines Fachs: bei Sprachen ein Wort, sonst ein Symbol.
 fn fach_zeichen(f: &str) -> (&'static str, &'static str) {
@@ -59,12 +58,6 @@ pub fn Kalender(#[prop(into)] tag: Signal<Option<NaiveDate>>, #[prop(into)] waeh
 #[derive(Clone, Copy, PartialEq)]
 enum Pruefung { Am(NaiveDate), Keine }
 
-/// Eine ausgewählte Datei und was daraus wurde.
-#[derive(Clone)]
-struct Datei { nr: usize, name: String, art: &'static str, stand: RwSignal<DateiStand> }
-#[derive(Clone, PartialEq)]
-enum DateiStand { Liest, Fertig(String), Fehler(String) }
-
 #[derive(Clone, Copy)]
 struct Angaben {
     faecher: RwSignal<Vec<String>>,
@@ -74,13 +67,8 @@ struct Angaben {
     kapitel: RwSignal<Vec<i64>>,
     /// Eigene Themen ohne Lernzettel: Thema und Fach.
     wuensche: RwSignal<Vec<(String, String)>>,
-    /// In Dateien Gefundenes, zu dem es keinen Lernzettel gibt.
-    gefunden: RwSignal<Vec<String>>,
-    dateien: RwSignal<Vec<Datei>>,
-    roh: StoredValue<Vec<web_sys::File>, LocalStorage>,
-    /// Für fehlende Themen einen Lernzettel anfragen (Admin: erstellen lassen), auf Wunsch mit den Dateien.
+    /// Für fehlende Themen einen Lernzettel anfragen (Admin: erstellen lassen).
     anfragen: RwSignal<bool>,
-    mitschicken: RwSignal<bool>,
     klasse: RwSignal<String>,
     schule: SchulFelder,
     anzahl: RwSignal<Option<u32>>,
@@ -92,27 +80,24 @@ struct Angaben {
 impl Angaben {
     fn neu() -> Self {
         Self {
-            faecher: RwSignal::new(vec![]), pruefung: RwSignal::new(None), themen: RwSignal::new(vec![]), kapitel: RwSignal::new(vec![]), wuensche: RwSignal::new(vec![]), gefunden: RwSignal::new(vec![]), dateien: RwSignal::new(vec![]),
-            roh: StoredValue::new_local(vec![]), anfragen: RwSignal::new(true), mitschicken: RwSignal::new(false), klasse: RwSignal::new(gemerkt("klasse").unwrap_or_else(|| "10".into())), schule: SchulFelder::gemerkt(),
+            faecher: RwSignal::new(vec![]), pruefung: RwSignal::new(None), themen: RwSignal::new(vec![]), kapitel: RwSignal::new(vec![]), wuensche: RwSignal::new(vec![]),
+            anfragen: RwSignal::new(true), klasse: RwSignal::new(gemerkt("klasse").unwrap_or_else(|| "10".into())), schule: SchulFelder::gemerkt(),
             anzahl: RwSignal::new(None), minuten: RwSignal::new(gemerkt("lernzeit").and_then(|m| m.parse().ok()).unwrap_or(20)), ziel: RwSignal::new(2), titel: RwSignal::new(String::new()),
         }
     }
     fn datum(self) -> Option<NaiveDate> { match self.pruefung.get() { Some(Pruefung::Am(d)) => Some(d), _ => None } }
-    /// Ein Thema dazunehmen: Gibt es dazu ein Kapitel, wird es ausgewählt. Liefert die Nummern.
-    fn treffer(self, text: &str) -> Vec<i64> {
-        let ids: Vec<i64> = self.themen.with_untracked(|t| t.iter().filter(|t| lernpfad::meint(text, &t.thema)).map(|t| t.id).collect());
-        self.nimm(&ids);
-        ids
-    }
     fn nimm(self, ids: &[i64]) {
         self.kapitel.update(|k| for i in ids { if !k.contains(i) { k.push(*i) } });
         // Das Fach dazu gilt dann auch als gewählt.
         let faecher: Vec<String> = self.themen.with_untracked(|t| t.iter().filter(|t| ids.contains(&t.id)).map(|t| t.fach.clone()).collect());
         self.faecher.update(|f| for x in faecher { if !f.contains(&x) { f.push(x) } });
     }
+    /// Ein eingetipptes Thema: Gibt es dazu ein Kapitel, wird es ausgewählt, sonst bleibt es als Wunsch.
     fn wunsch(self, text: &str, fach: String) {
         let text: String = text.trim().chars().take(120).collect();
-        if text.is_empty() || !self.treffer(&text).is_empty() { return; }
+        if text.is_empty() { return; }
+        let ids: Vec<i64> = self.themen.with_untracked(|t| t.iter().filter(|t| lernpfad::meint(&text, &t.thema)).map(|t| t.id).collect());
+        if !ids.is_empty() { return self.nimm(&ids); }
         self.wuensche.update(|w| if w.len() < 20 && !w.iter().any(|x| x.0.eq_ignore_ascii_case(&text)) { w.push((text, fach)) });
     }
     fn name(self) -> String {
@@ -133,26 +118,19 @@ impl Angaben {
 
 const SCHRITTE: usize = 4;
 
-/// Während der Assistent oder der Weg zu sehen ist, passt die Leiste des Handys zum dunklen Hintergrund.
+/// `zettel`: Zu diesem Lernzettel wird geplant, seine Themen sind schon ausgewählt.
 #[component]
-pub fn DunklerRand() -> impl IntoView {
-    if document().document_element().and_then(|h| h.get_attribute("data-modus")).as_deref() != Some("hell") {
-        let l = document().get_elements_by_name("theme-color");
-        let l: Vec<web_sys::Element> = (0..l.length()).filter_map(|i| l.item(i)?.dyn_into().ok()).collect();
-        let alt = StoredValue::new_local(l.iter().map(|m| (m.clone(), m.get_attribute("content").unwrap_or_default())).collect::<Vec<_>>());
-        for m in &l { let _ = m.set_attribute("content", "#080b16"); }
-        on_cleanup(move || alt.with_value(|a| for (m, c) in a { let _ = m.set_attribute("content", c); }));
-    }
-}
-
-#[component]
-pub fn Neu() -> impl IntoView {
+pub fn Neu(zettel: Option<i64>) -> impl IntoView {
     let admin = expect_context::<Wer>().0.with_untracked(|w| w.as_ref().is_some_and(|i| i.admin));
     let a = Angaben::neu();
     let (schritt, startet) = (RwSignal::new(0usize), RwSignal::new(false));
     let ziel = StoredValue::new(None::<String>);
     let geladen = lade::<Vec<PfadThema>>("/api/pfade/themen");
-    Effect::new(move |_| if let Some(Ok(t)) = geladen.wert.get() { a.themen.set(t); });
+    Effect::new(move |_| if let Some(Ok(t)) = geladen.wert.get() {
+        let ids: Vec<i64> = t.iter().filter(|t| Some(t.zettel) == zettel).map(|t| t.id).collect();
+        a.themen.set(t);
+        a.nimm(&ids);
+    });
     bei_zurueck(move |n| match ziel.get_value() {
         // Der Assistent ist fertig: Sein Platz im Verlauf wird zum Lernpfad.
         // Erst nach diesem Ereignis, sonst verschwindet die Seite, während sie noch antwortet.
@@ -179,7 +157,7 @@ pub fn Neu() -> impl IntoView {
         3 => a.kapitel.with(|k| !k.is_empty()) || a.wuensche.with(|w| !w.is_empty()),
         _ => true,
     });
-    view! { <DunklerRand/><div class="lernraum assistent">
+    view! { <div class="lernraum assistent">
         <Show when=move || startet.get() fallback=move || view! {
             <div class="assistent-kopf">
                 <button type="button" class="glas rund" aria-label="Zurück" on:click=move |_| zurueck_um(-1)><Symbol name="zurueck"/></button>
@@ -269,72 +247,6 @@ fn Termin(a: Angaben) -> impl IntoView {
 
 // ── Themen ────────────────────────────────────────────────────────────────
 
-/// Der Text einer Datei, auf dem Gerät gelesen. None: ein Bild oder ein eingescanntes PDF.
-async fn text_aus(f: &web_sys::File) -> Result<Option<String>, String> {
-    let schlecht = |_: JsValue| format!("„{}“ lässt sich nicht öffnen.", f.name());
-    let tu: js_sys::Function = js_sys::Reflect::get(&window(), &"lomText".into()).ok().and_then(|x| x.dyn_into().ok()).ok_or("Lade die Seite neu und versuche es noch einmal.")?;
-    let p: js_sys::Promise = tu.call1(&JsValue::NULL, f).map_err(schlecht)?.unchecked_into();
-    Ok(wasm_bindgen_futures::JsFuture::from(p).await.map_err(schlecht)?.as_string())
-}
-
-/// So viele Seiten eines Bilder-PDFs liest die KI, um Themen zu finden.
-const BILDSEITEN: u32 = 4;
-
-/// Lässt den eigenen KI-Rechner die Themen auf einem Foto suchen.
-async fn themen_vom_foto(b: &web_sys::Blob) -> E<Vec<String>> {
-    let id: i64 = sende_bild("/api/pfade/seite", b).await?;
-    let weg = format!("/api/pfade/seite/{id}");
-    let mut r = Err("Der KI-Rechner antwortet nicht. Tippe die Themen ein.".to_string());
-    for _ in 0..60 {
-        match hole::<Option<Vec<String>>>(&weg).await { Ok(None) => gloo_timers::future::TimeoutFuture::new(1500).await, Ok(Some(t)) => { r = Ok(t); break } Err(e) => { r = Err(e); break } }
-    }
-    let _ = sende::<()>("DELETE", &weg, &()).await;
-    r
-}
-
-async fn lies_datei(a: Angaben, f: &web_sys::File) -> E<String> {
-    let name = f.name().to_lowercase();
-    let mut passend = BTreeSet::new();
-    let funde: Vec<String> = match text_aus(f).await? {
-        Some(text) => {
-            let worte: BTreeSet<String> = lernpfad::stichworte(&text).into_iter().collect();
-            let faecher = a.faecher.get_untracked();
-            let ids: Vec<i64> = a.themen.with_untracked(|t| t.iter().filter(|t| faecher.contains(&t.fach) && lernpfad::kommt_vor(&t.thema, &worte)).map(|t| t.id).collect());
-            a.nimm(&ids);
-            passend.extend(ids);
-            lernpfad::ueberschriften(&text, 6)
-        }
-        None => {
-            if ![".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".gif", ".pdf"].iter().any(|e| name.ends_with(e)) && !f.type_().starts_with("image/") { return Err("Diese Datei kann ich nicht lesen. Nimm ein Foto, PDF, Word (docx) oder eine Textdatei.".into()); }
-            let mut alle = vec![];
-            for b in bild::seiten(f, BILDSEITEN).await? { alle.extend(themen_vom_foto(&b).await?); }
-            alle
-        }
-    };
-    let mut neu = 0;
-    for t in funde {
-        let t: String = t.trim().chars().take(120).collect();
-        if t.is_empty() { continue; }
-        let ids = a.treffer(&t);
-        if !ids.is_empty() { passend.extend(ids); continue; }
-        a.gefunden.update(|g| if g.len() < 12 && !g.iter().any(|x| x.eq_ignore_ascii_case(&t)) { g.push(t); neu += 1; });
-    }
-    Ok(match (passend.len(), neu) { (0, 0) => "Keine Themen gefunden. Wähle sie unten aus.".into(), (0, 1) => "1 mögliches Thema gefunden".into(), (0, n) => format!("{n} mögliche Themen gefunden"), (1, _) => "1 passendes Thema ausgewählt".into(), (d, _) => format!("{d} passende Themen ausgewählt") })
-}
-
-fn nimm_dateien(a: Angaben, neue: Vec<web_sys::File>) {
-    for f in neue {
-        if a.dateien.with_untracked(Vec::len) >= 10 { return; }
-        let name = f.name();
-        let klein = name.to_lowercase();
-        let art = if klein.ends_with(".pdf") { "PDF" } else if f.type_().starts_with("image/") { "Foto" } else { "Dokument" };
-        let stand = RwSignal::new(DateiStand::Liest);
-        a.dateien.update(|d| { let nr = d.last().map_or(0, |d| d.nr + 1); d.push(Datei { nr, name, art, stand }) });
-        a.roh.update_value(|r| r.push(f.clone()));
-        spawn_local(async move { let r = lies_datei(a, &f).await; let _ = stand.try_set(match r { Ok(t) => DateiStand::Fertig(t), Err(e) => DateiStand::Fehler(e) }); });
-    }
-}
-
 #[component]
 fn Themen(a: Angaben, admin: bool) -> impl IntoView {
     let (eigenes, offen, fach) = (RwSignal::new(String::new()), RwSignal::new(false), RwSignal::new(a.faecher.with_untracked(|f| f.first().cloned().unwrap_or_default())));
@@ -351,24 +263,7 @@ fn Themen(a: Angaben, admin: bool) -> impl IntoView {
     let je_fach = Memo::new(move |_| a.faecher.get().into_iter().map(|f| { let t: Vec<PfadThema> = a.themen.with(|t| t.iter().filter(|t| t.fach == f).cloned().collect()); (f, t) }).collect::<Vec<_>>());
     let mehrere = move || a.faecher.with(|f| f.len() > 1);
     view! { <div class="schritt">
-        <Spricht pose="denkt"><h1>"Welche Themen möchtest du lernen?"</h1><p>{move || match a.kapitel.with(Vec::len) + a.wuensche.with(Vec::len) { 0 => "Wähle aus oder zeig mir dein Material.".to_string(), 1 => "1 Thema ausgewählt".into(), n => format!("{n} Themen ausgewählt") }}</p></Spricht>
-
-        <h2>"Material hinzufügen"</h2>
-        <div class="ablage">
-            <label class="ablage-neu"><Symbol name="hochladen"/><span>"Foto, PDF oder Dokument"</span><input type="file" multiple accept="image/*,application/pdf,.pdf,.docx,.pptx,.odt,.txt,.md" on:change=move |ev| nimm_dateien(a, bild::dateien(&ev))/></label>
-            <For each=move || a.dateien.get() key=|d| d.nr children=move |d| {
-                let (nr, stand) = (d.nr, d.stand);
-                view! { <div class="ablage-datei" class:liest=move || stand.get() == DateiStand::Liest class:schlecht=move || matches!(stand.get(), DateiStand::Fehler(_))>
-                    <b>{d.art}</b><strong>{d.name}</strong><small role="status">{move || match stand.get() { DateiStand::Liest => "Ich lese …".to_string(), DateiStand::Fertig(t) | DateiStand::Fehler(t) => t }}</small>
-                    <button type="button" aria-label="Datei entfernen" on:click=move |_| if let Some(p) = a.dateien.with_untracked(|d| d.iter().position(|x| x.nr == nr)) { a.dateien.update(|d| { d.remove(p); }); a.roh.update_value(|r| { r.remove(p); }); }><Symbol name="zu"/></button>
-                </div> }
-            }/>
-        </div>
-        <p class="leise klein-text">"Texte lese ich direkt auf deinem Gerät. Fotos liest nur der eigene KI-Rechner der App, danach werden sie gelöscht."</p>
-
-        <Show when=move || a.gefunden.with(|g| !g.is_empty())><h2>"In deinem Material gefunden"</h2>
-            <div class="themen">{move || a.gefunden.get().into_iter().map(|t| { let t2 = t.clone(); view! { <button type="button" class="thema" on:click=move |_| { a.gefunden.update(|g| g.retain(|x| *x != t2)); a.wunsch(&t2, fach.get_untracked()); }><Symbol name="plus"/>{t}</button> } }).collect_view()}</div>
-        </Show>
+        <Spricht pose="denkt"><h1>"Welche Themen möchtest du lernen?"</h1><p>{move || match a.kapitel.with(Vec::len) + a.wuensche.with(Vec::len) { 0 => "Sie kommen aus deinen Lernzetteln.".to_string(), 1 => "1 Thema ausgewählt".into(), n => format!("{n} Themen ausgewählt") }}</p></Spricht>
 
         <h2>"Themen auswählen"</h2>
         {move || je_fach.get().into_iter().map(|(f, themen)| view! {
@@ -393,7 +288,6 @@ fn Themen(a: Angaben, admin: bool) -> impl IntoView {
             <h2>"Hier fehlt noch ein Lernzettel"</h2>
             <p>{move || { let w = a.wuensche.with(|w| w.iter().map(|w| format!("„{}“", w.0)).collect::<Vec<_>>().join(", ")); if admin { format!("{w}: Ich kann dazu einen Lernzettel aus dem Internet erstellen. Das dauert je Thema etwa 5 Minuten.") } else { format!("{w}: Lernzettel erstellt der Admin. Ich kann ihn für dich fragen.") } }}</p>
             <label class="wahl"><input type="checkbox" class="schalter" prop:checked=a.anfragen on:change=move |ev| a.anfragen.set(event_target_checked(&ev))/><span>{if admin { "Lernzettel erstellen lassen" } else { "Beim Admin anfragen" }}</span></label>
-            <Show when=move || !admin && a.anfragen.get() && a.dateien.with(|d| d.iter().any(|d| d.art != "Dokument"))><label class="wahl"><input type="checkbox" class="schalter" prop:checked=a.mitschicken on:change=move |ev| a.mitschicken.set(event_target_checked(&ev))/><span>"Meine Fotos und PDFs mitschicken. Der Admin kann sie dann sehen."</span></label></Show>
             <Show when=move || admin && a.anfragen.get()>
                 <label for="wklasse">"Klasse"</label>
                 <select id="wklasse" on:change=move |ev| a.klasse.set(event_target_value(&ev))>{(5..=13).map(|k| view! { <option value=k.to_string() selected=a.klasse.with_untracked(|x| *x == k.to_string())>{format!("Klasse {k}")}</option> }).collect_view()}</select>
@@ -472,14 +366,6 @@ struct Fertig { ziel: String, knopf: &'static str, hinweis: Option<String>, tite
 /// Fragt für fehlende Themen Lernzettel an, je Fach eine Anfrage. Liefert die Nummer der letzten.
 async fn frage_an(a: Angaben) -> E<Option<i64>> {
     let wuensche = a.wuensche.get_untracked();
-    let mut material = vec![];
-    if a.mitschicken.get_untracked() {
-        for f in a.roh.get_value() {
-            if !(f.type_().starts_with("image/") || f.name().to_lowercase().ends_with(".pdf")) { continue; }
-            for s in bild::seiten(&f, (MATERIAL_ZAHL - material.len()) as u32).await? { material.push(sende_bild::<i64>("/api/anfragen/material", &s).await?); }
-            if material.len() >= MATERIAL_ZAHL { break; }
-        }
-    }
     let faecher: BTreeSet<String> = wuensche.iter().map(|w| w.1.clone()).collect();
     let mut letzte = None;
     for fach in faecher {
@@ -488,7 +374,7 @@ async fn frage_an(a: Angaben) -> E<Option<i64>> {
         if titel.chars().count() < 3 { titel = format!("{fach}: {titel}"); }
         let titel = titel.chars().take(anfragen::TITEL_LAENGE).collect();
         let wann = a.pruefung.with_untracked(|p| match p { Some(Pruefung::Am(d)) => format!("Für meinen Lernplan. Die Prüfung ist am {}.{}.", d.day(), d.month()), _ => "Für meinen Lernplan.".into() });
-        letzte = Some(sende::<i64>("POST", "/api/anfragen", &NeueAnfrage { titel, fach, klasse: String::new(), beschreibung: themen.iter().map(|t| format!("- {t}")).collect::<Vec<_>>().join("\n"), nachricht: wann, material: std::mem::take(&mut material) }).await?);
+        letzte = Some(sende::<i64>("POST", "/api/anfragen", &NeueAnfrage { titel, fach, klasse: String::new(), beschreibung: themen.iter().map(|t| format!("- {t}")).collect::<Vec<_>>().join("\n"), nachricht: wann, material: vec![] }).await?);
     }
     Ok(letzte)
 }

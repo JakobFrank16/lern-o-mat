@@ -1,5 +1,5 @@
-//! Der Bereich „Lernen“: Zu jedem Lernzettel entstehen Lernpfad und Karten von selbst.
-//! Wer zehn Tage nicht damit lernt, bei dem räumt die App sie weg. Aus dem Lernzettel entstehen sie auf Wunsch neu, ohne KI.
+//! Der Bereich „Lernen“: Zu jedem Lernzettel gibt es Karten, Quiz und Probearbeiten. Einen Lernpfad plant jede Person selbst.
+//! Wer zehn Tage nicht damit lernt, bei dem räumt die App Lernpfad und Kartenstand weg.
 use crate::api;
 use crate::pfad::{pfad_ganz, pfad_roh};
 use crate::auth::Nutzer;
@@ -7,7 +7,6 @@ use crate::db::{als_json, heute, jetzt};
 use crate::{Fehler, Mitte, R};
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
 use gemeinsam::*;
 use rusqlite::params;
 
@@ -19,7 +18,8 @@ pub fn benutzt(m: &Mitte, nutzer: i64, zettel: &[i64]) -> R<()> {
     Ok(())
 }
 
-/// Der eigene Lernpfad zu einem Lernzettel; fehlt er, entsteht er. Ohne Termin plant er zehn Tage.
+/// Der eigene Lernpfad zu einem ganzen Lernzettel; fehlt er, entsteht er. Nur aufrufen, wenn die Person ihn plant oder schon hat.
+/// Ohne Termin plant er zehn Tage.
 pub fn auto_pfad(m: &Mitte, nutzer: i64, zettel: i64, titel: &str) -> R<i64> {
     let kapitel = als_json(&m.db.alle("SELECT id FROM zettel WHERE ganz = ? ORDER BY id", [zettel], |r| r.get::<_, i64>(0))?);
     let such = || m.db.eins("SELECT id, zettel FROM pfade WHERE nutzer = ? AND auto = ?", [nutzer, zettel], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)));
@@ -96,14 +96,14 @@ pub fn aufraeumen(m: &Mitte) -> R<()> {
 }
 
 fn stoff(m: &Mitte, n: &Nutzer, z: ZettelKurz) -> R<LernStoff> {
-    let mut weg = m.db.eins("SELECT weg FROM lernstoff WHERE nutzer = ? AND zettel = ?", [n.0.id, z.id], |r| r.get(0))?;
+    let weg = m.db.eins("SELECT weg FROM lernstoff WHERE nutzer = ? AND zettel = ?", [n.0.id, z.id], |r| r.get(0))?.unwrap_or(false);
+    let planbar = z.lesen && z.quiz && z.fragen > 0;
     let mut pfad = None;
-    if z.lesen && z.quiz && z.fragen > 0 && weg != Some(true) {
-        if weg.is_none() { benutzt(m, n.0.id, &[z.id])?; weg = Some(false); }
+    if planbar && m.db.zahl("SELECT count(*) FROM pfade WHERE nutzer = ? AND auto = ?", [n.0.id, z.id])? > 0 {
         let id = auto_pfad(m, n.0.id, z.id, &z.titel)?;
         pfad = Some(pfad_ganz(m, n, pfad_roh(m, n, id)?)?.kurz);
     }
-    Ok(LernStoff { klasse: z.klasse, weg: weg == Some(true), pfad, stand: api::stand_zu(m, n, z)? })
+    Ok(LernStoff { klasse: z.klasse, weg, planbar, pfad, stand: api::stand_zu(m, n, z)? })
 }
 
 pub async fn liste(State(m): State<Mitte>, n: Nutzer) -> R<Json<Vec<LernStoff>>> {
@@ -112,17 +112,4 @@ pub async fn liste(State(m): State<Mitte>, n: Nutzer) -> R<Json<Vec<LernStoff>>>
 
 pub async fn eins(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<Json<LernStoff>> {
     Ok(Json(stoff(&m, &n, api::zettel_kurz(&m, &n, id)?)?))
-}
-
-/// Weggeräumtes neu erstellen, auf Grundlage des Lernzettels.
-pub async fn neu(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<Json<LernStoff>> {
-    let z = api::zettel_kurz(&m, &n, id)?;
-    benutzt(&m, n.0.id, &[id])?;
-    Ok(Json(stoff(&m, &n, z)?))
-}
-
-pub async fn weg(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<StatusCode> {
-    api::zettel_kurz(&m, &n, id)?;
-    raeume(&m, n.0.id, id)?;
-    Ok(StatusCode::NO_CONTENT)
 }

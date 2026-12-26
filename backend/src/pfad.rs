@@ -4,7 +4,6 @@ use crate::auth::Nutzer;
 use crate::db::{als_json, aus_json, heute, jetzt};
 use crate::{Fehler, Mitte, R, lernen};
 use axum::Json;
-use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::NaiveDate;
@@ -342,7 +341,7 @@ pub async fn pfad_neu(State(m): State<Mitte>, n: Nutzer, Json(p): Json<NeuerPfad
     let mut schon = HashSet::new();
     ids.retain(|k| schon.insert(*k));
     let x = kapitel_pruefen(&m, &n, &ids)?;
-    // Zu einem ganzen Lernzettel gibt es den Pfad schon: Er bekommt nur die neuen Angaben, der Lernstand bleibt.
+    // Zu einem ganzen Lernzettel gibt es je Person nur einen Pfad: Ein vorhandener bekommt die neuen Angaben, der Lernstand bleibt.
     let ganzer = match &x.zettel[..] { [z] if wuensche.is_empty() && m.db.zahl("SELECT count(*) FROM zettel WHERE ganz = ?", [z.id])? as usize == ids.len() => Some(z.id), _ => None };
     // Jeder Pfad wird beim Öffnen der Übersicht neu berechnet; sehr viele hielten den Server für alle auf.
     if ganzer.is_none() && m.db.zahl("SELECT count(*) FROM pfade WHERE nutzer = ? AND auto IS NULL", [n.0.id])? >= 50 { return Err(Fehler::eingabe("Du hast schon 50 Lernpfade. Lösche zuerst einen alten.")); }
@@ -415,8 +414,8 @@ pub async fn pfad_aendern(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>
 }
 
 pub async fn pfad_weg(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> Leer {
-    // Der Pfad eines Lernzettels käme sonst beim nächsten Öffnen von selbst wieder.
-    match pfad_roh(&m, &n, id)?.auto { Some(z) => lernen::raeume(&m, n.0.id, z)?, None => { m.db.tu("DELETE FROM pfade WHERE id = ? AND nutzer = ?", [id, n.0.id])?; } }
+    pfad_roh(&m, &n, id)?;
+    m.db.tu("DELETE FROM pfade WHERE id = ? AND nutzer = ?", [id, n.0.id])?;
     OK
 }
 
@@ -480,39 +479,4 @@ pub async fn station(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>, Jso
         for r in &s.schritte { m.db.tu("INSERT INTO gelesen (pfad, zettel, schritt, sterne) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET sterne = max(sterne, excluded.sterne)", params![id, r.zettel, r.schritt, wert])?; }
     }
     Ok(Json(sterne))
-}
-
-// ── Themen aus Fotos ──────────────────────────────────────────────────────
-
-/// So viele Seiten liest die App je Person und Tag, um Themen zu finden.
-const SEITEN_JE_TAG: usize = 20;
-
-/// Ein Foto vom Lernstoff: Der eigene KI-Rechner sucht die Themen heraus. Danach ist es weg.
-pub async fn seite_lesen(State(m): State<Mitte>, n: Nutzer, bild: Bytes) -> R<Json<i64>> {
-    api::ist_jpeg(&bild)?;
-    if !n.0.admin && m.zaehler.nimm(n.0.id, "themen", &[(lernen::TAG, SEITEN_JE_TAG)]).is_err() { return Err(Fehler(StatusCode::TOO_MANY_REQUESTS, format!("Du hast heute schon {SEITEN_JE_TAG} Seiten eingelesen. Tippe die Themen ein."))); }
-    // Erst das Foto, dann der wartende Auftrag, damit er es sicher vorfindet.
-    let id = m.db.neu("INSERT INTO auftraege (art, status, ziel, erstellt) VALUES ('themen', 'neu', ?, ?)", [n.0.id, jetzt()])?;
-    tokio::fs::write(m.fotos().join(format!("t{id}.jpg")), &bild).await.map_err(|_| Fehler::intern("Foto speichern"))?;
-    m.db.tu("UPDATE auftraege SET status = 'wartet' WHERE id = ?", [id])?;
-    m.neues.notify_one();
-    Ok(Json(id))
-}
-
-/// None, solange die KI noch liest. Ist ihr Rechner aus, gibt es sofort Bescheid.
-pub async fn seite_stand(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<Json<Option<Vec<String>>>> {
-    let (status, fehler, ergebnis, meldung) = m.db.eins("SELECT status, coalesce(fehler, ''), coalesce(ergebnis, '[]'), fortschritt FROM auftraege WHERE id = ? AND art = 'themen' AND ziel = ?", [id, n.0.id],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?.ok_or_else(Fehler::fehlt)?;
-    match status.as_str() {
-        "fertig" => Ok(Json(Some(aus_json(&ergebnis)))),
-        "fehler" => Err(Fehler::eingabe(&fehler)),
-        "wartet" if !meldung.is_empty() => Err(Fehler(StatusCode::SERVICE_UNAVAILABLE, "Der KI-Rechner ist gerade aus. Tippe die Themen ein.".into())),
-        _ => Ok(Json(None)),
-    }
-}
-
-/// Niemand wartet mehr darauf: Auftrag und Foto löschen.
-pub async fn seite_weg(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> Leer {
-    if m.db.tu("DELETE FROM auftraege WHERE id = ? AND art = 'themen' AND ziel = ?", [id, n.0.id])? > 0 { let _ = std::fs::remove_file(m.fotos().join(format!("t{id}.jpg"))); }
-    OK
 }

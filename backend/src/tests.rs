@@ -371,29 +371,6 @@ async fn aeltere_lernpfade_behalten_ihren_stand() {
 }
 
 #[tokio::test]
-async fn themen_aus_fotos_sieht_nur_wer_sie_hochgeladen_hat() {
-    let a = App::neu();
-    let (admin, kind, ..) = a.klasse().await;
-    let jpeg = || Body::from(vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    let r = a.roh("POST", "/api/pfade/seite", &kind, jpeg(), "image/jpeg").await;
-    assert_eq!(r.status(), 200);
-    let id: i64 = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 100).await.unwrap()).unwrap();
-    let (w, foto) = (format!("/api/pfade/seite/{id}"), a.m.fotos().join(format!("t{id}.jpg")));
-    assert!(foto.exists());
-    assert_eq!(a.ruf("GET", &w, &kind, json!(null)).await, (200, json!(null)));
-    assert_eq!(a.ruf("GET", &w, &admin, json!(null)).await.0, 404);
-    assert_eq!(a.ruf("GET", &format!("/api/themenliste/{id}"), &admin, json!(null)).await.0, 404);
-    a.m.db.tu("UPDATE auftraege SET fortschritt = 'aus' WHERE id = ?", [id]).unwrap();
-    assert_eq!(a.ruf("GET", &w, &kind, json!(null)).await.0, 503, "KI-Rechner aus");
-    a.ruf("DELETE", &w, &admin, json!(null)).await;
-    assert!(foto.exists(), "fremdes Foto bleibt");
-    assert_eq!(a.ruf("DELETE", &w, &kind, json!(null)).await.0, 204);
-    assert!(!foto.exists() && a.ruf("GET", &w, &kind, json!(null)).await.0 == 404);
-    for _ in 0..19 { a.roh("POST", "/api/pfade/seite", &kind, jpeg(), "image/jpeg").await; }
-    assert_eq!(a.roh("POST", "/api/pfade/seite", &kind, jpeg(), "image/jpeg").await.status(), 429);
-}
-
-#[tokio::test]
 async fn link_gibt_nur_gewaehlte_zettel_frei() {
     let a = App::neu();
     let (admin, kind, z, _) = a.klasse().await;
@@ -1218,18 +1195,27 @@ async fn stichpunkte_werden_nachtraeglich_laenger_und_kuerzer() {
     assert_eq!(i(&zettel(admin.clone()).await)["kernpunkte"], i(&vorher)["kernpunkte"]);
 }
 
+/// Plant für diese Person einen Lernpfad zu einem ganzen Lernzettel.
+async fn plane(a: &App, s: &str, z: i64) -> i64 {
+    a.ruf("POST", "/api/pfade", s, json!({"titel": "Mein Plan", "datum": null, "ziel": 2, "zettel": [z]})).await.1.as_i64().unwrap()
+}
+
 #[tokio::test]
-async fn lernen_entsteht_von_selbst_und_wird_nach_zehn_tagen_weggeraeumt() {
+async fn lernpfad_plant_man_selbst_und_nach_zehn_tagen_wird_weggeraeumt() {
     let a = App::neu();
     let (admin, kind, z, p) = a.klasse().await;
     let liste = || async { a.ruf("GET", "/api/lernen", &kind, json!(null)).await.1 };
     assert_eq!(liste().await, json!([]), "nicht freigegeben");
-    assert_eq!(a.ruf("POST", &format!("/api/lernen/{z}"), &kind, json!(null)).await.0, 404);
     a.ruf("PUT", &format!("/api/zettel/{z}/freigabe"), &admin, json!({"freigegeben": true})).await;
     let l = liste().await;
+    assert_eq!((&l[0]["pfad"], &l[0]["planbar"], &l[0]["weg"], &l[0]["stand"]["fragen"]), (&json!(null), &json!(true), &json!(false), &json!(2)), "Freigeben legt keinen Lernpfad an");
+    assert_eq!((a.ruf("GET", "/api/pfade", &kind, json!(null)).await.1, a.m.db.zahl("SELECT count(*) FROM pfade", []).unwrap(), a.m.db.zahl("SELECT count(*) FROM lernstoff", []).unwrap()), (json!([]), 0, 0));
+    assert_eq!(a.ruf("POST", "/api/pfade/seite", &kind, json!(null)).await.0, 405, "keine Fotos zum Planen");
+    let id = plane(&a, &kind, z).await;
+    let l = liste().await;
     let pfad = l[0]["pfad"].clone();
-    assert_eq!((&pfad["auto"], &pfad["termin"], &pfad["bleibt"], &l[0]["weg"], &l[0]["stand"]["fragen"]), (&json!(z), &json!(false), &json!(10), &json!(false), &json!(2)));
-    assert_eq!(liste().await[0]["pfad"]["id"], pfad["id"], "nur ein Pfad je Zettel");
+    assert_eq!((&pfad["id"], &pfad["auto"], &pfad["termin"], &pfad["bleibt"]), (&json!(id), &json!(z), &json!(false), &json!(10)));
+    assert_eq!(plane(&a, &kind, z).await, id, "nur ein Pfad je Zettel");
     let w = format!("/api/pfade/{}", pfad["id"]);
     assert_eq!(a.ruf("GET", &w, &admin, json!(null)).await.0, 404, "gehört nur der Person");
     a.ruf("POST", "/api/antwort", &kind, json!({"frage": {"zettel": z + 100, "frage": 0}, "richtig": true})).await;
@@ -1246,8 +1232,9 @@ async fn lernen_entsteht_von_selbst_und_wird_nach_zehn_tagen_weggeraeumt() {
     assert_eq!((zahl("pfade"), zahl("karten"), zahl("quiz"), zahl("lernzettel"), zahl("bearbeitungen")), (0, 0, 0, 1, 1), "Zettel und Probearbeit bleiben");
     let l = liste().await;
     assert_eq!((&l[0]["weg"], &l[0]["pfad"]), (&json!(true), &json!(null)), "kommt nicht von selbst zurück");
-    let (_, l) = a.ruf("POST", &format!("/api/lernen/{z}"), &kind, json!(null)).await;
-    assert_eq!((&l["weg"], &l["pfad"]["auto"], &l["stand"]["gewusst"]), (&json!(false), &json!(z), &json!(0)), "aus dem Zettel neu erstellt");
+    let id = plane(&a, &kind, z).await;
+    let l = liste().await[0].clone();
+    assert_eq!((&l["weg"], &l["pfad"]["id"], &l["stand"]["gewusst"]), (&json!(false), &json!(id), &json!(0)), "neu geplant");
     // Bis zu einer eingetragenen Arbeit bleibt der Pfad, danach nicht.
     let w = format!("/api/pfade/{}", l["pfad"]["id"]);
     assert_eq!(a.ruf("PUT", &w, &kind, json!({"datum": "2020-01-01", "ziel": 2})).await.0, 400);
@@ -1261,17 +1248,20 @@ async fn lernen_entsteht_von_selbst_und_wird_nach_zehn_tagen_weggeraeumt() {
     a.m.db.tu("UPDATE pfade SET datum = ?", [(db::heute() - chrono::Duration::days(1)).to_string()]).unwrap();
     lernen::aufraeumen(&a.m).unwrap();
     assert_eq!(zahl("pfade"), 0);
-    // Wer selbst löscht, bekommt ihn auch nicht von selbst wieder.
-    let (_, l) = a.ruf("POST", &format!("/api/lernen/{z}"), &kind, json!(null)).await;
-    assert_eq!(a.ruf("DELETE", &format!("/api/pfade/{}", l["pfad"]["id"]), &kind, json!(null)).await.0, 204);
-    assert_eq!(liste().await[0]["weg"], json!(true));
+    // Wer selbst löscht, bekommt ihn auch nicht von selbst wieder. Die Karten bleiben.
+    let id = plane(&a, &kind, z).await;
+    a.ruf("POST", "/api/antwort", &kind, json!({"frage": {"zettel": z + 100, "frage": 0}, "richtig": true})).await;
+    assert_eq!(a.ruf("DELETE", &format!("/api/pfade/{id}"), &admin, json!(null)).await.0, 404);
+    assert_eq!(a.ruf("DELETE", &format!("/api/pfade/{id}"), &kind, json!(null)).await.0, 204);
+    let l = liste().await[0].clone();
+    assert_eq!((&l["pfad"], &l["weg"], &l["stand"]["gewusst"]), (&json!(null), &json!(false), &json!(1)));
 }
 
 #[tokio::test]
 async fn termin_landet_beim_vorhandenen_pfad() {
     let a = App::neu();
     let (admin, _, z, _) = a.klasse().await;
-    let da = a.ruf("GET", &format!("/api/lernen/{z}"), &admin, json!(null)).await.1["pfad"]["id"].clone();
+    let da = plane(&a, &admin, z).await;
     let datum = (db::heute() + chrono::Duration::days(5)).to_string();
     let (_, id) = a.ruf("POST", "/api/pfade", &admin, json!({"titel": "Arbeit", "datum": datum, "ziel": 3, "zettel": [z]})).await;
     assert_eq!(id, da);
@@ -1552,7 +1542,7 @@ async fn wer_einen_zettel_neu_bekommt_faengt_bei_null_an() {
     let lerne = async |s: &str, n: i64| {
         assert_eq!(a.ruf("POST", "/api/antwort", s, json!({"frage": {"zettel": kapitel, "frage": 0}, "richtig": true})).await.0, 204);
         assert_eq!(a.ruf("POST", &format!("{zettel}/quiz"), s, json!({"richtig": 1, "gesamt": 2})).await.0, 204);
-        assert_eq!(a.ruf("GET", &format!("/api/lernen/{z}"), s, json!(null)).await.0, 200);
+        plane(&a, s, z).await;
         let b = a.ruf("POST", &format!("/api/probearbeiten/{p}/start"), s, json!(null)).await.1["id"].as_i64().unwrap();
         a.m.db.tu("UPDATE bearbeitungen SET abgegeben = 1, punkte = '[10]' WHERE id = ?", [b]).unwrap();
         let foto = a.m.db.neu("INSERT INTO abschriften (bearbeitung, am) VALUES (?, 1)", [b]).unwrap();
@@ -1594,9 +1584,9 @@ async fn wer_einen_zettel_neu_bekommt_faengt_bei_null_an() {
     assert_eq!(zahl("SELECT count(*) FROM karten WHERE nutzer = ?", id_alex), 1);
     let e = a.ruf("GET", &zettel, &alex, json!(null)).await.1;
     assert_eq!((&e["quiz"], &e["schwierig"], &e["probearbeiten"][0]["bearbeitungen"]), (&json!([]), &json!([]), &json!([])));
-    // Der Lernpfad entsteht wieder frisch und gilt nicht als weggeräumt.
+    // Der Lernpfad kommt nicht von selbst wieder, und nichts gilt als weggeräumt.
     let l = a.ruf("GET", &format!("/api/lernen/{z}"), &alex, json!(null)).await.1;
-    assert_eq!((&l["weg"], &l["pfad"]["fortschritt"]), (&json!(false), &json!(0)));
+    assert_eq!((&l["weg"], &l["pfad"]), (&json!(false), &json!(null)));
 
     // Dasselbe über die anderen Wege: einzelne Teile, „Für alle“, Auswahl eines Links und Einlösen eines Links.
     let (_, e) = a.ruf("POST", "/api/einladungen", &admin, json!([])).await;

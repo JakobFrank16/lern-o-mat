@@ -548,9 +548,11 @@ pub const BEHALTEN_TAGE: i64 = 10;
 pub struct LernStoff {
     pub stand: ZettelStand,
     pub klasse: u8,
-    /// Lernpfad und Karten sind weggeräumt und lassen sich neu erstellen.
+    /// Lernpfad und Kartenstand sind nach langer Pause weggeräumt.
     pub weg: bool,
-    /// Fehlt auch, wenn Lernzettel oder Quiz nicht freigegeben sind.
+    /// Lernzettel und Quiz sind da: Daraus lässt sich ein Lernpfad planen.
+    pub planbar: bool,
+    /// Der eigene Lernpfad zu diesem ganzen Lernzettel, wenn die Person einen geplant hat.
     pub pfad: Option<PfadKurz>,
 }
 

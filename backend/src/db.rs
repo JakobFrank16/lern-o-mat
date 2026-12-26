@@ -90,7 +90,7 @@ fn auf_fassung_2(c: &mut Connection) -> rusqlite::Result<()> {
     c.execute_batch("PRAGMA foreign_keys=ON;")
 }
 
-const FASSUNG: i64 = 12;
+const FASSUNG: i64 = 13;
 
 /// Fassung 3: Eine Probearbeit umfasst alle Themen und Stufen, im Lernpfad auch über mehrere Zettel. Grafiken im Chat, Sterne, Rückmeldung der KI.
 /// Ältere Arbeiten bleiben für alle, die sie schon bearbeitet haben.
@@ -213,6 +213,17 @@ CREATE TABLE stationen (pfad INTEGER NOT NULL REFERENCES pfade ON DELETE CASCADE
 DELETE FROM etappen;
 PRAGMA user_version=12; COMMIT;";
 
+/// Fassung 13: Lernpfade entstehen nur noch, wenn jemand sie selbst plant. Von selbst angelegte, die niemand angefangen oder eingestellt hat, verschwinden,
+/// ebenso der Merker „benutzt“ zu Lernzetteln, mit denen noch nicht gelernt wurde.
+const FASSUNG_13: &str = "BEGIN;
+DELETE FROM pfade WHERE auto IS NOT NULL AND NOT termin AND ziel = 2 AND minuten = 20 AND titel = (SELECT titel FROM lernzettel WHERE id = pfade.auto)
+  AND NOT EXISTS (SELECT 1 FROM gelesen WHERE pfad = pfade.id) AND NOT EXISTS (SELECT 1 FROM stationen WHERE pfad = pfade.id);
+DELETE FROM lernstoff WHERE NOT weg AND NOT EXISTS (SELECT 1 FROM karten k JOIN zettel z ON z.id = k.zettel WHERE k.nutzer = lernstoff.nutzer AND z.ganz = lernstoff.zettel)
+  AND NOT EXISTS (SELECT 1 FROM quiz q WHERE q.nutzer = lernstoff.nutzer AND q.zettel = lernstoff.zettel)
+  AND NOT EXISTS (SELECT 1 FROM pfade p, json_each(p.zettel) j JOIN zettel z ON z.id = j.value WHERE p.nutzer = lernstoff.nutzer AND z.ganz = lernstoff.zettel);
+DELETE FROM auftraege WHERE art = 'themen';
+PRAGMA user_version=13; COMMIT;";
+
 impl Db {
     pub fn oeffne(pfad: &Path) -> rusqlite::Result<Self> {
         let c = Connection::open(pfad)?;
@@ -245,6 +256,7 @@ impl Db {
         if version < 10 { c.execute_batch(FASSUNG_10)?; }
         if version < 11 { c.execute_batch(FASSUNG_11)?; }
         if version < 12 { c.execute_batch(FASSUNG_12)?; }
+        if version < 13 { c.execute_batch(FASSUNG_13)?; }
         // Beim letzten Beenden unterbrochene Aufträge laufen neu.
         c.execute("UPDATE auftraege SET status='wartet' WHERE status='laeuft'", [])?;
         Ok(Self(Mutex::new(c)))
@@ -338,6 +350,21 @@ mod tests {
         // Ohne die Gruppe bleibt die Freigabe samt Herkunft stehen.
         d.tu("DELETE FROM gruppen", []).unwrap();
         assert_eq!(d.zahl("SELECT count(*) FROM freigabe_herkunft WHERE name = '10a' AND gruppe IS NULL", []).unwrap(), 2);
+    }
+
+    #[test]
+    fn nur_unberuehrte_automatische_lernpfade_verschwinden() {
+        let d = Db::speicher().unwrap();
+        d.sperre().execute_batch("INSERT INTO nutzer (id, name, passwort, admin, seit) VALUES (1, 'A', 'x', 1, 1);
+            INSERT INTO lernzettel (id, titel, fach, klasse, erstellt) VALUES (1, 'Eins', 'Bio', 10, 1), (2, 'Zwei', 'Bio', 10, 1), (3, 'Drei', 'Bio', 10, 1), (4, 'Vier', 'Bio', 10, 1);
+            INSERT INTO zettel (id, ganz, thema, fach, klasse, aus_aufschrieben, inhalt, erstellt) VALUES (11, 1, 'E', 'Bio', 10, 1, '{}', 1), (12, 2, 'Z', 'Bio', 10, 1, '{}', 1), (13, 3, 'D', 'Bio', 10, 1, '{}', 1), (14, 4, 'V', 'Bio', 10, 1, '{}', 1);
+            INSERT INTO pfade (id, nutzer, titel, datum, ziel, zettel, erstellt, auto, termin) VALUES (1, 1, 'Eins', '2027-01-01', 2, '[11]', 1, 1, 0), (2, 1, 'Zwei', '2027-01-01', 2, '[12]', 1, 2, 0),
+                (3, 1, 'Drei', '2027-01-01', 2, '[13]', 1, 3, 1), (4, 1, 'Selbst', '2027-01-01', 2, '[14]', 1, 4, 0);
+            INSERT INTO gelesen (pfad, zettel, schritt) VALUES (2, 12, 0);
+            INSERT INTO lernstoff (nutzer, zettel, benutzt) VALUES (1, 1, 1), (1, 3, 1);").unwrap();
+        d.sperre().execute_batch(FASSUNG_13).unwrap();
+        assert_eq!(d.alle("SELECT id FROM pfade ORDER BY id", [], |r| r.get::<_, i64>(0)).unwrap(), [2, 3, 4], "angefangen, mit Termin oder selbst benannt bleibt");
+        assert_eq!(d.alle("SELECT zettel FROM lernstoff", [], |r| r.get::<_, i64>(0)).unwrap(), [3]);
     }
 
     #[test]
