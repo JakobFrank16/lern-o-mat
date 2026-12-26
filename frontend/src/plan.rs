@@ -120,14 +120,14 @@ const SCHRITTE: usize = 4;
 
 /// `zettel`: Zu diesem Lernzettel wird geplant, seine Themen sind schon ausgewählt.
 #[component]
-pub fn Neu(zettel: Option<i64>) -> impl IntoView {
+pub fn Neu(zettel: i64) -> impl IntoView {
     let admin = expect_context::<Wer>().0.with_untracked(|w| w.as_ref().is_some_and(|i| i.admin));
     let a = Angaben::neu();
     let (schritt, startet) = (RwSignal::new(0usize), RwSignal::new(false));
     let ziel = StoredValue::new(None::<String>);
     let geladen = lade::<Vec<PfadThema>>("/api/pfade/themen");
     Effect::new(move |_| if let Some(Ok(t)) = geladen.wert.get() {
-        let ids: Vec<i64> = t.iter().filter(|t| Some(t.zettel) == zettel).map(|t| t.id).collect();
+        let ids: Vec<i64> = t.iter().filter(|t| t.zettel == zettel).map(|t| t.id).collect();
         a.themen.set(t);
         a.nimm(&ids);
     });
@@ -162,7 +162,7 @@ pub fn Neu(zettel: Option<i64>) -> impl IntoView {
             <div class="assistent-kopf">
                 <button type="button" class="glas rund" aria-label="Zurück" on:click=move |_| zurueck_um(-1)><Symbol name="zurueck"/></button>
                 <Show when=move || { schritt.get() > 0 }><div class="fortschritt" role="progressbar" aria-label="Schritt" aria-valuemin="1" aria-valuemax=SCHRITTE aria-valuenow=schritt><i style=move || format!("width:{}%", 100 * schritt.get() / SCHRITTE)></i></div></Show>
-                <a class="glas rund" href="#/lernen" aria-label="Planen abbrechen"><Symbol name="zu"/></a>
+                <a class="glas rund" href=format!("#/lernen/{zettel}") aria-label="Planen abbrechen"><Symbol name="zu"/></a>
             </div>
             <div class="assistent-mitte">{move || match schritt.get() {
                 0 => view! { <Begruessung/> }.into_any(),

@@ -1,5 +1,5 @@
 //! Bereich „Lernen“: die selbst geplanten Lernpfade und zu jedem Lernzettel Karten, Quiz und Probearbeiten.
-use crate::{Wer, figur::Figur, gestaltung::{gestalt, wort}, konto::Sicher, lesen::stand_balken, netz::*, pfad::noch, zettel::note_schild};
+use crate::{Wer, gestaltung::{gestalt, wort}, konto::Sicher, lesen::stand_balken, netz::*, pfad::noch, zettel::note_schild};
 use gemeinsam::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -14,19 +14,18 @@ fn heute_text(p: &PfadKurz) -> String {
 #[component]
 pub fn Uebersicht() -> impl IntoView {
     view! { <h1>{move || wort("seite-lernen")}</h1>
-        <div class="zettel plan-einladung"><Figur pose="winkt"/><h2>"Was steht als Nächstes an?"</h2><p>"Setz dir ein Ziel, ich plane mit deinen Lernzetteln den Weg dorthin."</p><a class="knopf" href="#/neuer-pfad">"Lernplan erstellen"</a></div>
         {lade::<Vec<PfadKurz>>("/api/pfade").zeige(|l| { (!l.is_empty()).then(|| view! {
             <h2 class="fach">"Deine Lernpläne"</h2>
             <div class="raster">{l.into_iter().map(|p| view! { <a class="zettel" href=format!("#/pfad/{}", p.id)><h3>{p.titel.clone()}</h3>{balken(p.fortschritt)}<p class="leise">{format!("{} von {} Einheiten · {}{}", p.einheiten_fertig, p.einheiten, heute_text(&p), if p.termin { format!(" · {}", noch(p.tage)) } else { String::new() })}</p></a> }).collect_view()}</div>
         }) })}
         {lade::<Vec<LernStoff>>("/api/lernen").zeige(|l| {
-            if l.is_empty() { return view! { <div class="zettel"><p>"Sobald du einen Lernzettel hast, findest du hier Karten und Quiz dazu und kannst dir einen Lernpfad planen."</p></div> }.into_any(); }
+            if l.is_empty() { return view! { <div class="zettel"><p>"Sobald du einen Lernzettel hast, findest du ihn hier. Tippe ihn an, um zu üben oder dir einen Lernpfad zu planen."</p></div> }.into_any(); }
             l.chunk_by(|a, b| a.stand.fach == b.stand.fach).map(|fach| view! {
                 <h2 class="fach">{fach[0].stand.fach.clone()}</h2>
                 <div class="raster">{fach.iter().map(|s| view! { <a class="zettel" href=format!("#/lernen/{}", s.stand.id)>
                     <h3>{s.stand.titel.clone()}</h3>
                     {match &s.pfad {
-                        Some(p) => view! { {balken(p.fortschritt)}<p class="leise">{heute_text(p)}{p.termin.then(|| format!(" · Arbeit {}", noch(p.tage).to_lowercase()))}</p> }.into_any(),
+                        Some(p) => view! { {balken(p.fortschritt)}<p class="leise">{heute_text(p)}{p.termin.then(|| format!(" · {}", noch(p.tage)))}</p> }.into_any(),
                         None => view! { <p class="leise">{match (s.planbar, s.stand.fragen > 0) { (true, _) => "Noch kein Lernpfad · Quiz und Karten", (_, true) => "Quiz und Karten", _ => "Probearbeiten" }}</p> }.into_any(),
                     }}
                 </a> }).collect_view()}</div>
@@ -61,7 +60,7 @@ pub fn Eins(id: i64) -> impl IntoView {
     let pfad_block = move |s: LernStoff| match s.pfad { None => s.planbar.then(|| view! { <div class="zettel"><h2>{wort("pfad")}</h2>
         <p class="leise">"Plane dir selbst einen Weg durch diesen Lernzettel: Prüfung, Themen und Tempo bestimmst du."</p>
         <a class="knopf" href=format!("#/neuer-pfad/{id}")>"Lernpfad erstellen"</a></div> }.into_any()), Some(p) => Some(view! { <div class="zettel"><h2>{wort("pfad")}</h2>{balken(p.fortschritt)}
-        <p class="leise">{format!("{} von {} Einheiten · {}", p.einheiten_fertig, p.einheiten, heute_text(&p))}{p.termin.then(|| format!(" · Arbeit {}", noch(p.tage).to_lowercase()))}" · "<span class="stern">"★"</span>{format!(" {} von {}", p.sterne, p.sterne_moeglich)}</p>
+        <p class="leise">{format!("{} von {} Einheiten · {}", p.einheiten_fertig, p.einheiten, heute_text(&p))}{p.termin.then(|| format!(" · {}", noch(p.tage)))}" · "<span class="stern">"★"</span>{format!(" {} von {}", p.sterne, p.sterne_moeglich)}</p>
         <a class="knopf" href=format!("#/pfad/{}", p.id)>{if p.fortschritt == 0 { wort("pfad-start") } else { "Weiterlernen".into() }}</a></div> }.into_any()) };
     let karten_block = move |s: LernStoff| (s.stand.fragen > 0).then(|| view! { <div class="zettel"><h2>{wort("karten")}</h2>{stand_balken(&s.stand)}
         <p class="leise">{match s.stand.faellig { _ if s.stand.gewusst + s.stand.faellig == 0 => format!("{} neue Karten", s.stand.fragen), 0 => "Heute nichts zu wiederholen ✓".into(), 1 => "1 Karte wiederholen".into(), n => format!("{n} Karten wiederholen") }}</p>
