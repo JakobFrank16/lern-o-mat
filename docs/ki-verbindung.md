@@ -110,7 +110,7 @@ Nötig sind Windows und ein laufendes Ollama.
    powershell -ExecutionPolicy Bypass -File .\verbinden.ps1
    ```
 
-2. Fragt es nach einem Code: im Lern-O-Mat „Verwaltung“ → „KI“ → „PC verbinden“ öffnen und den Code eintippen. Er gilt 10 Minuten und nur einmal.
+2. Fragt es nach einem Code: im Lern-O-Mat „Verwaltung“ → „KI“ → „PC verbinden“ öffnen und den Code eintippen. Er gilt 10 Minuten und nur einmal. Fragt es nicht, den Code gleich mitgeben: `make ki-verbinden CODE=ABCD-EFGH`.
 
 Ein Passwort oder SSH braucht man dafür nicht. Der Lern-O-Mat prüft den Code und holt den Zugang beim ai-connector auf demselben Server. Verbindet sich ein PC mit demselben Namen neu, gilt sein alter Zugang nicht mehr.
 

@@ -198,7 +198,7 @@ ki-server-status:
 ki-server-logs:
 	ssh -t $(DEPLOY_HOST) 'journalctl -u ai-connector -f -n 100'
 
-# Auf dem Windows-PC, aus WSL. ARGS=-Status, -Neu oder -Trennen; siehe docs/ki-verbindung.md.
+# Auf dem Windows-PC, aus WSL. CODE=… aus der App oder ohne, dann fragt das Skript. ARGS=-Status, -Neu oder -Trennen; siehe docs/ki-verbindung.md.
 ki-verbinden:
 	@command -v powershell.exe >/dev/null || { echo "Nur auf dem Windows-PC (WSL). Ohne WSL: docs/ki-verbindung.md"; exit 1; }
-	@skript="$$(wslpath -w ki/verbinden.ps1)"; cd /mnt/c && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$$skript" $(ARGS)
+	@skript="$$(wslpath -w ki/verbinden.ps1)"; cd /mnt/c && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$$skript" $(if $(CODE),-Code $(CODE)) $(ARGS)

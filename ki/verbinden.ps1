@@ -3,6 +3,7 @@ Verbindet diesen Windows-PC mit dem ai-connector auf dem vServer.
 Danach rechnet Ollama auf diesem PC für den Lern-O-Mat, auch nach einem Neustart.
 
   verbinden.ps1            verbinden oder reparieren (mehrmals ausführen schadet nicht)
+  verbinden.ps1 -Code …    Code aus der App gleich mitgeben, ohne Nachfrage
   verbinden.ps1 -Status    zeigen, was läuft
   verbinden.ps1 -Neu       Programm neu laden und neues Token holen
   verbinden.ps1 -Trennen   Autostart, Token und Zugang entfernen
@@ -13,6 +14,7 @@ param(
     [string]$Server = 'https://ki.apps.diefranks.eu',
     [string]$App = 'https://lern-o-mat.apps.diefranks.eu',
     [string]$Name = $env:COMPUTERNAME,
+    [string]$Code,
     [switch]$Status,
     [switch]$Neu,
     [switch]$Trennen
@@ -41,15 +43,17 @@ function Statuscode($fehler) {
 
 # Tauscht den Code aus der App gegen einen eigenen Zugang für diesen PC. Ein früherer Zugang mit demselben Namen gilt danach nicht mehr.
 function HoleZugang {
-    Write-Host 'Öffne im Lern-O-Mat „Verwaltung“, dann „KI“, und tippe auf „PC verbinden“.'
+    if (-not $Code) { Write-Host 'Öffne im Lern-O-Mat „Verwaltung“, dann „KI“, und tippe auf „PC verbinden“.' }
     for ($i = 0; $i -lt 3; $i++) {
-        $daten = ConvertTo-Json @{ code = (Read-Host 'Code'); name = $Name } -Compress
+        $eingabe = if ($Code) { $Code } else { Read-Host 'Code' }
+        if ($null -eq $eingabe) { throw 'Hier lässt sich nichts eintippen. Gib den Code gleich mit: make ki-verbinden CODE=ABCD-EFGH' }
+        $daten = ConvertTo-Json @{ code = $eingabe; name = $Name } -Compress
         try {
             $a = Invoke-RestMethod -UseBasicParsing -Method Post -TimeoutSec 60 -Uri "$App/api/ki/verbinden" -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($daten))
             return [pscustomobject]@{ hub = $Server; token = $a.token; id = $a.id }
         } catch {
             switch (Statuscode $_) {
-                401 { Schlecht 'Der Code stimmt nicht oder ist abgelaufen.' }
+                401 { Schlecht 'Der Code stimmt nicht oder ist abgelaufen.'; if ($Code) { $i = 3 } }
                 502 { throw 'Der KI-Server antwortet nicht. Versuche es später noch einmal.' }
                 default { throw }
             }
