@@ -320,6 +320,9 @@ pub struct Vorhaben {
     #[serde(default)]
     pub offen: bool,
     pub erstellt: i64,
+    /// Die Lernzettel-Anfrage, aus der es entstanden ist: Nummer und Titel.
+    #[serde(default)]
+    pub anfrage: Option<(i64, String)>,
 }
 
 /// Ein Lernzettel mit allen Kapiteln.

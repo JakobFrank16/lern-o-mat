@@ -1,6 +1,7 @@
 //! Lern-O-Mat: Server mit eingebettetem Frontend.
 mod abschrift;
 mod anbieter;
+mod anfragen;
 mod api;
 mod auth;
 mod bearbeiten;
@@ -167,6 +168,16 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/vorhaben/{id}/nochmal", post(api::nochmal))
         .route("/api/themenliste", post(api::themenliste).layer(bild()))
         .route("/api/themenliste/{id}", get(api::themenliste_stand))
+        .route("/api/neues", get(anfragen::neues))
+        .route("/api/anfragen", get(anfragen::liste).post(anfragen::neu))
+        .route("/api/anfragen/material", post(anfragen::material).layer(bild()))
+        .route("/api/anfragen/material/{id}", get(anfragen::material_zeigen))
+        .route("/api/anfragen/{id}", get(anfragen::eins))
+        .route("/api/anfragen/{id}/nachricht", post(anfragen::nachricht))
+        .route("/api/anfragen/{id}/gelesen", put(anfragen::gelesen))
+        .route("/api/anfragen/{id}/stand", put(anfragen::stand))
+        .route("/api/anfragen/{id}/zettel", put(anfragen::verknuepfe))
+        .route("/api/anfragen/{id}/erstellen", post(anfragen::erstellen))
         .route("/api/seiten", get(api::seiten))
         .route("/api/seiten/{id}", put(api::seite_aendern).delete(api::seite_weg))
         .route("/api/stimmt", post(api::stimmt))

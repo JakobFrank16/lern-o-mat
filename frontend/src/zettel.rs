@@ -39,7 +39,8 @@ pub fn Liste() -> impl IntoView {
             } }).collect_view();
             view! { <div class="zettel"><h2>{f}</h2>{zeilen}</div> }
         }).collect_view().into_any()
-    })} }
+    })}
+    {move || (!admin()).then(|| view! { <crate::anfragen::Einstieg/> })} }
 }
 
 pub fn punkte(titel: String, a: Vec<String>) -> impl IntoView {

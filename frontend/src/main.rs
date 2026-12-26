@@ -1,6 +1,7 @@
 //! Lern-O-Mat im Browser.
 mod abfrage;
 mod admin;
+mod anfragen;
 mod bearbeiten;
 mod bild;
 mod chat;
@@ -37,6 +38,8 @@ fn App() -> impl IntoView {
     let ich = RwSignal::new(None::<Ich>);
     let bereit = RwSignal::new(false);
     provide_context(Wer(ich));
+    let post = anfragen::Post::leer(Wer(ich));
+    provide_context(post);
     let in_vorschau = vorschau().is_some();
     let stil = Stil::neu();
     gestaltung::beginne();
@@ -62,6 +65,12 @@ fn App() -> impl IntoView {
         gestaltet.set(p);
         if in_vorschau && p.is_some() { vorschau::hoere_zu(); }
     }); });
+
+    // Neues zu Lernzettel-Anfragen: beim Anmelden, bei jedem Seitenwechsel und jede halbe Minute.
+    Effect::new(move |_| { person.track(); pfad.track(); post.neu(); });
+    let frage_nach = Closure::<dyn FnMut()>::new(move || if !document().hidden() { post.neu() });
+    let _ = window().set_interval_with_callback_and_timeout_and_arguments_0(frage_nach.as_ref().unchecked_ref(), 30_000);
+    frage_nach.forget();
 
     let admin = Memo::new(move |_| ich.with(|i| i.as_ref().map(|i| i.admin)));
     let start = Memo::new(move |_| gestaltung::gestalt().with(gemeinsam::Gestaltung::start));
@@ -89,7 +98,12 @@ fn App() -> impl IntoView {
             ("chat", _) => view! { <chat::Liste/> }.into_any(),
             ("neuer-pfad", _) => view! { <pfad::Neu admin/> }.into_any(),
             ("pfad", _) => view! { <pfad::Seite id/> }.into_any(),
-            ("neu", true) => view! { <erstellen::Neu/> }.into_any(),
+            ("neu", true) => view! { <erstellen::Neu von=id/> }.into_any(),
+            ("anfragen", true) => view! { <admin::Seite bereich="wuensche".to_string()/> }.into_any(),
+            ("anfragen", false) => view! { <anfragen::Meine/> }.into_any(),
+            ("anfrage", _) if id > 0 => view! { <anfragen::Seite id/> }.into_any(),
+            ("anfrage", false) => view! { <anfragen::Neu/> }.into_any(),
+            ("neues", _) => view! { <anfragen::Hinweise/> }.into_any(),
             ("vorhaben", true) => view! { <erstellen::Seite id/> }.into_any(),
             ("aufschriebe", true) => view! { <erstellen::Aufschriebe/> }.into_any(),
             ("admin", true) => view! { <admin::Seite bereich=t(1)/> }.into_any(),
@@ -101,7 +115,7 @@ fn App() -> impl IntoView {
     };
     let da = move || admin.get().is_some() && pfad.with(|p| p.first().is_none_or(|t| t != "link"));
     // Beim Lesen, Üben und Chatten macht die Tab-Leiste Platz für das Werkzeug.
-    let vertieft = Memo::new(move |_| pfad.with(|p| matches!(p.first().map_or("", String::as_str), "lesen" | "quiz" | "probe") || (p.len() > 1 && matches!(p[0].as_str(), "karten" | "chat"))));
+    let vertieft = Memo::new(move |_| pfad.with(|p| matches!(p.first().map_or("", String::as_str), "lesen" | "quiz" | "probe") || (p.len() > 1 && matches!(p[0].as_str(), "karten" | "chat")) || (p.len() > 1 && p[0] == "anfrage" && p[1] != "neu")));
     let wurzel = Memo::new(move |_| pfad.with(|p| p.is_empty() || (p.len() == 1 && matches!(p[0].as_str(), "zettel" | "lernen" | "karten" | "chat" | "fortschritt" | "profil"))));
     let zurueck = move |_| { let h = window().history().ok(); if h.as_ref().and_then(|h| h.length().ok()).unwrap_or(0) > 1 { let _ = h.map(|h| h.back()); } else { gehe("/") } };
     view! {
@@ -111,6 +125,7 @@ fn App() -> impl IntoView {
                     {move || if wurzel.get() { view! { <span class="marke glas">"Lern-O-Mat"</span> }.into_any() } else { view! { <button type="button" class="glas rund" aria-label="Zurück" on:click=zurueck><Symbol name="zurueck"/></button> }.into_any() }}
                     <div class="glas gruppe">
                         <Show when=move || admin.get() == Some(true) && wurzel.get()><a class="rund" href="#/neu" aria-label="Lernzettel erstellen"><Symbol name="plus"/></a></Show>
+                        <a class="rund" href="#/neues" aria-label=move || match post.zahl() { 0 => "Benachrichtigungen".to_string(), n => format!("Benachrichtigungen, {n} neu") }><Symbol name="glocke"/>{move || anfragen::zahl(post.zahl())}</a>
                         <button type="button" class="rund" aria-label="Einstellungen" on:click=move |_| stil.blatt.set(true)><Symbol name="regler"/></button>
                     </div>
                 </div>

@@ -1,5 +1,6 @@
 //! Lernzettel erstellen: Angaben, Fotos, Text prüfen, Themen prüfen, Fortschritt. Dazu die Aufschriebe.
 use crate::{bild, konto::{SchulFelder, Sicher}, netz::*};
+use gemeinsam::anfragen::{Anfrage, AusAnfrage, klasse_aus, themen_vorschlag};
 use gemeinsam::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -57,16 +58,28 @@ pub fn umfang_aus(stellung: usize) -> Umfang { [Umfang::Kurz, Umfang::Mittel, Um
 /// Themen aus dem Textfeld: eins je Zeile, ohne Aufzählungszeichen.
 pub fn themen_aus(t: &str) -> Vec<String> { t.lines().map(|z| z.trim().trim_start_matches(['-', '*', '•']).trim().to_string()).filter(|z| !z.is_empty()).collect() }
 
+/// `von`: Nummer der Lernzettel-Anfrage, deren Angaben schon eingetragen sein sollen, sonst 0.
 #[component]
-pub fn Neu() -> impl IntoView {
-    let quelle = RwSignal::new(0usize);
+pub fn Neu(von: i64) -> impl IntoView {
+    if von > 0 { lade::<Anfrage>(format!("/api/anfragen/{von}")).zeige(|a| view! { <Formular von=Some(a)/> }).into_any() } else { view! { <Formular von=None/> }.into_any() }
+}
+
+#[component]
+fn Formular(von: Option<Anfrage>) -> impl IntoView {
+    let anfrage = von.as_ref().map(|a| a.kurz.id);
+    let material = von.as_ref().map_or(0, |a| a.material.len());
+    let mitnehmen = RwSignal::new(material > 0);
+    let quelle = RwSignal::new(usize::from(anfrage.is_some() && material == 0));
     let internet = Memo::new(move |_| quelle.get() == 1);
     let laufend = lade::<Vec<Vorhaben>>("/api/vorhaben");
     let ki = lade::<KiStatus>("/api/ki");
     let seiten = lade::<Vec<Seite_>>("/api/seiten");
-    let fach = RwSignal::new(gemerkt("fach").unwrap_or_else(|| "Deutsch".into()));
-    let klasse = RwSignal::new(gemerkt("klasse").unwrap_or_else(|| "10".into()));
-    let (werk, themen, umfang, automatisch) = (RwSignal::new(String::new()), RwSignal::new(String::new()), RwSignal::new(1usize), RwSignal::new(false));
+    let fach = RwSignal::new(von.as_ref().map(|a| a.kurz.fach.clone()).or_else(|| gemerkt("fach")).unwrap_or_else(|| "Deutsch".into()));
+    let fremdes_fach = fach.get_untracked();
+    let fremdes_fach = (!FAECHER.contains(&fremdes_fach.as_str())).then_some(fremdes_fach);
+    let klasse = RwSignal::new(von.as_ref().and_then(|a| klasse_aus(&a.kurz.klasse)).map(|k| k.to_string()).or_else(|| gemerkt("klasse")).unwrap_or_else(|| "10".into()));
+    let vorgabe = von.as_ref().map(|a| themen_vorschlag(&a.kurz.titel, &a.beschreibung).join("\n")).unwrap_or_default();
+    let (werk, themen, umfang, automatisch) = (RwSignal::new(String::new()), RwSignal::new(vorgabe), RwSignal::new(1usize), RwSignal::new(false));
     let (schule, recherche) = (SchulFelder::gemerkt(), RwSignal::new(true));
     let (auswahl, fehler, laeuft, info) = (RwSignal::new(HashSet::<i64>::new()), RwSignal::new(String::new()), RwSignal::new(false), RwSignal::new(String::new()));
 
@@ -92,8 +105,7 @@ pub fn Neu() -> impl IntoView {
         ev.prevent_default();
         laeuft.set(true);
         fehler.set(String::new());
-        merke("fach", &fach.get_untracked());
-        merke("klasse", &klasse.get_untracked());
+        if anfrage.is_none() { merke("fach", &fach.get_untracked()); merke("klasse", &klasse.get_untracked()); }
         let (land, schulart) = schule.schule();
         spawn_local(async move {
             let a = NeuesVorhaben {
@@ -104,15 +116,24 @@ pub fn Neu() -> impl IntoView {
                 internet: internet.get_untracked(), recherche: recherche.get_untracked(), land, schulart, pfad: None,
             };
             if a.internet && a.themen.is_empty() { fehler.set("Gib mindestens ein Thema an. Dann weiß die App, wonach sie suchen soll.".into()); laeuft.set(false); return; }
-            match sende::<Vorhaben>("POST", "/api/vorhaben", &a).await { Ok(v) => gehe(&format!("/vorhaben/{}", v.id)), Err(e) => { fehler.set(e); laeuft.set(false); } }
+            let r = match anfrage {
+                Some(n) => sende::<i64>("POST", &format!("/api/anfragen/{n}/erstellen"), &AusAnfrage { angaben: a, material: mitnehmen.get_untracked() }).await,
+                None => sende::<Vorhaben>("POST", "/api/vorhaben", &a).await.map(|v| v.id),
+            };
+            match r { Ok(v) => gehe(&format!("/vorhaben/{v}")), Err(e) => { fehler.set(e); laeuft.set(false); } }
         });
     };
     view! {
-        {move || laufend.wert.get().and_then(Result::ok).filter(|l| !l.is_empty()).map(|l| view! { <div class="zettel"><h2>"Laufende Aufträge"</h2>{l.into_iter().map(|v| view! {
+        {move || laufend.wert.get().and_then(Result::ok).filter(|l| anfrage.is_none() && !l.is_empty()).map(|l| view! { <div class="zettel"><h2>"Laufende Aufträge"</h2>{l.into_iter().map(|v| view! {
             <a class="zeile" href=format!("#/vorhaben/{}", v.id)><span>{format!("{} vom {}", v.angaben.fach, datum(v.erstellt))}<br/><span class="leise">{v.schritt.clone()}</span></span><span class="schild">{phase_text(v.phase)}</span></a>
         }).collect_view()}</div> })}
         <form class="zettel" on:submit=los>
             <h1>"Lernzettel erstellen"</h1>
+            {von.map(|a| view! { <div class="box"><p><strong>{format!("Aus der Anfrage „{}“", a.kurz.titel)}</strong><br/><span class="leise">{a.kurz.nutzer.map(|n| format!("von {}", n.1))}</span></p>
+                <p class="abschrift">{a.beschreibung}</p>
+                <p class="leise">"Titel und Stichpunkte stehen unten schon bei den Themen. An die KI geht nur, was du unten eingibst."</p>
+                {(material > 0).then(|| view! { <label class="wahl"><input type="checkbox" bind:checked=mitnehmen/><span>{if material == 1 { "1 Seite Material mitnehmen".to_string() } else { format!("{material} Seiten Material mitnehmen") }}<br/><span class="leise">"Wird abgelesen wie Fotos deiner Aufschriebe."</span></span></label> })}
+            </div> })}
             <p><strong>"Woraus soll der Lernzettel entstehen?"</strong></p>
             <Regler stellung=quelle stufen=&["Meine Aufschriebe", "Internet"] name="Woraus der Lernzettel entsteht"/>
             <p class="leise">{move || if internet.get() { "Die App sucht zu deinen Themen im Bildungsplan und auf geprüften Fachseiten. Findet sie dort nichts, nimmt sie Wikipedia und schreibt das dazu. Fotos brauchst du nicht. Ins Internet gehen nur Suchwörter zum Thema, nie deine Aufschriebe." } else { "Nur was in deinen Aufschrieben steht, kommt in den Lernzettel." }}</p>
@@ -125,6 +146,7 @@ pub fn Neu() -> impl IntoView {
             {schule.ohne_klasse()}
             <label for="fach">"Fach"</label>
             <select id="fach" on:change=move |ev| { fach.set(event_target_value(&ev)); auswahl.set(HashSet::new()); }>
+                {fremdes_fach.map(|f| view! { <option selected=true>{f}</option> })}
                 {FAECHER.iter().map(|f| view! { <option selected=fach.with_untracked(|x| x == f)>{*f}</option> }).collect_view()}
             </select>
             <label for="klasse">"Klasse"</label>
@@ -153,7 +175,7 @@ pub fn Neu() -> impl IntoView {
             <Show when=move || !internet.get()><label class="wahl"><input type="checkbox" bind:checked=recherche/><span>"Mit Bildungsplan und Fachquellen vergleichen"<br/><span class="leise">"Zeigt Widersprüche und was laut Bildungsplan fehlt. Am Inhalt ändert das nichts."</span></span></label></Show>
             <label class="wahl"><input type="checkbox" bind:checked=automatisch/><span>"Ohne Nachfragen durchlaufen lassen"</span></label>
             <p class="fehler" role="alert">{fehler}</p>
-            <button disabled=laeuft>{move || if laeuft.get() { "Einen Moment …" } else if internet.get() { "Lernzettel erstellen" } else { "Weiter zu den Fotos" }}</button>
+            <button disabled=laeuft>{move || if laeuft.get() { "Einen Moment …" } else if internet.get() && !mitnehmen.get() { "Lernzettel erstellen" } else { "Weiter zu den Fotos" }}</button>
         </form>
         <a class="knopf alt" href="#/aufschriebe">"Meine Aufschriebe ansehen"</a>
     }
@@ -204,6 +226,7 @@ pub fn Seite(id: i64) -> impl IntoView {
         view! {
             <p class="leise">{kopf}</p>
             {innen}
+            {v.anfrage.map(|(a, t)| view! { <div class="zettel"><h2>"Aus einer Anfrage"</h2><p>{format!("„{t}“")}</p><a class="knopf alt" href=format!("#/anfrage/{a}")>{if v.zettel.is_some() { "Zur Anfrage: freigeben und verknüpfen" } else { "Zur Anfrage" }}</a></div> })}
             {v.pfad.map(|p| view! { <div class="zettel"><h2>"Dein Lernpfad ist bereit"</h2><a class="knopf" href=format!("#/pfad/{p}")>"Lernpfad öffnen"</a></div> })}
             {v.zettel.map(|z| view! { <div class="zettel"><h2>"Dein Lernzettel"</h2><ul>{v.kapitel.iter().map(|k| view! { <li>{k.clone()}</li> }).collect_view()}</ul><a class="knopf" href=format!("#/zettel/{z}")>"Lernzettel öffnen"</a></div> })}
             {probleme.then(|| view! { <div class="zettel"><h2>"Nicht geklappt"</h2>

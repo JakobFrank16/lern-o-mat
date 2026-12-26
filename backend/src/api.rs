@@ -102,7 +102,7 @@ fn vorhaben_ganz(m: &Mitte, id: i64) -> R<Vorhaben> {
     let pfad = if angaben.pfad.is_some() { pfad_zu(m, id)? } else { None };
     let erstellt = m.db.zahl("SELECT erstellt FROM vorhaben WHERE id = ?", [id])?;
     let offen = m.db.zahl("SELECT count(*) FROM auftraege WHERE vorhaben = ? AND status IN ('wartet', 'laeuft')", [id])? > 0;
-    Ok(Vorhaben { id, angaben, phase, seiten, themen, schritt, fehler, kapitel, zettel, pfad, offen, erstellt })
+    Ok(Vorhaben { id, angaben, phase, seiten, themen, schritt, fehler, kapitel, zettel, pfad, offen, erstellt, anfrage: crate::anfragen::zu_vorhaben(m, id)? })
 }
 
 fn pfad_zu(m: &Mitte, vorhaben: i64) -> R<Option<i64>> {
@@ -124,7 +124,13 @@ pub async fn vorhaben_liste(State(m): State<Mitte>, _: Admin) -> R<Json<Vec<Vorh
     Ok(Json(ids.into_iter().map(|i| vorhaben_ganz(&m, i).map(|mut v| { for s in &mut v.seiten { s.text = s.text.take().map(|_| String::new()); s.stellen.clear(); } v })).collect::<R<_>>()?))
 }
 
-pub async fn vorhaben_neu(State(m): State<Mitte>, _: Admin, Json(mut a): Json<NeuesVorhaben>) -> R<Json<Vorhaben>> {
+pub async fn vorhaben_neu(State(m): State<Mitte>, _: Admin, Json(a): Json<NeuesVorhaben>) -> R<Json<Vorhaben>> {
+    let id = vorhaben_anlegen(&m, a, false).await?;
+    Ok(Json(vorhaben_ganz(&m, id)?))
+}
+
+/// `fotos_folgen`: Auch mit Internet erst auf die Fotos warten.
+pub async fn vorhaben_anlegen(m: &Mitte, mut a: NeuesVorhaben, fotos_folgen: bool) -> R<i64> {
     a.fach = a.fach.trim().chars().take(40).collect();
     a.werk = a.werk.trim().chars().take(120).collect();
     a.themen = a.themen.iter().map(|t| t.trim().chars().take(200).collect::<String>()).filter(|t| !t.is_empty()).collect();
@@ -133,15 +139,15 @@ pub async fn vorhaben_neu(State(m): State<Mitte>, _: Admin, Json(mut a): Json<Ne
     if a.internet && a.themen.is_empty() { return Err(Fehler::eingabe("Gib mindestens ein Thema an. Ohne Thema weiß die App nicht, wonach sie suchen soll.")); }
     if let Some(p) = &mut a.pfad { p.titel = pfad_pruefen(&p.titel, p.datum, p.ziel)?; }
     if a.themen.len() > 40 { return Err(Fehler::eingabe("Höchstens 40 Themen auf einmal.")); }
-    if !a.werk.is_empty() && namen(&m, &a.werk)?.is_empty() && let Some(n) = ki::schlage_nach(&m, &a.werk).await {
+    if !a.werk.is_empty() && namen(m, &a.werk)?.is_empty() && let Some(n) = ki::schlage_nach(m, &a.werk).await {
         m.db.tu("INSERT OR REPLACE INTO werke VALUES (?, ?)", params![a.werk, als_json(&n)])?;
     }
     let themen: Vec<Thema> = a.themen.iter().map(|t| Thema { titel: t.clone(), seiten: vec![] }).collect();
     let id = m.db.neu("INSERT INTO vorhaben (angaben, phase, themen, erstellt) VALUES (?, ?, ?, ?)", params![als_json(&a), phase_text(Phase::Hochladen), als_json(&themen), jetzt()])?;
     for s in &a.seiten { m.db.tu("INSERT OR IGNORE INTO vorhaben_seiten SELECT ?, id FROM seiten WHERE id = ? AND text IS NOT NULL", [id, *s])?; }
     // Mit Internet braucht es keine Fotos: gleich schreiben, mit Aufschrieben vorher zuordnen.
-    if a.internet { if texte(&m, id)?.is_empty() { ki::erstellen_starten(&m, id)?; } else { ki::zuordnung_starten(&m, id)?; } }
-    Ok(Json(vorhaben_ganz(&m, id)?))
+    if a.internet && !fotos_folgen { if texte(m, id)?.is_empty() { ki::erstellen_starten(m, id)?; } else { ki::zuordnung_starten(m, id)?; } }
+    Ok(id)
 }
 
 pub async fn vorhaben_eins(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> R<Json<Vorhaben>> { Ok(Json(vorhaben_ganz(&m, id)?)) }
@@ -152,14 +158,16 @@ pub fn ist_jpeg(b: &[u8]) -> R<()> {
     Ok(())
 }
 
-pub async fn foto(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, bild: Bytes) -> R<Json<i64>> {
-    let (a, _) = erwarte(&m, id, Phase::Hochladen)?;
-    ist_jpeg(&bild)?;
+pub async fn foto(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, bild: Bytes) -> R<Json<i64>> { Ok(Json(foto_dazu(&m, id, &bild).await?)) }
+
+pub async fn foto_dazu(m: &Mitte, id: i64, bild: &[u8]) -> R<i64> {
+    let (a, _) = erwarte(m, id, Phase::Hochladen)?;
+    ist_jpeg(bild)?;
     let seite = m.db.neu("INSERT INTO seiten (fach, werk, erstellt) VALUES (?, ?, ?)", params![a.fach, a.werk, jetzt()])?;
-    tokio::fs::write(m.fotos().join(format!("{seite}.jpg")), &bild).await.map_err(|_| Fehler::intern("Foto speichern"))?;
+    tokio::fs::write(m.fotos().join(format!("{seite}.jpg")), bild).await.map_err(|_| Fehler::intern("Foto speichern"))?;
     m.db.tu("INSERT INTO vorhaben_seiten VALUES (?, ?)", [id, seite])?;
-    ki::beauftrage(&m, "lesen", Some(id), seite)?;
-    Ok(Json(seite))
+    ki::beauftrage(m, "lesen", Some(id), seite)?;
+    Ok(seite)
 }
 
 pub async fn hochgeladen(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> Leer {

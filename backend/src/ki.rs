@@ -76,6 +76,7 @@ pub async fn arbeite(m: Mitte) {
         if jetzt() - zuletzt_aufgeraeumt > 3600 {
             if let Err(f) = crate::lernen::aufraeumen(&m) { eprintln!("Lernpfade aufräumen: {}", f.1); }
             abschrift::aufraeumen(&m);
+            if let Err(f) = crate::anfragen::aufraeumen(&m) { eprintln!("Anfragen aufräumen: {}", f.1); }
             if m.ki.eingerichtet() { m.ki.aufraeumen().await; }
             alte_reste(&m);
             zuletzt_aufgeraeumt = jetzt();
@@ -134,8 +135,9 @@ fn alte_reste(m: &Mitte) {
         let alt = f.metadata().and_then(|x| x.modified()).ok().and_then(|x| x.elapsed().ok()).is_some_and(|x| x.as_secs() > 86400);
         let name = f.file_name().to_string_lossy().into_owned();
         // Wartet das Foto noch auf den KI-Rechner, bleibt es liegen.
-        let gebraucht = name.split_once('.').and_then(|(n, _)| n.trim_start_matches(['t', 'c', 'p']).parse::<i64>().ok()).is_some_and(|ziel| {
+        let gebraucht = name.split_once('.').and_then(|(n, _)| n.trim_start_matches(['t', 'c', 'p', 'a']).parse::<i64>().ok()).is_some_and(|ziel| {
             if name.starts_with('p') { return abschrift::gebraucht(m, ziel); }
+            if name.starts_with('a') { return crate::anfragen::gebraucht(m, ziel); }
             let sql = if name.starts_with('t') { "SELECT count(*) FROM auftraege WHERE id = ? AND status IN ('wartet', 'laeuft')" }
                 else if name.starts_with('c') { "SELECT count(*) FROM chat_bilder b JOIN nachrichten n ON n.chat = b.chat WHERE b.id = ? AND n.stand IN ('wartet', 'laeuft')" }
                 else { "SELECT count(*) FROM auftraege WHERE art = 'lesen' AND ziel = ? AND status IN ('wartet', 'laeuft')" };

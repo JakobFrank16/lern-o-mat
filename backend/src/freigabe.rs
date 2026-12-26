@@ -32,7 +32,10 @@ pub fn zugang(c: &Connection, zettel: i64) -> rusqlite::Result<BTreeSet<i64>> {
 /// `vorher`: der `zugang` vor der Änderung. Liefert Fotos, die nach dem Abschluss mit `abschrift::fotos_weg` zu löschen sind.
 pub fn neu_dabei(c: &Connection, zettel: i64, vorher: &BTreeSet<i64>) -> rusqlite::Result<Vec<i64>> {
     let mut fotos = vec![];
-    for n in zugang(c, zettel)?.difference(vorher) { fotos.extend(crate::lernen::von_vorn(c, *n, zettel)?); }
+    for n in zugang(c, zettel)?.difference(vorher) {
+        fotos.extend(crate::lernen::von_vorn(c, *n, zettel)?);
+        crate::anfragen::jetzt_frei(c, *n, zettel)?;
+    }
     Ok(fotos)
 }
 

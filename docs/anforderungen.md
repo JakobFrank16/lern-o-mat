@@ -1,6 +1,6 @@
 # Lern-O-Mat: Anforderungen
 
-Stand: 25.12.2026. Version 1 ist mit dem Auftraggeber abgestimmt, die Erweiterung (Gruppen, Anfragen, Mistral, Recherche) folgt seinem Auftrag vom 24.12.2026.
+Stand: 25.12.2026. Version 1 ist mit dem Auftraggeber abgestimmt, die Erweiterung (Gruppen, Anfragen, Mistral, Recherche) folgt seinem Auftrag vom 24.12.2026, die Lernzettel-Anfragen dem vom 26.12.2026.
 
 ## Personen und Zugang
 
@@ -15,7 +15,7 @@ Stand: 25.12.2026. Version 1 ist mit dem Auftraggeber abgestimmt, die Erweiterun
 - **Personengruppen** legt der Admin in der Verwaltung an. Eine Person darf in mehreren sein.
 - **Einzelne Teile:** Der Admin kann Lernzettel, Quiz und jede Probearbeit auch einzeln je Gruppe freigeben und einzeln zurücknehmen. Beides gilt sofort. Es gibt nur ein Original, keine Kopien. Eine Übersicht zeigt je Freigabe Material, Gruppe, Personen und Datum.
 - Wer nur Teile sieht, bekommt auch über die Schnittstelle, im Chat und in der Datei nur diese. Der Lernpfad braucht Lernzettel und Quiz.
-- E-Mails (neue Anfrage, freigeschaltet) verschickt die App nur, wenn ein Postausgang eingerichtet ist.
+- E-Mails (neue Anfrage, freigeschaltet, Neues zu Lernzettel-Anfragen) verschickt die App nur, wenn ein Postausgang eingerichtet ist.
 - Beim Link wählt der Admin, welche Lernzettel er freigibt. Die Auswahl lässt sich später ändern und gilt sofort für alle, die den Link benutzt haben. Wer schon ein Konto hat, schaltet mit dem Link weitere Zettel frei. Ein gesperrter Link nimmt niemanden mehr auf, bestehende Freigaben bleiben.
 - Zusätzlich kann der Admin einen Zettel für alle Konten freigeben.
 - Passwort vergessen: Der Admin erzeugt einen einmaligen Link.
@@ -56,6 +56,20 @@ Lokale Modelle verlesen vor allem Namen und Fachbegriffe, seltener u und v. Nach
 5. **Zusammenhang:** Das Sprachmodell bewertet nur die markierten Stellen.
 
 Eindeutige Fälle werden berichtigt und sichtbar gekennzeichnet, unklare dem Admin vorgelegt. Nichts wird unbemerkt geändert.
+
+## Lernzettel-Anfragen
+
+- Mitschüler können sich Lernzettel **wünschen**, erstellen und freigeben kann sie nur der Admin. Das prüft der Server bei jedem Aufruf.
+- Eine Anfrage hat Titel, Fach und Beschreibung, freiwillig Klasse oder Kurs, Material und eine Nachricht. Material sind Fotos oder PDFs (vom Gerät in Bilder zerlegt), höchstens 20 Seiten auf einmal und 60 am Tag. Word-Dateien nimmt die App nicht.
+- Höchstens 5 neue Anfragen am Tag und 10 offene je Person, 6 Nachrichten in der Minute und 60 am Tag.
+- Jede Anfrage hat einen eigenen Verlauf zwischen der Person und dem Admin. Es gibt keinen gemeinsamen Chat: Fremde Anfragen, Nachrichten und Bilder sind für andere nicht vorhanden (404).
+- Stände: Neu eingereicht, Wird geprüft, Angenommen, In Bearbeitung, Fertiggestellt, Abgelehnt. Ändern kann sie nur der Admin. Jede Änderung steht dauerhaft im Verlauf.
+- Der Admin sieht alle Anfragen in der Verwaltung, Neues hervorgehoben, und filtert nach Fach, Person und Stand.
+- **Erstellen aus einer Anfrage** öffnet das übliche Formular. Fach, Klasse und Themen sind eingetragen (Titel, je Stichpunkt der Beschreibung ein Thema), die Beschreibung steht daneben. An die KI geht nur, was im Formular steht. Das Material wird auf Wunsch als Seiten übernommen und behandelt wie Heftfotos: nur an den eigenen KI-Rechner.
+- **Verknüpfen:** Der Admin verbindet den fertigen Lernzettel mit der Anfrage, auch einen schon vorhandenen. Sie ist dann „Fertiggestellt“. Verknüpfen gibt nichts frei, das bleibt bei der üblichen Freigabe. Titel und Link sieht die Person erst, wenn der Zettel für sie freigegeben ist, und erfährt auch das.
+- **Neuigkeiten** zeigt die Glocke oben mit einer Zahl. Mitschüler: Anfrage eingegangen, Antwort, neuer Stand, Lernzettel fertig, freigegeben. Admin: neue Anfragen und Nachrichten. Die App fragt jede halbe Minute nach, im offenen Verlauf alle 6 Sekunden. Ist die App zu, kommt höchstens eine E-Mail, ohne Inhalt und nur mit Postausgang.
+- Anfragen und Verlauf bleiben gespeichert, bis das Konto gelöscht wird. Material verschwindet 30 Tage nach dem Abschluss, nie abgeschicktes nach einem Tag.
+- In die Vorschau kommen keine Anfragen.
 
 ## Lernen
 

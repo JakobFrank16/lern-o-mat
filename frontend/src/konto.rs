@@ -221,7 +221,8 @@ pub fn Verwaltung(admin: bool) -> impl IntoView {
             <button class="alt" disabled=gesperrt on:click=abmelden>"Abmelden"</button>
             {gesperrt.then(|| view! { <p class="leise">"In der Vorschau ausgeschaltet."</p> })}
         </div>
-        {admin.then(|| view! { <div class="zettel"><h2>"Verwaltung"</h2><p>"Anfragen, Gruppen, Freigaben, Links und KI."</p><a class="knopf" href="#/admin">"Verwaltung öffnen"</a></div> })}
+        {admin.then(|| view! { <div class="zettel"><h2>"Verwaltung"</h2><p>"Anfragen, Gruppen, Freigaben, Links und KI."</p><a class="knopf" href="#/admin">"Verwaltung öffnen"</a><a class="knopf alt" href="#/admin/wuensche">"Lernzettel-Anfragen"</a></div> })}
+        {(!admin).then(|| view! { <crate::anfragen::Einstieg/> })}
         <MeineSchule/>
     }
 }
