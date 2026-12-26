@@ -250,8 +250,8 @@ pub async fn erstellen(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, Js
     let mut bilder = vec![];
     for s in seiten { bilder.push(tokio::fs::read(datei(&m, s)).await.map_err(|_| Fehler::intern("Material lesen"))?); }
     // Mit Material wartet das Erstellen auf der Seite mit den Fotos, damit sich noch welche ergänzen lassen.
-    let v = api::vorhaben_anlegen(&m, x.angaben, !bilder.is_empty()).await?;
-    for b in &bilder { api::foto_dazu(&m, v, b).await?; }
+    let v = api::vorhaben_anlegen(&m, gemeinsam::NeuesVorhaben { fotos: x.angaben.fotos || !bilder.is_empty(), ..x.angaben }).await?;
+    for b in &bilder { let s = api::foto_dazu(&m, v, b).await?; m.db.tu("UPDATE seiten SET fremd = 1 WHERE id = ?", [s])?; }
     let mut c = m.db.sperre();
     let t = c.transaction()?;
     t.execute("UPDATE anfragen SET vorhaben = ? WHERE id = ?", [v, id])?;

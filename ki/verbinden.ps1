@@ -11,6 +11,7 @@ Ausführlich: docs/ki-verbindung.md
 #>
 param(
     [string]$Server = 'https://ki.apps.diefranks.eu',
+    [string]$App = 'https://lern-o-mat.apps.diefranks.eu',
     [string]$Name = $env:COMPUTERNAME,
     [switch]$Status,
     [switch]$Neu,
@@ -21,6 +22,7 @@ $ProgressPreference = 'SilentlyContinue'   # sonst lädt Windows PowerShell sehr
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 $Server = $Server.TrimEnd('/')
+$App = $App.TrimEnd('/')
 $Ollama = 'http://127.0.0.1:11434'
 $Modell = 'lern-o-mat-vl:8b'
 $Grundmodell = 'qwen3-vl:8b-instruct'
@@ -33,37 +35,27 @@ $Zugang = Join-Path $Ordner 'worker-lern-o-mat.json'
 function Gut($text) { Write-Host "  ok  $text" -ForegroundColor Green }
 function Schlecht($text) { Write-Host "  --  $text" -ForegroundColor Yellow }
 
-function Rufe($methode, $pfad, $token, $daten) {
-    $a = @{ Method = $methode; Uri = "$Server$pfad"; TimeoutSec = 30; Headers = @{}; UseBasicParsing = $true }
-    if ($token) { $a.Headers.Authorization = "Bearer $token" }
-    if ($daten) {
-        $a.ContentType = 'application/json; charset=utf-8'
-        $a.Body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json $daten -Compress))
-    }
-    Invoke-RestMethod @a
-}
-
 function Statuscode($fehler) {
     if ($fehler.Exception.Response) { [int]$fehler.Exception.Response.StatusCode } else { 0 }
 }
 
-# Liefert ein Token für diese Sitzung. Es wird am Ende wieder abgemeldet.
-function Anmelden {
-    $geheim = Read-Host "Passwort für $Server" -AsSecureString
-    $klar = (New-Object Net.NetworkCredential('', $geheim)).Password
-    try {
-        (Rufe POST '/api/login' $null @{ password = $klar; user = 'admin'; device = "verbinden.ps1 ($Name)" }).token
-    } catch {
-        switch (Statuscode $_) {
-            401 { throw 'Das Passwort stimmt nicht.' }
-            429 { throw 'Zu viele Versuche. Warte eine Minute.' }
-            default { throw }
+# Tauscht den Code aus der App gegen einen eigenen Zugang für diesen PC. Ein früherer Zugang mit demselben Namen gilt danach nicht mehr.
+function HoleZugang {
+    Write-Host 'Öffne im Lern-O-Mat „Verwaltung“, dann „KI“, und tippe auf „PC verbinden“.'
+    for ($i = 0; $i -lt 3; $i++) {
+        $daten = ConvertTo-Json @{ code = (Read-Host 'Code'); name = $Name } -Compress
+        try {
+            $a = Invoke-RestMethod -UseBasicParsing -Method Post -TimeoutSec 60 -Uri "$App/api/ki/verbinden" -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($daten))
+            return [pscustomobject]@{ hub = $Server; token = $a.token; id = $a.id }
+        } catch {
+            switch (Statuscode $_) {
+                401 { Schlecht 'Der Code stimmt nicht oder ist abgelaufen.' }
+                502 { throw 'Der KI-Server antwortet nicht. Versuche es später noch einmal.' }
+                default { throw }
+            }
         }
     }
-}
-
-function Abmelden($sitzung) {
-    if ($sitzung) { try { Rufe POST '/api/logout' $sitzung | Out-Null } catch { Schlecht 'Abmelden hat nicht geklappt.' } }
+    throw 'Kein gültiger Code. Hol dir in der App einen neuen und starte noch einmal.'
 }
 
 function LiesZugang {
@@ -152,14 +144,9 @@ if ($Status) { ZeigeStatus; exit }
 if ($Trennen) {
     $z = LiesZugang
     Anhalten
-    if ($z) {
-        $sitzung = Anmelden
-        try {
-            try { Rufe DELETE "/api/workers/$($z.id)" $sitzung | Out-Null } catch { if ((Statuscode $_) -ne 404) { throw } }
-        } finally { Abmelden $sitzung }
-        Remove-Item $Zugang
-    }
+    if ($z) { Remove-Item $Zugang }
     Gut 'Getrennt. Aufträge warten, bis wieder ein PC verbunden ist.'
+    Write-Host 'Nimm den PC noch aus der Liste: im Lern-O-Mat unter „Verwaltung“, „KI“, „Entfernen“.'
     exit
 }
 
@@ -169,14 +156,9 @@ New-Item -ItemType Directory -Force -Path $Ordner | Out-Null
 
 $z = LiesZugang
 if ($Neu -or -not (TokenGilt $z)) {
-    $sitzung = Anmelden
-    try {
-        if ($z -and $z.id) { try { Rufe DELETE "/api/workers/$($z.id)" $sitzung | Out-Null } catch { if ((Statuscode $_) -ne 404) { throw } } }
-        $antwort = Rufe POST '/api/workers' $sitzung @{ name = $Name }
-        $z = [pscustomobject]@{ hub = $Server; token = $antwort.token; id = $antwort.worker.id }
-        # Ohne BOM, sonst kann der Worker die Datei nicht lesen.
-        [IO.File]::WriteAllText($Zugang, (ConvertTo-Json $z))
-    } finally { Abmelden $sitzung }
+    $z = HoleZugang
+    # Ohne BOM, sonst kann der Worker die Datei nicht lesen.
+    [IO.File]::WriteAllText($Zugang, (ConvertTo-Json $z))
     Gut 'Der Server kennt diesen PC.'
 }
 

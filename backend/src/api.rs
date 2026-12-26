@@ -122,22 +122,34 @@ pub async fn vorhaben_liste(State(m): State<Mitte>, _: Admin) -> R<Json<Vec<Vorh
 }
 
 pub async fn vorhaben_neu(State(m): State<Mitte>, _: Admin, Json(a): Json<NeuesVorhaben>) -> R<Json<Vorhaben>> {
-    let id = vorhaben_anlegen(&m, a, false).await?;
+    let id = vorhaben_anlegen(&m, a).await?;
     Ok(Json(vorhaben_ganz(&m, id)?))
 }
 
-/// `fotos_folgen`: Auch mit Internet erst auf die Fotos warten.
-pub async fn vorhaben_anlegen(m: &Mitte, mut a: NeuesVorhaben, fotos_folgen: bool) -> R<i64> {
+/// Lernzettel, für die in den letzten 24 Stunden Claude gewählt wurde.
+fn claude_heute(m: &Mitte) -> R<u32> { Ok(m.db.zahl("SELECT count(*) FROM vorhaben WHERE erstellt > ? AND json_extract(angaben, '$.schreiber') IN ('sonnet', 'opus')", [jetzt() - 86400])? as u32) }
+
+/// Die feste Wahl des Admins, wer neue Lernzettel schreibt.
+fn schreiber(m: &Mitte) -> R<Schreiber> { Ok(m.db.eins("SELECT wert FROM einstellungen WHERE name = 'schreiber'", [], |r| r.get::<_, String>(0))?.map(|s| aus_json(&s)).unwrap_or_default()) }
+
+pub async fn schreiber_setzen(State(m): State<Mitte>, _: Admin, Json(s): Json<Schreiber>) -> Leer {
+    if s != Schreiber::Lokal && m.ki.lokal.is_none() { return Err(Fehler::eingabe("Claude braucht den eigenen KI-Rechner, und der ist nicht eingerichtet.")); }
+    m.db.tu("INSERT OR REPLACE INTO einstellungen VALUES ('schreiber', ?)", [als_json(&s)])?;
+    OK
+}
+
+pub async fn vorhaben_anlegen(m: &Mitte, mut a: NeuesVorhaben) -> R<i64> {
     a.fach = a.fach.trim().chars().take(40).collect();
     a.werk = a.werk.trim().chars().take(120).collect();
     a.themen = a.themen.iter().map(|t| t.trim().chars().take(200).collect::<String>()).filter(|t| !t.is_empty()).collect();
     if a.fach.is_empty() || !(5..=13).contains(&a.klasse) { return Err(Fehler::eingabe("Wähle Fach und Klasse.")); }
     if !LAENDER.contains(&a.land.as_str()) || !SCHULARTEN.contains(&a.schulart.as_str()) { return Err(Fehler::eingabe("Wähle Bundesland und Schulart.")); }
-    if a.internet && a.themen.is_empty() { return Err(Fehler::eingabe("Gib mindestens ein Thema an. Ohne Thema weiß die App nicht, wonach sie suchen soll.")); }
+    if a.internet && !a.fotos && a.themen.is_empty() { return Err(Fehler::eingabe("Gib mindestens ein Thema an. Ohne Thema weiß die App nicht, wonach sie suchen soll.")); }
     if let Some(p) = &mut a.pfad { pfad::wunsch_pruefen(p)?; }
-    // Aus Aufschrieben schreibt immer der eigene KI-Rechner.
-    if !a.internet { a.schreiber = Schreiber::Lokal; }
+    // Es zählt die Einstellung, nicht was die Seite schickt.
+    a.schreiber = schreiber(m)?;
     if a.schreiber != Schreiber::Lokal && m.ki.lokal.is_none() { return Err(Fehler::eingabe("Claude braucht den eigenen KI-Rechner, und der ist nicht eingerichtet.")); }
+    if a.schreiber != Schreiber::Lokal && claude_heute(m)? >= m.ki.claude_je_tag { return Err(Fehler::eingabe(&format!("Heute sind schon {} Lernzettel mit Claude entstanden. Warte bis morgen oder stell unter „Verwaltung“ → „KI“ auf die lokale KI um.", m.ki.claude_je_tag))); }
     if a.themen.len() > 40 { return Err(Fehler::eingabe("Höchstens 40 Themen auf einmal.")); }
     if !a.werk.is_empty() && namen(m, &a.werk)?.is_empty() && let Some(n) = ki::schlage_nach(m, &a.werk).await {
         m.db.tu("INSERT OR REPLACE INTO werke VALUES (?, ?)", params![a.werk, als_json(&n)])?;
@@ -145,10 +157,12 @@ pub async fn vorhaben_anlegen(m: &Mitte, mut a: NeuesVorhaben, fotos_folgen: boo
     let themen: Vec<Thema> = a.themen.iter().map(|t| Thema { titel: t.clone(), seiten: vec![] }).collect();
     let id = m.db.neu("INSERT INTO vorhaben (angaben, phase, themen, erstellt) VALUES (?, ?, ?, ?)", params![als_json(&a), phase_text(Phase::Hochladen), als_json(&themen), jetzt()])?;
     for s in &a.seiten { m.db.tu("INSERT OR IGNORE INTO vorhaben_seiten SELECT ?, id FROM seiten WHERE id = ? AND text IS NOT NULL", [id, *s])?; }
-    // Mit Internet braucht es keine Fotos: gleich schreiben, mit Aufschrieben vorher zuordnen.
-    if a.internet && !fotos_folgen { if texte(m, id)?.is_empty() { ki::erstellen_starten(m, id)?; } else { ki::zuordnung_starten(m, id)?; } }
+    // Mit Internet braucht es keine Fotos. Kommen keine: gleich schreiben, mit Aufschrieben vorher zuordnen.
+    if a.internet && !a.fotos { ohne_fotos(m, id)?; }
     Ok(id)
 }
+
+fn ohne_fotos(m: &Mitte, id: i64) -> R<()> { if texte(m, id)?.is_empty() { ki::erstellen_starten(m, id) } else { ki::zuordnung_starten(m, id) } }
 
 pub async fn vorhaben_eins(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> R<Json<Vorhaben>> { Ok(Json(vorhaben_ganz(&m, id)?)) }
 
@@ -171,9 +185,14 @@ pub async fn foto_dazu(m: &Mitte, id: i64, bild: &[u8]) -> R<i64> {
 }
 
 pub async fn hochgeladen(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> Leer {
-    erwarte(&m, id, Phase::Hochladen)?;
+    let (a, themen) = erwarte(&m, id, Phase::Hochladen)?;
     let seiten = m.db.zahl("SELECT count(*) FROM vorhaben_seiten WHERE vorhaben = ?", [id])?;
-    if seiten == 0 { return Err(Fehler::eingabe("Füge Fotos deiner Aufschriebe hinzu. Ohne Aufschriebe geht es nur mit Internet.")); }
+    if seiten == 0 {
+        if !a.internet { return Err(Fehler::eingabe("Füge Fotos deiner Aufschriebe hinzu. Ohne Aufschriebe geht es nur mit Informationen aus dem Internet.")); }
+        if themen.is_empty() { return Err(Fehler::eingabe("Ohne Fotos braucht die App Themen. Füge Fotos hinzu, oder brich ab und gib Themen an.")); }
+        ohne_fotos(&m, id)?;
+        return OK;
+    }
     setze_phase(&m, id, Phase::Lesen)?;
     ki::weiter(&m, id)?;
     OK
@@ -292,11 +311,11 @@ pub async fn ki_status(State(m): State<Mitte>, _: Admin) -> R<Json<KiStatus>> {
     let mut anbieter = vec![];
     for a in m.ki.cloud.iter().chain(&m.ki.lokal) { anbieter.push(KiAnbieter { name: a.name().into(), modell: a.modell.clone(), meldung: m.ki.da(a).await.err().unwrap_or_default() }); }
     let claude = m.ki.claude_da().await;
-    if let Some(f) = &claude { anbieter.push(KiAnbieter { name: "Claude".into(), modell: "Sonnet und Opus über Claude Code, nur auf Wunsch".into(), meldung: f.clone() }); }
+    if let Some(f) = &claude { anbieter.push(KiAnbieter { name: "Claude".into(), modell: "Sonnet und Opus über Claude Code".into(), meldung: f.clone() }); }
     let wartend = m.db.zahl("SELECT count(*) FROM auftraege WHERE status IN ('wartet', 'laeuft')", [])? as u32;
     let verbrauch = m.db.alle("SELECT zweck, anbieter, count(*), sum(ergebnis != 'gut'), sum(eingabe), sum(ausgabe) FROM ki_protokoll WHERE am > ? GROUP BY zweck, anbieter ORDER BY sum(eingabe + ausgabe) DESC", [jetzt() - 30 * 86400],
         |r| Ok(KiVerbrauch { zweck: r.get(0)?, anbieter: r.get(1)?, anfragen: r.get(2)?, fehler: r.get(3)?, eingabe: r.get(4)?, ausgabe: r.get(5)? }))?;
-    Ok(Json(KiStatus { anbieter, wartend, heute: m.ki.heute_verbraucht(), grenze: m.ki.tagesgrenze, hefte_cloud: m.ki.hefte_in_cloud && m.ki.cloud.is_some(), claude, verbrauch }))
+    Ok(Json(KiStatus { anbieter, wartend, heute: m.ki.heute_verbraucht(), grenze: m.ki.tagesgrenze, hefte_cloud: m.ki.hefte_in_cloud && m.ki.cloud.is_some(), claude, schreiber: schreiber(&m)?, claude_heute: (claude_heute(&m)?, m.ki.claude_je_tag), verbrauch }))
 }
 
 /// Alle dürfen wissen, wohin ihre Fragen gehen.

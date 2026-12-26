@@ -20,8 +20,85 @@ fn PasswortFeld(id: &'static str, #[prop(optional)] neu: bool, wert: RwSignal<St
     }
 }
 
+/// Die sechs Ziffern aus der Authenticator-App, auf Wunsch ein Ersatzcode mit Buchstaben.
+#[component]
+fn CodeFeld(wert: RwSignal<String>, #[prop(optional)] ohne_ersatz: bool) -> impl IntoView {
+    let ersatz = RwSignal::new(false);
+    let feld = NodeRef::<leptos::html::Input>::new();
+    Effect::new(move |_| { ersatz.track(); if let Some(f) = feld.get() { let _ = f.focus(); } });
+    view! {
+        <label for="code">{move || if ersatz.get() { "Ersatzcode" } else { "Code aus der Authenticator-App (6 Ziffern)" }}</label>
+        <input id="code" class="code" node_ref=feld autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required maxlength="20"
+            inputmode=move || if ersatz.get() { "text" } else { "numeric" } bind:value=wert/>
+        {(!ohne_ersatz).then(|| view! { <button type="button" class="alt klein" on:click=move |_| { wert.set(String::new()); ersatz.update(|e| *e = !*e); }>{move || if ersatz.get() { "Code aus der App eingeben" } else { "Handy nicht da? Ersatzcode eingeben" }}</button> })}
+    }
+}
+
+/// Anmelden mit Authenticator-App einrichten oder ausschalten. Nur beim Admin.
+#[component]
+fn ZweiterSchritt() -> impl IntoView {
+    let stand = lade::<ZweiFaktor>("/api/zweifaktor");
+    let (passwort, code, fehler, laeuft) = (RwSignal::new(String::new()), RwSignal::new(String::new()), RwSignal::new(String::new()), RwSignal::new(false));
+    let neu = RwSignal::new(None::<ZweiFaktorNeu>);
+    let codes = RwSignal::new(Vec::<String>::new());
+    let kopiert = RwSignal::new(false);
+    let fertig = move |r: Result<(), String>| { laeuft.set(false); code.set(String::new()); match r { Ok(()) => { passwort.set(String::new()); stand.neu(); } Err(e) => fehler.set(e) } };
+    let los = move |ev: web_sys::SubmitEvent, was: u8| {
+        ev.prevent_default();
+        laeuft.set(true);
+        fehler.set(String::new());
+        spawn_local(async move {
+            fertig(match was {
+                0 => sende("PUT", "/api/zweifaktor", &passwort.get_untracked()).await.map(|n| neu.set(Some(n))),
+                1 => sende("POST", "/api/zweifaktor", &code.get_untracked()).await.map(|c| { codes.set(c); neu.set(None); }),
+                _ => sende::<()>("DELETE", "/api/zweifaktor", &code.get_untracked()).await,
+            });
+        });
+    };
+    view! {
+        <div class="zettel">
+            <h2>"Anmelden mit Code"</h2>
+            {move || if codes.with(|c| !c.is_empty()) { view! {
+                <p><strong>"✓ Eingeschaltet."</strong> " Schreib dir diese Ersatzcodes auf. Du brauchst sie, wenn dein Handy weg ist. Jeder gilt einmal."</p>
+                <ul class="ersatzcodes">{codes.get().into_iter().map(|c| view! { <li>{c}</li> }).collect_view()}</ul>
+                <p class="warnung">"Du siehst sie nur jetzt. Bewahre sie nicht nur auf dem Handy auf."</p>
+                <button class="alt" on:click=move |_| { let _ = window().navigator().clipboard().write_text(&codes.with_untracked(|c| c.join("\n"))); kopiert.set(true); }>{move || if kopiert.get() { "Kopiert ✓" } else { "Codes kopieren" }}</button>
+                <button on:click=move |_| { codes.set(Vec::new()); kopiert.set(false); }>"Ich habe sie aufgeschrieben"</button>
+            }.into_any() } else if let Some(n) = neu.get() { view! {
+                <form on:submit=move |ev| los(ev, 1)>
+                    <ol><li>"Öffne auf deinem Handy eine Authenticator-App. Beim iPhone geht auch die App „Passwörter“, sonst zum Beispiel Google Authenticator."</li>
+                        <li>"Scanne damit dieses Bild."</li><li>"Gib die 6 Ziffern ein, die dann in der App stehen."</li></ol>
+                    <img class="qr" src=n.bild alt="QR-Code für die Authenticator-App"/>
+                    <a class="knopf alt" href=n.link>"Auf diesem Handy einrichten"</a>
+                    <details><summary>"Schlüssel abtippen"</summary><p class="link">{n.schluessel}</p></details>
+                    <CodeFeld wert=code ohne_ersatz=true/>
+                    <p class="fehler" role="alert">{fehler}</p>
+                    <button disabled=laeuft>"Einschalten"</button>
+                    <button type="button" class="alt" on:click=move |_| { fehler.set(String::new()); neu.set(None); }>"Abbrechen"</button>
+                </form>
+            }.into_any() } else { stand.zeige(move |s| if s.an { view! {
+                <p>"✓ Eingeschaltet. Beim Anmelden brauchst du dein Passwort und den Code aus der Authenticator-App."</p>
+                <p class=if s.ersatz < 3 { "warnung" } else { "leise" }>{format!("Noch {} Ersatzcodes übrig.", s.ersatz)}{(s.ersatz < 3).then_some(" Schalte den Code aus und wieder ein, dann bekommst du neue.")}</p>
+                <details><summary>"Ausschalten"</summary><form on:submit=move |ev| los(ev, 2)>
+                    <CodeFeld wert=code/>
+                    <p class="fehler" role="alert">{fehler}</p>
+                    <button class="alt weg" disabled=laeuft>"Code ausschalten"</button>
+                </form></details>
+            }.into_any() } else { view! {
+                <p>"Schützt dein Konto zusätzlich: Beim Anmelden brauchst du dann auch einen Code, der auf deinem Handy alle 30 Sekunden wechselt. Ein gestohlenes Passwort reicht nicht mehr."</p>
+                <form on:submit=move |ev| los(ev, 0)>
+                    <PasswortFeld id="passwort" wert=passwort/>
+                    <p class="fehler" role="alert">{fehler}</p>
+                    <button disabled=laeuft>"Einrichten"</button>
+                </form>
+            }.into_any() }).into_any() }}
+        </div>
+    }
+}
+
 #[component]
 pub fn Anmelden() -> impl IntoView {
+    let (code, mit_code) = (RwSignal::new(String::new()), RwSignal::new(false));
     let wer = expect_context::<Wer>().0;
     let (name, passwort, fehler, laeuft) = (RwSignal::new(String::new()), RwSignal::new(String::new()), RwSignal::new(String::new()), RwSignal::new(false));
     let los = move |ev: web_sys::SubmitEvent| {
@@ -29,8 +106,9 @@ pub fn Anmelden() -> impl IntoView {
         laeuft.set(true);
         fehler.set(String::new());
         spawn_local(async move {
-            match sende::<Ich>("POST", "/api/anmelden", &Anmeldung { name: name.get_untracked(), passwort: passwort.get_untracked() }).await {
+            match sende::<Ich>("POST", "/api/anmelden", &Anmeldung { name: name.get_untracked(), passwort: passwort.get_untracked(), code: code.get_untracked() }).await {
                 Ok(i) => wer.set(Some(i)),
+                Err(e) if e == CODE_FEHLT => { mit_code.set(true); laeuft.set(false); }
                 Err(e) => { fehler.set(e); laeuft.set(false); }
             }
         });
@@ -41,6 +119,7 @@ pub fn Anmelden() -> impl IntoView {
             <label for="name">"Name oder E-Mail"</label>
             <input id="name" autocomplete="username" autocapitalize="none" required bind:value=name/>
             <PasswortFeld id="passwort" wert=passwort/>
+            {move || mit_code.get().then(|| view! { <CodeFeld wert=code/> })}
             <p class="fehler" role="alert">{fehler}</p>
             <button disabled=laeuft>"Anmelden"</button>
             <p class="leise">"Noch kein Konto? Öffne den Einladungslink aus deiner Klasse oder frag selbst an."</p>
@@ -170,13 +249,15 @@ pub fn Link(token: String) -> impl IntoView {
         let i = StoredValue::new(i);
         let form = move || { let i = i.get_value();
         let neu = i.art != LinkArt::Passwort;
+        let (code, mit_code) = (RwSignal::new(String::new()), RwSignal::new(false));
         let (name, passwort, fehler, laeuft) = (RwSignal::new(i.name.clone()), RwSignal::new(String::new()), RwSignal::new(String::new()), RwSignal::new(false));
         let los = move |ev: web_sys::SubmitEvent| {
             ev.prevent_default();
             laeuft.set(true);
             fehler.set(String::new());
             spawn_local(async move {
-                match sende::<Ich>("POST", "/api/link", &MitLink { link: token.get_value(), name: name.get_untracked(), passwort: passwort.get_untracked() }).await {
+                match sende::<Ich>("POST", "/api/link", &MitLink { link: token.get_value(), name: name.get_untracked(), passwort: passwort.get_untracked(), code: code.get_untracked() }).await {
+                    Err(e) if e == CODE_FEHLT => { mit_code.set(true); laeuft.set(false); }
                     Ok(i) => { wer.set(Some(i)); gehe("/"); }
                     Err(e) => { fehler.set(e); laeuft.set(false); }
                 }
@@ -191,6 +272,7 @@ pub fn Link(token: String) -> impl IntoView {
                     <p class="leise">"Damit meldest du dich später an."</p>
                 }.into_any() } else { view! { <p>"Für: " <strong>{i.name.clone()}</strong></p> }.into_any() }}
                 <PasswortFeld id="passwort" neu=true wert=passwort/>
+                {move || mit_code.get().then(|| view! { <CodeFeld wert=code/> })}
                 <p class="fehler" role="alert">{fehler}</p>
                 <button disabled=laeuft>{if neu { "Konto anlegen" } else { "Speichern" }}</button>
                 {freischalten.then(|| view! { <button type="button" class="alt" on:click=move |_| hat_konto.set(true)>"Ich habe schon ein Konto"</button> })}
@@ -248,6 +330,7 @@ pub fn Verwaltung(admin: bool) -> impl IntoView {
             {gesperrt.then(|| view! { <p class="leise">"In der Vorschau ausgeschaltet."</p> })}
         </div>
         {admin.then(|| view! { <div class="zettel"><h2>"Verwaltung"</h2><p>"Anfragen, Gruppen, Freigaben, Links und KI."</p><a class="knopf" href="#/admin">"Verwaltung öffnen"</a><a class="knopf alt" href="#/admin/wuensche">"Lernzettel-Anfragen"</a></div> })}
+        {admin.then(|| view! { <ZweiterSchritt/> })}
         {(!admin).then(|| view! { <crate::anfragen::Einstieg/> })}
         <MeineSchule/>
     }

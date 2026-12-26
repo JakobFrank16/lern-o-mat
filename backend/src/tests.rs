@@ -19,7 +19,7 @@ impl App {
             db: ki.db.clone(), ki, netz: quellen::Netz::neu(netz), post: None,
             pruefer: pruefung::Pruefer::lade(std::path::Path::new("gibt-es-nicht")),
             daten: ordner.clone(), neues: tokio::sync::Notify::new(), chat: tokio::sync::Notify::new(), bremse: Default::default(), zaehler: Default::default(), rechnen: tokio::sync::Semaphore::new(2),
-            leerer_hash: String::new(), sicher: true, pause: 20, vorschau: Default::default(),
+            leerer_hash: String::new(), sicher: true, pause: 20, vorschau: Default::default(), koppler: Default::default(),
         });
         Self { m, ordner }
     }
@@ -28,6 +28,8 @@ impl App {
         let r = Request::builder().method(art).uri(pfad).header("cookie", format!("sitzung={sitzung}")).header("content-type", typ).body(body).unwrap();
         wege(self.m.clone()).oneshot(r).await.unwrap()
     }
+
+    async fn schreibt(&self, admin: &str, wer: &str) { assert_eq!(self.ruf("PUT", "/api/ki/schreiber", admin, json!(wer)).await.0, 204, "{wer}"); }
 
     async fn ruf(&self, art: &str, pfad: &str, sitzung: &str, daten: Value) -> (u16, Value) {
         let r = self.roh(art, pfad, sitzung, Body::from(daten.to_string()), "application/json").await;
@@ -593,6 +595,15 @@ async fn mit_internet_braucht_es_themen_aber_keine_fotos() {
     let (_, v) = a.ruf("POST", "/api/vorhaben", &admin, neu(false, json!(["X"]), json!(null))).await;
     assert_eq!(v["phase"], json!("hochladen"));
     assert_eq!(a.ruf("POST", &format!("/api/vorhaben/{}/hochgeladen", v["id"]), &admin, json!(null)).await.0, 400);
+    // Kommen vielleicht noch Fotos, wartet auch der Weg mit Internet. Ohne Fotos geht es dann nur mit Themen weiter.
+    for (themen, soll) in [(json!([]), 400), (json!(["X"]), 204)] {
+        let mut d = neu(true, themen, json!(null));
+        d["fotos"] = json!(true);
+        let (s, v) = a.ruf("POST", "/api/vorhaben", &admin, d).await;
+        assert_eq!((s, &v["phase"]), (200, &json!("hochladen")));
+        assert_eq!(a.ruf("POST", &format!("/api/vorhaben/{}/hochgeladen", v["id"]), &admin, json!(null)).await.0, soll);
+        if soll == 204 { assert_eq!(a.hole(&admin, &format!("/api/vorhaben/{}", v["id"])).await["phase"], json!("erstellen")); }
+    }
     // Mit Internet wird gleich geschrieben, danach entsteht der Lernpfad.
     let (_, v) = a.ruf("POST", "/api/vorhaben", &admin, neu(true, json!(["X", "Y"]), json!({"titel": "Test", "datum": morgen, "ziel": 2}))).await;
     assert_eq!((&v["phase"], &v["pfad"]), (&json!("erstellen"), &json!(null)));
@@ -1251,52 +1262,65 @@ async fn falscher_connector(kaputt: &'static str) -> (String, Arc<std::sync::Mut
 async fn claude_schreibt_lernzettel_nur_wenn_gewaehlt() {
     let (netz, _) = falsches_netz().await;
     let (pc, gesehen) = falscher_connector("").await;
-    let neu = |schreiber: &str, internet: bool| json!({"fach": "Biologie", "klasse": 11, "werk": "", "umfang": "kurz", "themen": ["Zellatmung"], "automatisch": true, "seiten": [], "internet": internet, "schreiber": schreiber});
+    let neu = |internet: bool| json!({"fach": "Biologie", "klasse": 11, "werk": "", "umfang": "kurz", "themen": ["Zellatmung"], "automatisch": true, "seiten": [], "internet": internet});
     let ohne = App::mit(cloud(&pc), None);
     let (admin, ..) = ohne.klasse().await;
-    let (s, f) = ohne.ruf("POST", "/api/vorhaben", &admin, neu("opus", true)).await;
+    let (s, f) = ohne.ruf("PUT", "/api/ki/schreiber", &admin, json!("opus")).await;
     assert!(s == 400 && f.to_string().contains("nicht eingerichtet"), "{f}");
     assert_eq!(ohne.ruf("GET", "/api/ki", &admin, json!(null)).await.1["claude"], json!(null));
 
     // Auch mit Cloud-Dienst geht der Auftrag zu Claude und nirgends sonst hin.
     let a = App::mit(mit_pc(&pc), Some(netz));
-    let (admin, ..) = a.klasse().await;
-    assert_eq!(a.ruf("POST", "/api/vorhaben", &admin, neu("opus", false)).await.1["angaben"]["schreiber"], json!("lokal"), "Aufschriebe bleiben lokal");
+    let (admin, kind, ..) = a.klasse().await;
+    assert_eq!(a.ruf("PUT", "/api/ki/schreiber", &kind, json!("opus")).await.0, 403);
+    let mut geschickt = neu(false);
+    geschickt["schreiber"] = json!("opus");
+    assert_eq!(a.ruf("POST", "/api/vorhaben", &admin, geschickt).await.1["angaben"]["schreiber"], json!("lokal"), "es zählt nur die Einstellung");
+    a.schreibt(&admin, "sonnet").await;
     tokio::spawn(ki::arbeite(a.m.clone()));
     let von = |wer: &str| a.m.db.alle("SELECT DISTINCT zweck FROM ki_protokoll WHERE anbieter = ? ORDER BY zweck", [wer], |r| r.get::<_, String>(0)).unwrap();
     let fertig = || async { a.m.db.zahl("SELECT count(*) FROM auftraege WHERE status != 'fertig'", []).unwrap() == 0 };
-    assert_eq!(a.ruf("POST", "/api/vorhaben", &admin, neu("sonnet", true)).await.0, 200);
+    assert_eq!(a.ruf("POST", "/api/vorhaben", &admin, neu(true)).await.0, 200);
     bis("Claude fertig", fertig).await;
     assert_eq!(von("Claude"), ["bebildern", "recherche", "zettel"]);
     assert!(!von("Mistral").iter().any(|z| ["bebildern", "recherche", "zettel"].contains(&z.as_str())) && von("Eigener KI-Rechner").contains(&"probearbeit".to_string()));
     assert_eq!(a.ruf("GET", "/api/ki", &admin, json!(null)).await.1["claude"], json!(""), "bereit");
-    assert!(gesehen.lock().unwrap().iter().all(|(modell, text)| !modell.starts_with("claude") || !text.contains("HEFTTEXT")));
     assert_eq!(a.m.db.zahl("SELECT count(*) FROM zettel WHERE thema = 'Zellatmung'", []).unwrap(), 1);
-    let vorher = a.m.db.zahl("SELECT count(*) FROM ki_protokoll WHERE anbieter = 'Claude'", []).unwrap();
-    // Kommen Heftseiten dazu, bleibt alles aus diesem Thema beim eigenen Rechner, auch die Grafiken.
-    let seite = a.m.db.neu("INSERT INTO seiten (fach, text, erstellt) VALUES ('Biologie', ?, 1)", ["# Zellatmung\nHEFTTEXT Glucose wird mit Sauerstoff abgebaut, in jeder lebenden Zelle. ".repeat(12)]).unwrap();
-    let mut heft = neu("opus", true);
-    heft["seiten"] = json!([seite]);
-    let (s, v) = a.ruf("POST", "/api/vorhaben", &admin, heft).await;
-    assert_eq!((s, &v["angaben"]["schreiber"]), (200, &json!("opus")));
-    if v["phase"] == json!("hochladen") { assert_eq!(a.ruf("POST", &format!("/api/vorhaben/{}/hochgeladen", v["id"]), &admin, json!(null)).await.0, 204); }
-    bis("mit Heft fertig", || async { fertig().await && a.m.db.zahl("SELECT count(*) FROM zettel WHERE vorhaben = ? AND aus_aufschrieben = 1", [v["id"].as_i64()]).unwrap() == 1 }).await;
-    assert_eq!(a.m.db.zahl("SELECT count(*) FROM ki_protokoll WHERE anbieter = 'Claude'", []).unwrap(), vorher);
-    assert_eq!(a.ruf("POST", "/api/vorhaben", &admin, neu("lokal", true)).await.0, 200);
+    let zahl = || a.m.db.zahl("SELECT count(*) FROM ki_protokoll WHERE anbieter = 'Claude'", []).unwrap();
+    let vorher = zahl();
+    // Seiten von Mitschülern bleiben beim eigenen Rechner, samt Recherche und Grafiken. Die eigenen Aufschriebe darf Claude lesen, mit und ohne Internet.
+    a.schreibt(&admin, "opus").await;
+    for (fremd, internet) in [(true, true), (true, false), (false, true), (false, false)] {
+        let vor = zahl();
+        let wort = if fremd { "FREMDTEXT" } else { "HEFTTEXT" };
+        let seite = a.m.db.neu("INSERT INTO seiten (fach, text, erstellt, fremd) VALUES ('Biologie', ?, 1, ?)", rusqlite::params![format!("# Zellatmung\n{wort} Glucose wird mit Sauerstoff abgebaut, in jeder lebenden Zelle. ").repeat(12), fremd]).unwrap();
+        let mut heft = neu(internet);
+        heft["seiten"] = json!([seite]);
+        let (s, v) = a.ruf("POST", "/api/vorhaben", &admin, heft).await;
+        assert_eq!((s, &v["angaben"]["schreiber"]), (200, &json!("opus")));
+        if v["phase"] == json!("hochladen") { assert_eq!(a.ruf("POST", &format!("/api/vorhaben/{}/hochgeladen", v["id"]), &admin, json!(null)).await.0, 204); }
+        bis("mit Heft fertig", || async { fertig().await && a.m.db.zahl("SELECT count(*) FROM zettel WHERE vorhaben = ? AND aus_aufschrieben = 1", [v["id"].as_i64()]).unwrap() == 1 }).await;
+        assert_eq!(zahl() > vor, !fremd, "fremd {fremd}, Internet {internet}");
+    }
+    let an_claude = |wort: &str| gesehen.lock().unwrap().iter().any(|(modell, text)| modell.starts_with("claude") && text.contains(wort));
+    assert!(an_claude("HEFTTEXT") && !an_claude("FREMDTEXT") && zahl() > vorher);
+    let vorher = zahl();
+    a.schreibt(&admin, "lokal").await;
+    assert_eq!(a.ruf("POST", "/api/vorhaben", &admin, neu(true)).await.0, 200);
     bis("lokal fertig", fertig).await;
-    assert_eq!(a.m.db.zahl("SELECT count(*) FROM ki_protokoll WHERE anbieter = 'Claude'", []).unwrap(), vorher);
+    assert_eq!(zahl(), vorher);
 }
 
 #[tokio::test]
 async fn claude_und_eigener_rechner_halten_sich_nicht_auf() {
-    let neu = |schreiber: &str| json!({"fach": "Biologie", "klasse": 11, "werk": "", "umfang": "kurz", "themen": ["Zellatmung"], "automatisch": true, "seiten": [], "internet": true, "schreiber": schreiber});
+    let neu = || json!({"fach": "Biologie", "klasse": 11, "werk": "", "umfang": "kurz", "themen": ["Zellatmung"], "automatisch": true, "seiten": [], "internet": true});
     // Einmal fehlt Ollama, einmal ist das Claude-Limit erreicht. Der ältere Auftrag wartet, der andere wird fertig.
     for (kaputt, erst, dann) in [("test", "lokal", "sonnet"), ("claude-code/sonnet", "sonnet", "lokal")] {
         let ki = anbieter::tests::ki(Some(anbieter::tests::anbieter(anbieter::Art::Connector, &falscher_connector(kaputt).await.0)), None);
         let a = App::mit(ki, Some(falsches_netz().await.0));
         let (admin, ..) = a.klasse().await;
         let mut ids = vec![];
-        for s in [erst, dann] { ids.push(a.ruf("POST", "/api/vorhaben", &admin, neu(s)).await.1["id"].as_i64().unwrap()); }
+        for s in [erst, dann] { a.schreibt(&admin, s).await; ids.push(a.ruf("POST", "/api/vorhaben", &admin, neu()).await.1["id"].as_i64().unwrap()); }
         tokio::spawn(ki::arbeite(a.m.clone()));
         let da = |v: i64| a.m.db.zahl("SELECT count(*) FROM zettel WHERE vorhaben = ?", [v]).unwrap();
         bis(&format!("{dann} überholt {erst}"), || async { da(ids[1]) == 1 }).await;
@@ -2156,6 +2180,7 @@ async fn von_der_anfrage_zum_freigegebenen_lernzettel() {
     let vorhaben = a.hole(&admin, &format!("/api/vorhaben/{v}")).await;
     assert_eq!((&vorhaben["phase"], vorhaben["seiten"].as_array().unwrap().len(), &vorhaben["anfrage"]), (&json!("hochladen"), 1, &json!([id, "Zellatmung"])));
     assert_eq!(a.m.db.zahl("SELECT count(*) FROM auftraege WHERE art = 'lesen'", []).unwrap(), 1, "abgelesen wie ein Heftfoto");
+    assert_eq!(a.m.db.zahl("SELECT count(*) FROM seiten WHERE fremd", []).unwrap(), 1, "gehört Kim und geht nie an Claude");
     let x = a.hole(&admin, &w).await;
     assert_eq!((&x["kurz"]["stand"], &x["vorhaben"], &x["material"]), (&json!("arbeit"), &v, &json!([bild])));
     // Der Lernzettel entsteht. Kim erfährt davon noch nichts, auch nicht den Titel.
@@ -2207,4 +2232,101 @@ async fn anfragen_haben_grenzen_und_material_wird_aufgeraeumt() {
     anfragen::aufraeumen(&a.m).unwrap();
     let x = a.hole(&kim, &format!("/api/anfragen/{id}")).await;
     assert_eq!((datei(dabei), &x["material"], &x["material_weg"], x["verlauf"].as_array().unwrap().len()), (false, &json!([]), &json!(true), 3));
+}
+
+// ── Zweiter Schritt, PC verbinden, Tagesgrenze für Claude ─────────────────
+
+#[tokio::test]
+async fn admin_meldet_sich_mit_code_aus_der_app_an() {
+    use zweifaktor::tests::code_jetzt;
+    let a = App::neu();
+    let (admin, kind, ..) = a.klasse().await;
+    let zweite = a.sitzung("Chef", "passwort1").await.unwrap();
+    let w = "/api/zweifaktor";
+    for art in ["GET", "PUT", "POST", "DELETE"] { assert_eq!(a.ruf(art, w, &kind, json!("x")).await.0, 403, "{art}"); assert_eq!(a.ruf(art, w, "", json!("x")).await.0, 401, "{art}"); }
+    assert_eq!(a.ruf("PUT", w, &admin, json!("falsch")).await.0, 400, "erst das Passwort");
+    let (_, neu) = a.ruf("PUT", w, &admin, json!("passwort1")).await;
+    assert!(neu["link"].as_str().unwrap().contains(neu["schluessel"].as_str().unwrap()) && neu["link"].as_str().unwrap().starts_with("otpauth://totp/Lern-O-Mat:Chef?"));
+    // Noch nicht bestätigt: Niemand ist ausgesperrt.
+    assert!(a.sitzung("Chef", "passwort1").await.is_ok());
+    assert_eq!(a.ruf("POST", w, &admin, json!("000")).await.0, 401);
+    let erster = code_jetzt(&a.m, 0);
+    let (s, codes) = a.ruf("POST", w, &admin, json!(erster)).await;
+    assert_eq!((s, codes.as_array().unwrap().len()), (200, 8));
+    assert_eq!(a.ruf("GET", w, &admin, json!(null)).await.1, json!({"an": true, "ersatz": 8}));
+    assert_eq!(a.ruf("GET", "/api/ich", &zweite, json!(null)).await.0, 401, "andere Geräte sind abgemeldet");
+    assert_eq!(a.ruf("PUT", w, &admin, json!("passwort1")).await.0, 400, "läuft schon, kein neues Geheimnis");
+
+    let melde_an = |passwort: &str, code: &str| { let d = json!({"name": "Chef", "passwort": passwort, "code": code}); let a = &a; async move { a.ruf("POST", "/api/anmelden", "", d).await } };
+    assert_eq!(melde_an("passwort1", "").await, (401, json!({"fehler": gemeinsam::CODE_FEHLT})));
+    assert_ne!(melde_an("falsch", "").await.1, json!({"fehler": gemeinsam::CODE_FEHLT}), "ohne Passwort verrät nichts, dass es den Code gibt");
+    assert_eq!(melde_an("passwort1", &erster).await.0, 401, "jeder Code gilt nur einmal");
+    assert_eq!(melde_an("passwort1", &code_jetzt(&a.m, 1)).await.0, 200);
+    a.m.zaehler.vergiss();
+    let ersatz = codes[0].as_str().unwrap().to_lowercase();
+    assert_eq!(melde_an("passwort1", &ersatz).await.0, 200);
+    assert_eq!(melde_an("passwort1", &ersatz).await.0, 401, "Ersatzcode verbraucht");
+
+    // Ein Link für ein neues Passwort umgeht den Code nicht.
+    let id = a.m.db.zahl("SELECT id FROM nutzer WHERE admin", []).unwrap();
+    let l = a.ruf("POST", &format!("/api/konten/{id}/passwort"), &admin, json!(null)).await.1["link"].clone();
+    assert_eq!(a.einloesen(l.as_str().unwrap(), "", "passwort3").await, Err(401));
+    assert_eq!(a.ruf("POST", "/api/link", "", json!({"link": l, "name": "", "passwort": "passwort3", "code": codes[1]})).await.0, 200);
+
+    // Raten ist gebremst, auch mit richtigem Passwort.
+    a.m.zaehler.vergiss();
+    let mut letzter = 0;
+    for _ in 0..7 { letzter = melde_an("passwort3", "123").await.0; }
+    assert_eq!(letzter, 429);
+    a.m.zaehler.vergiss();
+    let neu = a.m.db.zahl("SELECT count(*) FROM ersatzcodes", []).unwrap();
+    assert_eq!(neu, 6);
+    zweifaktor::notausgang(&a.m.db, "Chef").unwrap();
+    assert!(zweifaktor::notausgang(&a.m.db, "Niemand").is_err());
+    a.m.bremse.vergiss();
+    assert_eq!(melde_an("passwort3", "").await.0, 200);
+}
+
+#[tokio::test]
+async fn pc_verbindet_sich_mit_einmaligem_code() {
+    let pcs = Arc::new(std::sync::Mutex::new(vec![json!({"id": "alt1", "name": "PC-A", "connected": false}), json!({"id": "b2", "name": "PC-B", "connected": true})]));
+    let (p1, p2, p3) = (pcs.clone(), pcs.clone(), pcs.clone());
+    let app = Router::new()
+        .route("/api/workers", get(move || async move { Json(json!(*p1.lock().unwrap())) }).post(move |h: axum::http::HeaderMap, Json(v): Json<Value>| async move {
+            assert_eq!(h["authorization"], "Bearer geraet");
+            p2.lock().unwrap().push(json!({"id": "neu", "name": v["name"], "connected": false}));
+            Json(json!({"worker": {"id": "neu"}, "token": "worker-token"}))
+        }))
+        .route("/api/workers/{id}", delete(move |axum::extract::Path(id): axum::extract::Path<String>| async move { p3.lock().unwrap().retain(|w| w["id"] != id.as_str()); StatusCode::NO_CONTENT }));
+    let mut l = anbieter::tests::anbieter(anbieter::Art::Connector, &anbieter::tests::server(app).await);
+    l.geraet = "geraet".into();
+    let a = App::mit(anbieter::tests::ki(Some(l), None), None);
+    let (admin, kind, ..) = a.klasse().await;
+    for (art, w) in [("GET", "/api/ki/pcs"), ("POST", "/api/ki/pcs"), ("DELETE", "/api/ki/pcs/b2")] { assert_eq!(a.ruf(art, w, &kind, json!(null)).await.0, 403); assert_eq!(a.ruf(art, w, "", json!(null)).await.0, 401); }
+    let loese = |code: &str| { let d = json!({"code": code, "name": "PC-A"}); let a = &a; async move { a.ruf("POST", "/api/ki/verbinden", "", d).await } };
+    assert_eq!(loese("").await.0, 401, "ohne Code nie");
+    let c = a.ruf("POST", "/api/ki/pcs", &admin, json!(null)).await.1["code"].as_str().unwrap().to_string();
+    assert_eq!(loese("AAAA-AAAA").await.0, 401);
+    assert_eq!(loese(&c.to_lowercase().replace('-', " ")).await, (200, json!({"token": "worker-token", "id": "neu"})));
+    assert_eq!(loese(&c).await.0, 401, "gilt nur einmal");
+    let l = a.ruf("GET", "/api/ki/pcs", &admin, json!(null)).await.1;
+    assert_eq!(l, json!([{"id": "b2", "name": "PC-B", "verbunden": true}, {"id": "neu", "name": "PC-A", "verbunden": false}]), "der alte Zugang desselben PCs ist weg");
+    assert_eq!(a.ruf("DELETE", "/api/ki/pcs/b2", &admin, json!(null)).await.0, 204);
+    assert_eq!(a.ruf("DELETE", "/api/ki/pcs/..%2Fdevices", &admin, json!(null)).await.0, 404);
+    let c = a.ruf("POST", "/api/ki/pcs", &admin, json!(null)).await.1["code"].as_str().unwrap().to_string();
+    a.m.koppler.laeuft_ab();
+    assert_eq!(loese(&c).await.0, 401, "abgelaufen");
+}
+
+#[tokio::test]
+async fn claude_hat_eine_tagesgrenze() {
+    let mut ki = anbieter::tests::ki(Some(anbieter::tests::anbieter(anbieter::Art::Connector, "http://127.0.0.1:9")), None);
+    ki.claude_je_tag = 2;
+    let a = App::mit(ki, None);
+    let (admin, ..) = a.klasse().await;
+    let neu = |schreiber: &str| { let d = json!({"fach": "Biologie", "klasse": 11, "werk": "", "umfang": "kurz", "themen": ["X"], "automatisch": true, "seiten": [], "internet": true}); let (a, admin, wer) = (&a, &admin, schreiber.to_string()); async move { a.schreibt(admin, &wer).await; a.ruf("POST", "/api/vorhaben", admin, d).await.0 } };
+    assert_eq!((neu("sonnet").await, neu("lokal").await, neu("opus").await, neu("sonnet").await, neu("lokal").await), (200, 200, 200, 400, 200));
+    assert_eq!(a.ruf("GET", "/api/ki", &admin, json!(null)).await.1["claude_heute"], json!([2, 2]));
+    a.m.db.tu("UPDATE vorhaben SET erstellt = erstellt - 90000", []).unwrap();
+    assert_eq!(neu("opus").await, 200, "morgen geht es weiter");
 }

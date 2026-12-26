@@ -68,6 +68,9 @@ impl Art {
     fn cloud(self) -> bool { matches!(self, Self::Cloud(_)) }
 }
 
+/// Notbremse, falls ein Fehler in der App immer wieder fragt. Ein Thema braucht etwa 25 Anfragen.
+const CLAUDE_ANFRAGEN: i64 = 800;
+
 /// Wie der ai-connector die Modelle nennt. Er lässt sie nur auf dem PC der Person laufen, der auch das Token gehört.
 pub fn claude_modell(s: Schreiber) -> Option<&'static str> {
     match s { Schreiber::Lokal => None, Schreiber::Sonnet => Some("claude-code/sonnet"), Schreiber::Opus => Some("claude-code/opus") }
@@ -158,6 +161,8 @@ pub struct Ki {
     pub cloud: Option<Anbieter>,
     /// Dürfen Heftfotos, abgelesene Seiten und Bilder aus dem Chat in die Cloud?
     pub hefte_in_cloud: bool,
+    /// So viele Lernzettel schreibt Claude in 24 Stunden höchstens. Das Abo soll nicht an einem Tag leer sein.
+    pub claude_je_tag: u32,
     /// So viele Token gehen in 24 Stunden höchstens in die Cloud. Schützt vor unerwarteten Kosten.
     pub tagesgrenze: i64,
     pub plaetze: Semaphore,
@@ -287,9 +292,12 @@ impl Ki {
     }
 
     pub async fn frage(&self, inhalt: Value, laenge: u32) -> K<String> {
-        // Heftinhalte und Bilder gehen nie an Claude, auch wenn es gewählt ist. Antwortet Claude nicht, wartet der Auftrag: Kein anderer Dienst springt ein.
-        if let (Some(modell), false, false, true) = (lage().claude, lage().heft, nur_eigener(), inhalt.is_string()) {
+        // Welche Aufträge an Claude dürfen, entscheidet `ki::claude_modell`. Bilder gehen nie dorthin. Antwortet Claude nicht, wartet der Auftrag: Kein anderer Dienst springt ein.
+        if let (Some(modell), false, true) = (lage().claude, nur_eigener(), inhalt.is_string()) {
             let c = self.claude(modell).ok_or_else(|| Unbrauchbar("Für Claude braucht es den eigenen KI-Rechner, und der ist nicht eingerichtet.".into()))?;
+            if self.db.zahl("SELECT count(*) FROM ki_protokoll WHERE am > ? AND anbieter = ?", rusqlite::params![jetzt() - TAG, c.name()]).unwrap_or(i64::MAX) >= CLAUDE_ANFRAGEN {
+                return Err(NichtDa("Claude hat heute schon sehr viel geschrieben. Später geht es weiter.".into()));
+            }
             return self.bei(&c, json!([{"role": "user", "content": inhalt}]), laenge).await;
         }
         let nachrichten = json!([{"role": "user", "content": inhalt}]);
@@ -444,7 +452,7 @@ pub mod tests {
     pub fn anbieter(art: Art, url: &str) -> Anbieter { Anbieter { art, url: url.into(), token: "geheim-123".into(), geraet: String::new(), modell: "test".into() } }
 
     pub fn ki(lokal: Option<Anbieter>, cloud: Option<Anbieter>) -> Ki {
-        Ki { client: reqwest::Client::new(), lokal, cloud, hefte_in_cloud: false, tagesgrenze: 1_000_000, plaetze: Semaphore::new(ZUGLEICH), leer_bis: Default::default(), db: Arc::new(Db::speicher().unwrap()), vorrang: Default::default(), benutzt: Default::default() }
+        Ki { client: reqwest::Client::new(), lokal, cloud, hefte_in_cloud: false, claude_je_tag: 10, tagesgrenze: 1_000_000, plaetze: Semaphore::new(ZUGLEICH), leer_bis: Default::default(), db: Arc::new(Db::speicher().unwrap()), vorrang: Default::default(), benutzt: Default::default() }
     }
 
     /// Falscher KI-Server auf einem freien Port.
@@ -652,7 +660,7 @@ pub mod tests {
     }
 
     #[tokio::test]
-    async fn claude_nur_auf_wunsch_und_nie_mit_heftseiten() {
+    async fn claude_nur_auf_wunsch_und_nie_mit_bildern() {
         let gesehen = Arc::new(std::sync::Mutex::new(vec![]));
         let g = gesehen.clone();
         let url = server(axum::Router::new().route("/v1/chat/completions", axum::routing::post(move |axum::Json(v): axum::Json<Value>| async move {
@@ -662,11 +670,12 @@ pub mod tests {
         })).route("/v1/models", axum::routing::get(|| async { axum::Json(json!({"data": [{"id": "test"}]})) }))).await;
         let k = ki(Some(anbieter(Art::Connector, &url)), Some(anbieter(CLOUDFLARE, "http://127.0.0.1:9")));
         let opus = claude_modell(Schreiber::Opus);
-        for (zweck, heft, inhalt) in [("zettel", true, json!("x")), ("quizfragen", false, json!("x")), ("probearbeit", false, json!("x")), ("zettel", false, crate::ki::mit_bild("x", &[1]))] {
+        for (zweck, heft, inhalt) in [("zettel", true, crate::ki::mit_bild("x", &[1])), ("quizfragen", false, json!("x")), ("probearbeit", false, json!("x")), ("zettel", false, crate::ki::mit_bild("x", &[1]))] {
             assert_eq!(mit(zweck, heft, mit_claude(opus, k.frage(inhalt, 5))).await.unwrap(), "test", "{zweck}");
         }
         assert_eq!(mit("zettel", false, mit_claude(claude_modell(Schreiber::Lokal), k.frage(json!("x"), 5))).await.unwrap(), "test");
         assert_eq!(mit("zettel", false, mit_claude(opus, k.frage(json!("x"), 5))).await.unwrap(), "claude-code/opus");
+        assert_eq!(mit("zettel", true, mit_claude(opus, k.frage(json!("x"), 5))).await.unwrap(), "claude-code/opus", "abgelesener Text darf mit");
         let v = gesehen.lock().unwrap().last().unwrap().clone();
         assert_eq!((&v["reasoning_effort"], &v["max_tokens"]), (&json!("medium"), &json!(null)));
         assert_eq!(k.heute_verbraucht(), 0, "zählt nicht zur Cloud");

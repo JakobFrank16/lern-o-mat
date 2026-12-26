@@ -53,15 +53,17 @@ pub fn beauftrage(m: &Mitte, art: &str, vorhaben: Option<i64>, ziel: i64) -> R<i
     Ok(id)
 }
 
-/// Das gewählte Claude-Modell, wenn dieser Auftrag dorthin darf. Gehören Heftseiten zum Thema, bleibt alles daraus hier, auch der fertige Lernzettel.
+/// Das gewählte Claude-Modell, wenn dieser Auftrag dorthin darf. Die Aufschriebe des Admins dürfen mit, als abgelesener Text.
+/// Gehören Seiten von Mitschülern zum Thema, bleibt alles daraus hier, auch der fertige Lernzettel.
 fn claude_modell(m: &Mitte, a: &Auftrag) -> Option<&'static str> {
     let (_, v, themen) = api::vorhaben_roh(m, a.vorhaben?).ok()??;
-    let ohne_heft = match a.art.as_str() {
-        "recherche" | "zettel" => themen.get(a.ziel as usize)?.seiten.is_empty(),
-        "bebildern" => m.db.zahl("SELECT aus_aufschrieben FROM zettel WHERE id = ?", [a.ziel]).ok()? == 0,
+    let fremde = m.db.alle("SELECT s.id FROM seiten s JOIN vorhaben_seiten v ON v.seite = s.id WHERE v.vorhaben = ? AND s.fremd", [a.vorhaben], |r| r.get::<_, i64>(0)).ok()?;
+    let darf = match a.art.as_str() {
+        "recherche" | "zettel" => !themen.get(a.ziel as usize)?.seiten.iter().any(|s| fremde.contains(s)),
+        "bebildern" => fremde.is_empty() || m.db.zahl("SELECT aus_aufschrieben FROM zettel WHERE id = ?", [a.ziel]).ok()? == 0,
         _ => false,
     };
-    crate::anbieter::claude_modell(v.schreiber).filter(|_| ohne_heft)
+    crate::anbieter::claude_modell(v.schreiber).filter(|_| darf)
 }
 
 /// Enthält der Auftrag Fotos oder abgelesenen Text? Dann bleibt er auf dem eigenen KI-Rechner. Fertige Kapitel gelten nicht mehr als Heft.

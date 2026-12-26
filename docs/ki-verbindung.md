@@ -45,12 +45,13 @@ Der Schlüssel steht nur auf dem Server, siehe [deploy/README.md](../deploy/READ
 
 ## Claude
 
-Beim Erstellen aus dem Internet wählt der Admin, wer schreibt: lokale KI, Claude Sonnet oder Claude Opus. Voreingestellt ist die lokale KI. Der ai-connector startet dafür Claude Code auf dem eigenen PC, mit dem Claude-Konto, das dort angemeldet ist. Ein API-Schlüssel ist nicht nötig.
+Unter „Verwaltung“ → „KI“ legt der Admin fest, wer alle neuen Lernzettel schreibt: lokale KI, Claude Sonnet oder Claude Opus. Voreingestellt ist die lokale KI. Der ai-connector startet dafür Claude Code auf dem eigenen PC, mit dem Claude-Konto, das dort angemeldet ist. Ein API-Schlüssel ist nicht nötig.
 
 - **Voraussetzung:** Der PC ist an und verbunden, Claude Code ist installiert und angemeldet (`claude auth login`). Ist der PC aus oder das Limit des Abos erreicht, wartet der Auftrag. Kein anderer Dienst springt ein.
 - **Kosten:** Es zählt zum Limit des Abos, zusammen mit allem, was man sonst mit Claude macht. Sind im Claude-Konto zusätzliche Nutzungsguthaben eingeschaltet, kann es darüber hinaus Geld kosten.
-- **An Anthropic gehen dann:** Themen, Fach, Klasse, Schulart, Texte aus dem Internet und der daraus entstehende Lernzettel, auch für die Grafiken. Nie Heftfotos, abgelesene Seiten, Fragen aus dem Chat, Antworten, Namen oder E-Mail-Adressen. Themen, zu denen Heftseiten gehören, schreibt der eigene KI-Rechner. Ob Anthropic mit den Texten trainiert, stellt man im Claude-Konto unter „Datenschutz“ ein.
+- **An Anthropic gehen dann:** Themen, Fach, Klasse, Schulart, Texte aus dem Internet, der abgelesene Text der eigenen Aufschriebe und der daraus entstehende Lernzettel, auch für die Grafiken. Nie Fotos, Material von Mitschülern, Fragen aus dem Chat, Antworten, Namen oder E-Mail-Adressen. Fotos liest und Seiten ordnet zu nur der eigene KI-Rechner. Er schreibt auch Themen, zu denen Seiten aus einer Anfrage von Mitschülern gehören. Ob Anthropic mit den Texten trainiert, stellt man im Claude-Konto unter „Datenschutz“ ein.
 - Die ersten Fragen gehören zum Lernzettel und kommen mit ihm. Weitere Quizfragen, Tipps und Probearbeiten schreibt die übrige KI wie in der Tabelle oben.
+- **Tagesgrenze:** höchstens 10 Lernzettel mit Claude in 24 Stunden (`CLAUDE_JE_TAG`). Dazu stoppt die App nach 800 Anfragen in 24 Stunden, falls ein Fehler immer wieder fragt. Danach geht es von selbst weiter.
 - **Nur für den Admin:** Ein Abo gilt für die eigene Nutzung. Mitschüler können Claude deshalb nicht auslösen, und Chat und Korrekturen benutzen es nicht ([Regeln](https://code.claude.com/docs/en/legal-and-compliance)). Der ai-connector lässt Claude Code außerdem nur auf dem PC der Person laufen, der auch das App-Token gehört.
 - **Sicherheit:** Fremde Internetseiten könnten Anweisungen an die KI enthalten. `verbinden.ps1` und `lokal.sh` legen deshalb `agents.json` an: Claude Code darf weder Dateien lesen noch Befehle ausführen oder ins Internet.
 - Claude Code bewahrt Verläufe eine Zeit lang auf dem PC auf, im Ordner des Workers unter `agents`.
@@ -91,14 +92,13 @@ Lern-O-Mat  →  ai-connector-Server  ←  Worker  →  Ollama
 2. Der Lern-O-Mat fragt den ai-connector über `127.0.0.1:3009`. Der reicht die Frage durch die offene Verbindung an den PC.
 3. Die Antwort kommt denselben Weg zurück. Danach löscht der Lern-O-Mat Auftrag und Bilder.
 
-Ist der PC aus, warten Aufträge und Fragen. Heftseiten gehen nur über den eigenen vServer zum eigenen PC, außer `MISTRAL_HEFTE=1` ist gesetzt.
+Ist der PC aus, warten Aufträge und Fragen. Heftseiten gehen nur über den eigenen vServer zum eigenen PC, außer `MISTRAL_HEFTE=1` ist gesetzt oder Claude schreibt (siehe oben).
 
 ## PC verbinden
 
 Nötig sind Windows und ein laufendes Ollama.
 
-1. Passwort anzeigen, auf einem Rechner mit Zugang zum vServer: `ssh vServer cat /etc/ai-connector/ai-connector.env` (der Teil nach `MLXLAB_PASSWORD=`).
-2. Auf dem PC das Skript starten. In WSL, im Ordner des Repos:
+1. Auf dem PC das Skript starten. In WSL, im Ordner des Repos:
 
    ```sh
    make ki-verbinden
@@ -110,7 +110,9 @@ Nötig sind Windows und ein laufendes Ollama.
    powershell -ExecutionPolicy Bypass -File .\verbinden.ps1
    ```
 
-3. Passwort eingeben. Es wird nicht gespeichert.
+2. Fragt es nach einem Code: im Lern-O-Mat „Verwaltung“ → „KI“ → „PC verbinden“ öffnen und den Code eintippen. Er gilt 10 Minuten und nur einmal.
+
+Ein Passwort oder SSH braucht man dafür nicht. Der Lern-O-Mat prüft den Code und holt den Zugang beim ai-connector auf demselben Server. Verbindet sich ein PC mit demselben Namen neu, gilt sein alter Zugang nicht mehr.
 
 [`ki/verbinden.ps1`](../ki/verbinden.ps1) prüft Ollama und legt bei Bedarf das Modell an, holt ein eigenes Token für den PC, lädt den Worker vom vServer, richtet den Autostart ein und wartet auf die Verbindung. Das Skript braucht nur diese eine Datei und lässt sich beliebig oft ausführen.
 
@@ -125,13 +127,25 @@ Nötig sind Windows und ein laufendes Ollama.
 
 | Was | Wo | Wofür |
 |---|---|---|
-| Passwort | vServer, `/etc/ai-connector/ai-connector.env` | Anmeldung in der Konsole und im Skript |
+| Passwort | vServer, `/etc/ai-connector/ai-connector.env` | nur für den Notfall, Anmeldung in der Konsole |
 | App-Token und Geräte-Token | vServer, `/etc/lern-o-mat/ki.env` | Lern-O-Mat fragt die KI und löscht Bilder |
 | Worker-Token | PC, `%LOCALAPPDATA%\lern-o-mat-ki\vserver\worker-lern-o-mat.json` | der PC meldet sich beim vServer |
 
-Keiner davon gehört ins Repo. Geht der PC verloren, in der Konsole (`https://ki.apps.diefranks.eu`, Name `admin`) unter „Worker“ den Zugang widerrufen.
+Keiner davon gehört ins Repo. Geht der PC verloren, im Lern-O-Mat unter „Verwaltung“ → „KI“ auf „Entfernen“ tippen.
 
-Von außen erreichbar sind nur die Konsole und die Verbindung des Workers. Die KI-Schnittstelle (`/v1`, `/embed`) sperrt Traefik.
+### Konsole aus dem Internet nehmen
+
+Einmal nötig, von einer Person mit vollem Zugang zum vServer. Reihenfolge:
+
+1. Die neue Fassung des Lern-O-Mat ist online (`make deploy`).
+2. `make ki-server-zu`. Der Befehl prüft zuerst, ob „PC verbinden“ online ist, tauscht dann nur die Route und testet sie. Klappt etwas nicht, gilt wieder die alte. Verbundene PCs müssen sich nicht neu anmelden.
+3. Das Passwort erneuern, weil es bisher im Internet nutzbar war:
+
+   ```sh
+   ssh vServer 'umask 077; printf "MLXLAB_PASSWORD=%s\n" "$(python3 -c "import secrets; print(secrets.token_urlsafe(24))")" > /etc/ai-connector/ai-connector.env && systemctl restart ai-connector'
+   ```
+
+Danach sind von außen nur noch die Verbindung des Workers und das Programm dafür erreichbar, beides mit Worker-Token. In die Konsole kommt man im Notfall nur über den Server: `ssh -L 3009:127.0.0.1:3009 vServer`, dann `http://localhost:3009/console/` öffnen, Name `admin`.
 
 ## Wenn es nicht geht
 
@@ -140,6 +154,7 @@ Von außen erreichbar sind nur die Konsole und die Verbindung des Workers. Die K
 | Im Lern-O-Mat: „Der KI-Rechner ist aus“ | PC und Ollama starten, dann `-Status` |
 | „Der KI-Server ist nicht erreichbar“ | `make ki-server-status`, `make ki-server-logs` |
 | „Der KI-Server lehnt den Zugang ab“ | Auf dem vServer `/etc/lern-o-mat/ki.env` löschen, dann `make ki-server-deploy` |
-| „Der Server kennt diesen PC nicht“ | Skript noch einmal ohne Zusatz ausführen |
+| „Der Server kennt diesen PC nicht“ | Skript noch einmal ohne Zusatz ausführen, mit neuem Code |
+| „Der Code stimmt nicht oder ist abgelaufen“ | In der App „Neuer Code“. Es gilt immer nur der letzte |
 
 Der Server selbst wird mit `make ki-server-deploy` eingerichtet, siehe [deploy/README.md](../deploy/README.md). `ki/lokal.sh` ist etwas anderes: ein eigener ai-connector auf dem PC zum Entwickeln. Beide dürfen gleichzeitig laufen.

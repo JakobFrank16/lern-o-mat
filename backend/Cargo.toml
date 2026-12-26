@@ -26,5 +26,8 @@ spellbook = "0.4"
 rust-embed = { version = "8", features = ["mime-guess"] }
 krilla = { version = "0.8.2", default-features = false, features = ["simple-text"] }
 ttf-parser = "0.25.1"
+hmac = "0.12"
+sha1 = "0.10"
+qrcodegen = "1"
 
 [dev-dependencies]

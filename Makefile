@@ -1,6 +1,6 @@
 .PHONY: hilfe dev frontend geraet-ki pdf-leser binary-local starten test pruefen woerterbuch ki-start ki-stop ki-status sauber \
         binary deploy deploy-init deploy-upload deploy-dienst deploy-check deploy-rollback deploy-status deploy-logs deploy-restart \
-        ki-server-binary ki-server-deploy ki-server-status ki-server-logs ki-verbinden
+        ki-server-binary ki-server-deploy ki-server-status ki-server-logs ki-server-zu ki-verbinden
 
 # rustup aus Homebrew liegt nicht im PATH, die eigene Rust-Fassung von Homebrew kann kein WebAssembly.
 export PATH := $(HOME)/.local/bin:$(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:$(PATH)
@@ -185,8 +185,12 @@ ki-server-deploy: ki-server-binary
 	ssh $(DEPLOY_HOST) 'set -e; cd $(AIC_ZIEL); chmod 755 ai-connector-server.new; chmod 644 tools/mlxlab/*; mv ai-connector-server.new ai-connector-server'
 	ssh $(DEPLOY_HOST) 'bash -s' < deploy/ai-connector/einrichten.sh
 	scp -q deploy/ai-connector/traefik-ai-connector.yml $(DEPLOY_HOST):$(TRAEFIK_DIR)/dynamic/ai-connector.yml
-	@for i in $$(seq 1 20); do curl -sf -o /dev/null $(AIC_URL)/healthz && exit 0; sleep 1; done; echo "$(AIC_URL) antwortet nicht"; exit 1
+	@for i in $$(seq 1 20); do [ "$$(curl -s -o /dev/null -w '%{http_code}' $(AIC_URL)/api/worker/connect)" = 401 ] && exit 0; sleep 1; done; echo "$(AIC_URL) antwortet nicht"; exit 1
 	@$(MAKE) --no-print-directory deploy-check
+
+# Einmal, mit vollem Zugang: Konsole und Passwort-Anmeldung aus dem Internet nehmen.
+ki-server-zu:
+	DEPLOY_HOST=$(DEPLOY_HOST) AIC_URL=$(AIC_URL) bash deploy/ai-connector/schliessen.sh
 
 ki-server-status:
 	ssh $(DEPLOY_HOST) 'systemctl status ai-connector --no-pager -n 5'

@@ -17,7 +17,31 @@ pub struct Ich {
 pub struct Anmeldung {
     pub name: String,
     pub passwort: String,
+    /// Ziffern aus der Authenticator-App oder ein Ersatzcode, falls eingeschaltet.
+    #[serde(default)]
+    pub code: String,
 }
+
+/// Mit dieser Meldung fragt der Server nach dem zweiten Schritt. Die Oberfläche zeigt dann das Feld dafür.
+pub const CODE_FEHLT: &str = "Gib jetzt den Code aus deiner Authenticator-App ein.";
+
+/// Ist der zweite Schritt an, und wie viele Ersatzcodes sind übrig?
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ZweiFaktor { pub an: bool, pub ersatz: u32 }
+
+/// Zum Einrichten: QR-Bild, Link für das eigene Handy und der Schlüssel zum Abtippen.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ZweiFaktorNeu { pub bild: String, pub link: String, pub schluessel: String }
+
+/// Ein PC mit KI, der sich beim Server melden darf.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KiPc { pub id: String, pub name: String, pub verbunden: bool }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KiCode { pub code: String, pub minuten: u32 }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KiVerbinden { pub code: String, #[serde(default)] pub name: String }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KiZugang { pub token: String, pub id: String }
 
 /// Neues Konto (Einladung, erste Einrichtung) oder neues Passwort (Zurücksetzen).
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -25,6 +49,8 @@ pub struct MitLink {
     pub link: String,
     pub name: String,
     pub passwort: String,
+    #[serde(default)]
+    pub code: String,
 }
 
 pub const LAENDER: &[&str] = &["Baden-Württemberg", "Bayern", "Berlin", "Brandenburg", "Bremen", "Hamburg", "Hessen", "Mecklenburg-Vorpommern", "Niedersachsen", "Nordrhein-Westfalen", "Rheinland-Pfalz", "Saarland", "Sachsen", "Sachsen-Anhalt", "Schleswig-Holstein", "Thüringen"];
@@ -207,6 +233,10 @@ pub struct KiStatus {
     pub hefte_cloud: bool,
     /// Claude auf dem eigenen KI-Rechner. Leer: bereit, sonst was fehlt. `None`: kein KI-Rechner eingerichtet.
     pub claude: Option<String>,
+    /// Wer neue Lernzettel schreibt.
+    pub schreiber: Schreiber,
+    /// Lernzettel mit Claude in den letzten 24 Stunden und wie viele es höchstens sind.
+    pub claude_heute: (u32, u32),
     pub verbrauch: Vec<KiVerbrauch>,
 }
 
@@ -241,9 +271,12 @@ pub struct NeuesVorhaben {
     pub automatisch: bool,
     /// Schon abgelesene Seiten aus dem Ordner des Fachs.
     pub seiten: Vec<i64>,
-    /// Lernstoff zu den Themen aus dem Internet holen; sonst zählen nur die Aufschriebe.
+    /// Zusätzlich Informationen aus dem Internet nutzen; sonst zählen nur die Aufschriebe.
     #[serde(default)]
     pub internet: bool,
+    /// Auch mit Internet erst auf Fotos der Aufschriebe warten.
+    #[serde(default)]
+    pub fotos: bool,
     /// Aufschriebe mit Bildungsplan und Fachquellen vergleichen.
     #[serde(default)]
     pub recherche: bool,
@@ -251,7 +284,7 @@ pub struct NeuesVorhaben {
     pub land: String,
     #[serde(default = "schulart")]
     pub schulart: String,
-    /// Wer den Lernzettel aus dem Internet schreibt. Heftseiten bleiben immer beim eigenen KI-Rechner.
+    /// Wer den Lernzettel schreibt. Trägt der Server aus der Einstellung des Admins ein.
     #[serde(default)]
     pub schreiber: Schreiber,
     /// Danach gleich einen Lernpfad anlegen.

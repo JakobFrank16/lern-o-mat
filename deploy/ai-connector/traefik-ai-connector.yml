@@ -1,13 +1,14 @@
 # Traefik-Route für den ai-connector (File-Provider), Ziel /etc/traefik/dynamic/ai-connector.yml.
 #
-# Von außen nötig sind nur die Konsole und die Verbindung des KI-Rechners. Beide
-# prüft der ai-connector selbst (Passwort, Worker-Token), eine Browser-Anmeldung
-# davor würde den Worker aussperren. Die KI-Schnittstelle (/v1, /embed) bleibt zu:
-# Der Lern-O-Mat läuft auf demselben Server und fragt über 127.0.0.1.
+# Von außen nötig sind nur zwei Wege für den KI-Rechner: seine Verbindung und das
+# Programm dafür. Beide prüft der ai-connector selbst (Worker-Token). Alles andere
+# bleibt zu, auch Konsole und Anmeldung mit Passwort: Einen neuen PC verbindet der
+# Lern-O-Mat mit einem Code, er fragt über 127.0.0.1. Konsole im Notfall: SSH-Tunnel,
+# siehe docs/ki-verbindung.md.
 http:
   routers:
     ai-connector:
-      rule: "Host(`ki.apps.diefranks.eu`) && !PathPrefix(`/v1`) && !PathPrefix(`/embed`)"
+      rule: "Host(`ki.apps.diefranks.eu`) && (Path(`/api/worker/connect`) || PathPrefix(`/tools/mlxlab/`))"
       entryPoints:
         - websecure
       service: ai-connector

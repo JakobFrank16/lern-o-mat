@@ -90,7 +90,7 @@ fn auf_fassung_2(c: &mut Connection) -> rusqlite::Result<()> {
     c.execute_batch("PRAGMA foreign_keys=ON;")
 }
 
-const FASSUNG: i64 = 15;
+const FASSUNG: i64 = 16;
 
 /// Fassung 3: Eine Probearbeit umfasst alle Themen und Stufen, im Lernpfad auch über mehrere Zettel. Grafiken im Chat, Sterne, Rückmeldung der KI.
 /// Ältere Arbeiten bleiben für alle, die sie schon bearbeitet haben.
@@ -250,6 +250,14 @@ PRAGMA user_version=14; COMMIT;";
 
 /// Fassung 15: Eine Einheit im Lernpfad ist ein Durchgang. `durchgaenge`: angefangene mit allen Aufgaben und Antworten; `marke` sagt, zu welchem Stand des Lernzettels sie gehören.
 /// In `stationen` stehen von früher noch „lesen“, „karten“, „quiz“ und „wiederholen“. Sie zeigen, welche Einheiten begonnen sind.
+const FASSUNG_16: &str = "BEGIN;
+CREATE TABLE zweifaktor (nutzer INTEGER PRIMARY KEY REFERENCES nutzer ON DELETE CASCADE, geheim BLOB NOT NULL, aktiv INTEGER NOT NULL DEFAULT 0, zuletzt INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE ersatzcodes (nutzer INTEGER NOT NULL REFERENCES nutzer ON DELETE CASCADE, hash TEXT NOT NULL, PRIMARY KEY (nutzer, hash));
+CREATE TABLE einstellungen (name TEXT PRIMARY KEY, wert TEXT NOT NULL);
+-- Seiten, die Mitschüler mit einer Anfrage geschickt haben. Sie gehen nie an Claude.
+ALTER TABLE seiten ADD COLUMN fremd INTEGER NOT NULL DEFAULT 0;
+UPDATE seiten SET fremd = 1 WHERE id IN (SELECT v.seite FROM vorhaben_seiten v JOIN anfragen a ON a.vorhaben = v.vorhaben JOIN anfrage_material x ON x.anfrage = a.id AND x.nutzer = a.nutzer);
+PRAGMA user_version=16; COMMIT;";
 const FASSUNG_15: &str = "BEGIN;
 CREATE TABLE durchgaenge (pfad INTEGER NOT NULL REFERENCES pfade ON DELETE CASCADE, einheit INTEGER NOT NULL, art TEXT NOT NULL, tag TEXT NOT NULL, marke TEXT NOT NULL, stand TEXT NOT NULL, PRIMARY KEY (pfad, einheit, art));
 PRAGMA user_version=15; COMMIT;";
@@ -289,6 +297,7 @@ impl Db {
         if version < 13 { c.execute_batch(FASSUNG_13)?; }
         if version < 14 { c.execute_batch(FASSUNG_14)?; }
         if version < 15 { c.execute_batch(FASSUNG_15)?; }
+        if version < 16 { c.execute_batch(FASSUNG_16)?; }
         // Beim letzten Beenden unterbrochene Aufträge laufen neu.
         c.execute("UPDATE auftraege SET status='wartet' WHERE status='laeuft'", [])?;
         Ok(Self(Mutex::new(c)))

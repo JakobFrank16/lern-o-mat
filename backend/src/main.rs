@@ -13,6 +13,7 @@ mod export;
 mod freigabe;
 mod internet;
 mod ki;
+mod koppeln;
 mod lernen;
 mod pdf;
 mod pfad;
@@ -26,6 +27,7 @@ mod steller;
 mod tests;
 mod verwaltung;
 mod vorschau;
+mod zweifaktor;
 
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
@@ -60,6 +62,8 @@ pub struct Innen {
     pub pause: u64,
     /// Die gerade geöffnete Vorschau der Nutzeransicht.
     pub vorschau: std::sync::Mutex<Option<Arc<vorschau::Buehne>>>,
+    /// Offener Code, mit dem sich ein PC verbindet.
+    pub koppler: koppeln::Koppler,
 }
 
 pub type Mitte = Arc<Innen>;
@@ -145,6 +149,7 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/gesund", get(|| async { "ok" }))
         .route("/api/ich", get(auth::ich))
         .route("/api/anmelden", post(auth::anmelden).layer(klein()))
+        .route("/api/zweifaktor", get(zweifaktor::stand).put(zweifaktor::beginne).post(zweifaktor::bestaetige).delete(zweifaktor::schalte_aus))
         .route("/api/abmelden", post(auth::abmelden))
         .route("/api/link", post(auth::link_nutzen).layer(klein()))
         .route("/api/link/{token}", get(auth::link_info).post(auth::link_dazu))
@@ -164,6 +169,10 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/freigaben/{id}", delete(verwaltung::freigabe_zurueck))
         .route("/api/einladungen/{id}/zettel/{zettel}", delete(verwaltung::link_zettel_weg))
         .route("/api/ki", get(api::ki_status))
+        .route("/api/ki/pcs", get(koppeln::liste).post(koppeln::neuer_code))
+        .route("/api/ki/pcs/{id}", delete(koppeln::trenne))
+        .route("/api/ki/verbinden", post(koppeln::einloesen).layer(klein()))
+        .route("/api/ki/schreiber", put(api::schreiber_setzen))
         .route("/api/ki/hinweis", get(api::ki_hinweis))
         .route("/api/vorhaben", get(api::vorhaben_liste).post(api::vorhaben_neu))
         .route("/api/vorhaben/{id}", get(api::vorhaben_eins).delete(api::vorhaben_weg))
@@ -266,8 +275,12 @@ pub fn geheim(name: &str) -> String {
 async fn main() {
     let daten = PathBuf::from(umgebung("DATEN_DIR", "daten"));
     std::fs::create_dir_all(daten.join("fotos")).expect("Datenordner anlegen");
-    vorschau::aufraeumen(&daten);
     let db = Arc::new(db::Db::oeffne(&daten.join("lern-o-mat.db")).expect("Datenbank öffnen"));
+    if let [_, was, name] = &std::env::args().collect::<Vec<_>>()[..] && was == "zweifaktor-aus" {
+        match zweifaktor::notausgang(&db, name) { Ok(()) => println!("Der Code ist ausgeschaltet. {name} meldet sich nur mit dem Passwort an."), Err(f) => { eprintln!("{f}"); std::process::exit(1); } }
+        return;
+    }
+    vorschau::aufraeumen(&daten);
     let adresse_von = |name: &str, sonst: &str| umgebung(name, sonst).trim_end_matches('/').to_string();
     let lokal = Some(anbieter::Anbieter { art: anbieter::Art::Connector, url: adresse_von("KI_URL", ""), token: geheim("KI_TOKEN"), geraet: geheim("KI_GERAETE_TOKEN"), modell: umgebung("KI_MODELL", "ollama/lern-o-mat-vl:8b") }).filter(|a| !a.url.is_empty());
     // Ohne Schlüssel geht nichts in die Cloud.
@@ -277,6 +290,7 @@ async fn main() {
             client: reqwest::Client::builder().connect_timeout(std::time::Duration::from_secs(10)).timeout(std::time::Duration::from_secs(900)).build().unwrap(),
             lokal,
             cloud,
+            claude_je_tag: umgebung("CLAUDE_JE_TAG", "10").parse().expect("CLAUDE_JE_TAG ist keine Zahl"),
             hefte_in_cloud: umgebung("MISTRAL_HEFTE", "0") == "1",
             tagesgrenze: umgebung("MISTRAL_TOKEN_JE_TAG", "1000000").parse().expect("MISTRAL_TOKEN_JE_TAG ist keine Zahl"),
             plaetze: tokio::sync::Semaphore::new(anbieter::ZUGLEICH),
@@ -299,6 +313,7 @@ async fn main() {
         sicher: umgebung("COOKIE_SICHER", "0") == "1",
         pause: umgebung("KI_PAUSE", "20").parse().unwrap_or(20),
         vorschau: Default::default(),
+        koppler: Default::default(),
     });
     let adresse = format!("{}:{}", umgebung("HOST", "127.0.0.1"), umgebung("PORT", "3005"));
     if let Ok(Some(l)) = auth::einrichtungslink(&m) {

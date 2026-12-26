@@ -228,3 +228,8 @@ button.person{margin:0;border-radius:0;background:none;color:inherit;font-weight
 .tick{position:absolute!important;inset:0!important;z-index:2;width:100%!important;height:100%!important;min-height:0!important;margin:0!important;padding:0!important;border:0!important;-webkit-appearance:auto!important;appearance:auto!important;opacity:0!important;cursor:inherit;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 :disabled>.tick,[aria-disabled=true]>.tick,:root[data-haptik=nein] .tick{pointer-events:none!important}
 .fuehlbar .blatt,.fuehlbar .gestalten{overflow-x:hidden}:root:not(.fuehlbar) .nur-fuehlbar{display:none}
+/* Anmelden mit Code, PC verbinden */
+input.code{font-family:ui-monospace,monospace;font-size:1.3rem;letter-spacing:.15em}
+.qr{display:block;width:min(240px,100%);margin:14px auto;border-radius:12px}
+.pccode{font:600 1.9rem ui-monospace,monospace;letter-spacing:.08em;text-align:center;user-select:all;background:var(--paper);border-radius:12px;padding:14px;margin:10px 0}
+.ersatzcodes{list-style:none;padding:12px;margin:10px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;font-family:ui-monospace,monospace;background:var(--paper);border-radius:12px;user-select:text}

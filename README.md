@@ -52,6 +52,7 @@ Ohne Cloud-Dienst rechnet die KI auch dann auf dem eigenen PC. Verbinden mit `ma
 | `KI_GERAETE_TOKEN` oder `…_DATEI` | | Geräte-Token, löscht Bilder beim Connector |
 | `KI_MODELL` | `ollama/lern-o-mat-vl:8b` | Modell, nur lokale verwenden |
 | `KI_PAUSE` | `20` | Sekunden bis zum nächsten Versuch, wenn die KI fehlt |
+| `CLAUDE_JE_TAG` | `10` | so viele Lernzettel darf Claude in 24 Stunden schreiben |
 | `CLOUDFLARE_API_KEY` oder `…_DATEI` | | schaltet Cloudflare für den Chat ein (kostenlos, geht vor Mistral, siehe [docs/ki-verbindung.md](docs/ki-verbindung.md)) |
 | `CLOUDFLARE_KONTO` oder `…_DATEI` | | Konto-ID bei Cloudflare |
 | `CLOUDFLARE_MODELL` | `@cf/google/gemma-4-26b-a4b-it` | Modell bei Cloudflare |

@@ -21,7 +21,7 @@ pub fn zufall() -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
 }
 
-fn fingerabdruck(s: &str) -> String {
+pub fn fingerabdruck(s: &str) -> String {
     Sha256::digest(s.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -41,6 +41,8 @@ impl Bremse {
         *e = (e.0 + 1, jetzt());
         true
     }
+    #[cfg(test)]
+    pub fn vergiss(&self) { self.0.lock().unwrap().clear(); }
     fn gut(&self, name: &str) {
         self.0.lock().unwrap().remove(name);
     }
@@ -52,6 +54,8 @@ impl Bremse {
 pub struct Zaehler(Mutex<HashMap<(i64, &'static str), Vec<i64>>>);
 
 impl Zaehler {
+    #[cfg(test)]
+    pub fn vergiss(&self) { self.0.lock().unwrap().clear(); }
     /// Zählt einmal mit. `grenzen`: Sekunden und wie oft darin. Ist eine erreicht, zählt nichts, und ihre Sekunden kommen zurück.
     pub fn nimm(&self, nutzer: i64, was: &'static str, grenzen: &[(i64, usize)]) -> Result<(), i64> {
         let mut m = self.0.lock().unwrap();
@@ -73,7 +77,7 @@ pub async fn passwort_hash(m: &Mitte, p: String) -> R<String> {
     }).await.map_err(|_| Fehler::intern("Passwort"))?
 }
 
-async fn passwort_stimmt(m: &Mitte, p: String, hash: String) -> bool {
+pub async fn passwort_stimmt(m: &Mitte, p: String, hash: String) -> bool {
     let _platz = m.rechnen.acquire().await.unwrap();
     tokio::task::spawn_blocking(move || PasswordHash::new(&hash).is_ok_and(|h| Argon2::default().verify_password(p.as_bytes(), &h).is_ok())).await.unwrap_or(false)
 }
@@ -83,7 +87,7 @@ fn cookie(m: &Mitte, wert: &str, dauer: i64) -> AppendHeaders<[(header::HeaderNa
     AppendHeaders([(header::SET_COOKIE, format!("sitzung={wert}; Path=/; HttpOnly; SameSite=Lax; Max-Age={dauer}{sicher}"))])
 }
 
-fn sitzung_aus(h: &HeaderMap) -> Option<String> {
+pub fn sitzung_aus(h: &HeaderMap) -> Option<String> {
     h.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|t| t.trim().strip_prefix("sitzung=").map(fingerabdruck))
 }
 
@@ -134,13 +138,14 @@ pub async fn anmelden(State(m): State<Mitte>, Json(a): Json<Anmeldung>) -> R<imp
     let Some((ich, status)) = ich.filter(|_| stimmt) else { return Err(falsch()); };
     // Offene Anfragen meldet nur der Name: Mit der Adresse ließe sich sonst prüfen, ob sie vorher schon bekannt war.
     if status == "wartet" && name.contains('@') { return Err(falsch()); }
-    m.bremse.gut(&name);
     // Erst mit richtigem Passwort: So verrät die Meldung niemandem etwas über fremde Konten.
     match status.as_str() {
         "wartet" => return Err(Fehler(StatusCode::FORBIDDEN, "Deine Anfrage ist noch offen. Der Admin muss dich erst freischalten.".into())),
         "gesperrt" => return Err(Fehler(StatusCode::FORBIDDEN, "Dein Zugang ist gesperrt. Frag den Admin.".into())),
         _ => {}
     }
+    crate::zweifaktor::verlange(&m, ich.id, &a.code)?;
+    m.bremse.gut(&name);
     let t = beginne(&m, ich.id)?;
     Ok((cookie(&m, &t, SITZUNG), Json(ich)))
 }
@@ -217,6 +222,8 @@ pub fn name_pruefen(name: &str) -> R<String> {
 pub async fn link_nutzen(State(m): State<Mitte>, Json(a): Json<MitLink>) -> R<impl IntoResponse> {
     let l = suche_link(&m, &a.link)?;
     passwort_pruefen(&a.passwort)?;
+    // Ein Link für ein neues Passwort ersetzt nicht den zweiten Schritt.
+    if let (LinkArt::Passwort, Some(n)) = (l.art, l.nutzer) { crate::zweifaktor::verlange(&m, n, &a.code)?; }
     let name = if l.art == LinkArt::Passwort { String::new() } else { name_pruefen(&a.name)? };
     let hash = passwort_hash(&m, a.passwort).await?;
     let id = {

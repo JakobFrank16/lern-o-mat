@@ -50,6 +50,14 @@ Wer Programme ausliefert, bestimmt, was die App tut, und kann so auch an ihre Da
 
 Auf dem Rechner der Person braucht `~/.ssh/config` einen Eintrag `Host vServer` mit `User root`. Zum Entziehen die Zeile löschen.
 
+## Admin kommt nicht mehr hinein
+
+Sind Handy und Ersatzcodes weg, schaltet dieser Befehl den zweiten Schritt aus. Danach reicht wieder das Passwort. Er braucht vollen Zugang:
+
+```sh
+ssh vServer 'runuser -u lern-o-mat -- env DATEN_DIR=/var/lib/lern-o-mat /opt/lern-o-mat/lern-o-mat zweifaktor-aus NAME'
+```
+
 ## KI anschließen
 
 ```
@@ -57,8 +65,9 @@ Lern-O-Mat → ai-connector-Server (vServer, 127.0.0.1:3009) ← Worker → Olla
 ```
 
 `make ki-server-deploy` baut den ai-connector aus `../ai-connector`, richtet ihn ein und schreibt `/etc/lern-o-mat/ki.env`.
-Passwort und Tokens entstehen auf dem Server und bleiben dort. Außen ist `https://ki.apps.diefranks.eu` erreichbar
-(Konsole und Verbindung des Workers), die KI-Schnittstelle selbst nicht.
+Passwort und Tokens entstehen auf dem Server und bleiben dort. Außen ist unter `https://ki.apps.diefranks.eu` nur die
+Verbindung des Workers erreichbar, weder Konsole noch KI-Schnittstelle. Läuft dort noch die alte Route mit Konsole: einmal
+`make ki-server-zu`, siehe [docs/ki-verbindung.md](../docs/ki-verbindung.md).
 
 Den Windows-PC verbindet `ki/verbinden.ps1`. Anleitung, Zugänge und Fehlersuche: [docs/ki-verbindung.md](../docs/ki-verbindung.md).
 

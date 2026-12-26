@@ -254,8 +254,74 @@ fn zweck_text(z: &str) -> &str {
     match z { "lesen" => "Fotos ablesen", "themenliste" => "Themenliste lesen", "zuordnen" => "Themen zuordnen", "recherche" => "Recherche", "zettel" => "Lernzettel schreiben", "bebildern" => "Grafiken und Beispiele", "ausfuehrlicher" | "kuerzer" => "Länge der Stichpunkte", "hilfen" => "Tipps zum Quiz", "probearbeit" => "Probearbeiten schreiben", "korrektur" => "Arbeiten bewerten", "chat" => "Chat", z => z }
 }
 
+/// Die PCs mit KI. Ein neuer verbindet sich mit einem Code, der einmal gilt.
+#[component]
+fn KiPcs() -> impl IntoView {
+    let pcs = lade::<Vec<KiPc>>("/api/ki/pcs");
+    let (code, fehler) = (RwSignal::new(None::<KiCode>), RwSignal::new(String::new()));
+    // Solange der Code dasteht, zeigt die Liste von selbst, wenn der PC da ist.
+    if let Ok(t) = set_interval_with_handle(move || if code.with_untracked(Option::is_some) { pcs.neu() }, std::time::Duration::from_secs(5)) { on_cleanup(move || t.clear()); }
+    let hole_code = move |_| { fehler.set(String::new()); spawn_local(async move { match sende("POST", "/api/ki/pcs", &()).await { Ok(c) => code.set(Some(c)), Err(e) => fehler.set(e) } }); };
+    view! {
+        <div class="zettel">
+            <h2>"KI-Rechner"</h2>
+            {pcs.zeige(move |l| if l.is_empty() { view! { <p class="leise">"Noch kein PC verbunden."</p> }.into_any() } else { l.into_iter().map(|p| {
+                let pfad = StoredValue::new(format!("/api/ki/pcs/{}", p.id));
+                view! { <div class="zeile"><div><strong>{p.name}</strong><br/><span class="leise">{if p.verbunden { "✓ Verbunden" } else { "Aus oder nicht verbunden" }}</span></div>
+                    <Sicher text="Entfernen" frage="Wirklich entfernen?" tu=move |()| tu("DELETE", pfad.get_value(), (), fehler, move || pcs.neu())/></div> }
+            }).collect_view().into_any() })}
+            {move || code.get().map(|c| view! {
+                <p>"Starte auf dem PC " <code>"make ki-verbinden"</code> " und gib dort diesen Code ein:"</p>
+                <p class="pccode">{c.code}</p>
+                <p class="leise">{format!("Gilt {} Minuten und nur einmal. Gib ihn niemandem weiter.", c.minuten)}</p>
+            })}
+            <p class="fehler" role="alert">{fehler}</p>
+            <button class="alt" on:click=hole_code>{move || if code.with(Option::is_some) { "Neuer Code" } else { "PC verbinden" }}</button>
+        </div>
+    }
+}
+
 #[component]
 fn KiSeite() -> impl IntoView {
+    view! { <WerSchreibt/> <KiPcs/> <KiZahlen/> }
+}
+
+/// Feste Wahl für alle neuen Lernzettel. Gilt sofort.
+#[component]
+fn WerSchreibt() -> impl IntoView {
+    let fehler = RwSignal::new(String::new());
+    lade::<KiStatus>("/api/ki").zeige(move |k| {
+        let jetzt = Schreiber::ALLE.iter().position(|s| *s == k.schreiber).unwrap_or(0);
+        let (stellung, gespeichert) = (RwSignal::new(jetzt), StoredValue::new(jetzt));
+        Effect::new(move |_| {
+            let neu = stellung.get();
+            if neu == gespeichert.get_value() { return; }
+            fehler.set(String::new());
+            spawn_local(async move { match sende::<()>("PUT", "/api/ki/schreiber", &Schreiber::ALLE[neu]).await {
+                Ok(()) => { let _ = gespeichert.try_set_value(neu); }
+                Err(e) => { let _ = fehler.try_set(e); if let Some(alt) = gespeichert.try_get_value() { let _ = stellung.try_set(alt); } }
+            } });
+        });
+        let (cloudflare, claude) = (k.anbieter.iter().any(|a| a.name == "Cloudflare"), k.claude.clone().filter(|f| !f.is_empty()));
+        view! { <div class="zettel">
+            <h2>"Wer schreibt neue Lernzettel?"</h2>
+            <crate::erstellen::Regler stellung stufen=&["Lokale KI", "Claude Sonnet", "Claude Opus"] name="Welche KI neue Lernzettel schreibt"/>
+            {move || match Schreiber::ALLE[stellung.get()] {
+                Schreiber::Lokal => view! { <p class="leise">{if cloudflare { "Kostenlos auf dem eigenen KI-Rechner. Ist er aus, übernimmt Cloudflare Themen ohne Aufschriebe, solange die freie Menge reicht." } else { "Kostenlos auf dem eigenen KI-Rechner." }}</p> }.into_any(),
+                s => view! {
+                    <p class="leise">{if s == Schreiber::Opus { "Opus ist gründlicher, braucht aber mehr von deinem Claude-Limit als Sonnet. " } else { "Sonnet ist schnell und reicht meistens. " }}"Claude läuft über dein Claude-Abo auf dem KI-Rechner. Der muss dafür an sein."</p>
+                    <p class="leise">"An Anthropic gehen Themen, Klasse, Texte aus dem Internet und der abgelesene Text deiner Aufschriebe. Fotos, Material von Mitschülern, weitere Quizfragen und Probearbeiten bleiben bei der lokalen KI."</p>
+                    <p class="leise">{format!("In den letzten 24 Stunden: {} von höchstens {} Lernzetteln mit Claude.", k.claude_heute.0, k.claude_heute.1)}</p>
+                    {claude.clone().map(|f| view! { <p class="warnung">{format!("Claude ist gerade nicht bereit: {f}")}</p> })}
+                }.into_any(),
+            }}
+            <p class="fehler" role="alert">{fehler}</p>
+        </div> }
+    })
+}
+
+#[component]
+fn KiZahlen() -> impl IntoView {
     let tausend = |n: i64| if n < 1000 { n.to_string() } else { format!("{} Tsd.", n / 1000) };
     lade::<KiStatus>("/api/ki").zeige(move |k| view! {
         <div class="zettel">
@@ -263,7 +329,7 @@ fn KiSeite() -> impl IntoView {
             {k.anbieter.is_empty().then(|| view! { <p class="warnung">"Es ist keine KI eingerichtet."</p> })}
             {k.anbieter.iter().map(|a| view! { <p><strong>{a.name.clone()}</strong><br/><span class="leise">{a.modell.clone()}</span><br/>{if a.meldung.is_empty() { "✓ Bereit".to_string() } else { a.meldung.clone() }}</p> }).collect_view()}
             <p class="leise">{format!("Offene Aufträge: {}", k.wartend)}</p>
-            <p class="leise">{if k.hefte_cloud { "Heftfotos und abgelesene Seiten gehen auch an den Cloud-Dienst." } else { "Heftfotos und abgelesene Seiten bleiben auf dem eigenen KI-Rechner." }}</p>
+            <p class="leise">{if k.hefte_cloud { "Heftfotos und abgelesene Seiten gehen auch an den Cloud-Dienst." } else { "Heftfotos bleiben auf dem eigenen KI-Rechner. Abgelesene Seiten auch, außer Claude schreibt den Lernzettel." }}</p>
         </div>
         <div class="zettel">
             <h2>"Verbrauch"</h2>

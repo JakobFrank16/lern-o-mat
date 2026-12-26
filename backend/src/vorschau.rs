@@ -107,11 +107,11 @@ fn baue(m: &Mitte, nutzer: i64) -> R<Buehne> {
             client: Default::default(),
             // Nur damit die Seiten eine KI annehmen. Gefragt wird sie nie, denn hier laufen keine Aufträge: Die Antworten kommen aus `bediene`.
             lokal: Some(anbieter::Anbieter { art: anbieter::Art::Connector, url: String::new(), token: String::new(), geraet: String::new(), modell: String::new() }),
-            cloud: None, hefte_in_cloud: false, tagesgrenze: 0, plaetze: tokio::sync::Semaphore::new(1), leer_bis: Default::default(), db: db.clone(), vorrang: Default::default(), benutzt: Default::default(),
+            cloud: None, hefte_in_cloud: false, claude_je_tag: 0, tagesgrenze: 0, plaetze: tokio::sync::Semaphore::new(1), leer_bis: Default::default(), db: db.clone(), vorrang: Default::default(), benutzt: Default::default(),
         },
         db, netz: quellen::Netz::neu(None), post: None, pruefer: pruefung::Pruefer::lade(std::path::Path::new("")), daten,
         neues: Default::default(), chat: Default::default(), bremse: Default::default(), zaehler: Default::default(), rechnen: tokio::sync::Semaphore::new(1),
-        leerer_hash: String::new(), sicher: m.sicher, pause: m.pause, vorschau: Default::default(),
+        leerer_hash: String::new(), sicher: m.sicher, pause: m.pause, vorschau: Default::default(), koppler: Default::default(),
     });
     let sitzung = auth::beginne(&kopie, TESTPERSON)?;
     Ok(Buehne { nr, wege: wege(kopie.clone()), m: kopie, sitzung, zuletzt: AtomicI64::new(jetzt()) })
