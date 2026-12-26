@@ -47,6 +47,13 @@ pub fn punkte(titel: String, a: Vec<String>) -> impl IntoView {
     (!a.is_empty()).then(|| view! { <h3>{titel}</h3><ul class="punkte">{a.into_iter().map(|x| view! { <li>{hervor(&x)}</li> }).collect_view()}</ul> })
 }
 
+/// „Das Wichtigste“ mit Abschnitten, Formeln und Merksätzen. Ältere Lernzettel ohne Abschnitte bekommen die Überschrift.
+pub fn wichtigstes(a: &[String]) -> impl IntoView + use<> {
+    // Das HTML baut `gemeinsam`; aller Text darin ist maskiert.
+    let (titel, innen) = ((!stichpunkte::gegliedert(a)).then(|| view! { <h3>{wort("wichtigstes")}</h3> }), stichpunkte::html(a));
+    (!a.is_empty()).then(|| view! { {titel}<div class="stichpunkte" inner_html=innen></div> })
+}
+
 /// Das Stichwort vor dem Doppelpunkt fett, damit man beim Überfliegen hängen bleibt.
 fn hervor(s: &str) -> impl IntoView + use<> {
     let (w, t) = stichwort(s);
@@ -124,7 +131,7 @@ fn kapitel(k: Kapitel, mehrere: bool, aendern: RwSignal<bool>, weg: Callback<(i6
     let (mut bilder, mut kernpunkte, mut woerter) = (Some(bilder), Some(i.kernpunkte), Some(i.begriffe));
     let teile = gestalt().with(|g| g.zettelseite.clone()).into_iter().map(|t| match t {
         ZettelTeil::Grafiken => bilder.take().filter(|b| !b.is_empty()).map(|b| view! { <div class="bildreihe">{b}</div> }).into_any(),
-        ZettelTeil::Wichtigstes => punkte(wort("wichtigstes"), kernpunkte.take().unwrap_or_default()).into_any(),
+        ZettelTeil::Wichtigstes => wichtigstes(&kernpunkte.take().unwrap_or_default()).into_any(),
         ZettelTeil::Begriffe => begriffe(woerter.take().unwrap_or_default()).into_any(),
     }).collect_view();
     view! { <section id=format!("k{}", k.id)>
@@ -139,6 +146,28 @@ fn kapitel(k: Kapitel, mehrere: bool, aendern: RwSignal<bool>, weg: Callback<(i6
     </section> }
 }
 
+/// Für den Admin: Sind die Stichpunkte zu knapp oder zu lang, schreibt die KI sie um.
+fn laenge(id: i64, z: &Zettel, mehrere: bool, tu: Callback<(i64, bool)>) -> impl IntoView + use<> {
+    let zeilen = z.kapitel.iter().filter(|k| !k.inhalt.kernpunkte.is_empty()).map(|k| {
+        let (nr, a) = (k.id, z.anpassungen.iter().find(|a| a.kapitel == k.id).cloned());
+        let laeuft = a.as_ref().is_some_and(|a| a.laeuft);
+        let stand = a.map(|a| match a {
+            a if a.laeuft => view! { <p class="leise" role="status">{if a.fortschritt.is_empty() { "Die KI ist gleich dran …".to_string() } else { a.fortschritt }}</p> }.into_any(),
+            a if !a.fehler.is_empty() => view! { <p class="fehler" role="status">{a.fehler}</p> }.into_any(),
+            a => view! { <p class="leise" role="status">{if a.mehr { "Die Stichpunkte sind jetzt ausführlicher. " } else { "Die Stichpunkte sind jetzt kürzer. " }}<a href=format!("#/bearbeiten/{id}")>"Frühere Fassung zurückholen"</a></p> }.into_any(),
+        });
+        view! { <div class="laenge">
+            {mehrere.then(|| view! { <strong>{k.thema.clone()}</strong> })}
+            <div class="zwei"><button class="alt" disabled=laeuft on:click=move |_| tu.run((nr, true))>"Ausführlicher"</button><button class="alt" disabled=laeuft on:click=move |_| tu.run((nr, false))>"Kürzer"</button></div>
+            {stand}
+        </div> }
+    }).collect_view();
+    view! { <details class="zettel" open=!z.anpassungen.is_empty()><summary>"Länge anpassen"</summary>
+        <p class="leise">"Sind die Stichpunkte zu knapp oder zu lang? Die KI schreibt sie um. Quiz und Fortschritt bleiben."</p>
+        {zeilen}
+    </details> }
+}
+
 pub fn note_schild(n: Option<f64>) -> String { n.map_or("Punkte fehlen noch".into(), |n| format!("Note etwa {}", note_text(n))) }
 
 #[component]
@@ -148,8 +177,8 @@ pub fn Eins(id: i64) -> impl IntoView {
     let fehler = RwSignal::new(String::new());
     // Solange die KI noch Grafiken zeichnet, ab und zu nachsehen.
     Effect::new(move |_| {
-        if g.wert.with(|w| matches!(w, Some(Ok(z)) if z.in_arbeit > 0)) {
-            set_timeout(move || g.neu(), std::time::Duration::from_secs(10));
+        if g.wert.with(|w| matches!(w, Some(Ok(z)) if z.in_arbeit > 0 || z.anpassungen.iter().any(|a| a.laeuft))) {
+            set_timeout(move || g.neu(), std::time::Duration::from_secs(5));
         }
     });
     let aendern = RwSignal::new(false);
@@ -160,13 +189,14 @@ pub fn Eins(id: i64) -> impl IntoView {
     view! { {move || freigabe.get().then(|| view! { <FreigabeBlatt id zu=move |neu: bool| { freigabe.set(false); if neu { g.neu() } }/> })}
     {g.zeige(move |z| {
         let admin = wer.with_untracked(|w| w.as_ref().is_some_and(|i| i.admin));
-        let k = z.kurz;
+        let k = z.kurz.clone();
         let frei = k.freigegeben;
         let mehrere = z.kapitel.len() > 1;
+        let laenge = admin.then(|| laenge(id, &z, mehrere, Callback::new(move |(k, mehr): (i64, bool)| tu("POST", format!("/api/kapitel/{k}/laenge"), serde_json::json!({"mehr": mehr})))));
         let titel = RwSignal::new(k.titel.clone());
         let weg = Callback::new(move |(k, art, n): (i64, &'static str, usize)| tu("DELETE", format!("/api/kapitel/{k}/{art}/{n}"), serde_json::Value::Null));
         view! {
-            <article class="zettel lesetext">
+            <article class=format!("zettel lesetext {}", stichpunkte::farbe(&k.fach))>
                 <p class="leise">{format!("{}, Klasse {}", k.fach, k.klasse)}</p>
                 <h1>{k.titel}</h1>
                 {(!k.lesen).then(|| view! { <p>"Für dich ist hier nur das Üben freigegeben."</p> })}
@@ -184,6 +214,7 @@ pub fn Eins(id: i64) -> impl IntoView {
                 <a class="knopf alt" href=adresse(&format!("/api/zettel/{id}/export")) download="">"Als HTML-Datei speichern"</a>
             })}
             <p class="fehler" role="alert">{fehler}</p>
+            {laenge}
             {admin.then(|| view! { <details class="zettel"><summary>"Verwalten"</summary>
                 <button class="alt" on:click=move |_| tu("PUT", format!("/api/zettel/{id}/freigabe"), serde_json::json!({"freigegeben": !frei}))>{if frei { "Nicht mehr für alle freigeben" } else { "Für alle Konten freigeben" }}</button>
                 <button class="alt" on:click=move |_| freigabe.set(true)>"Für Personen oder Gruppen freigeben"</button>

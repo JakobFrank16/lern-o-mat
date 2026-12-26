@@ -78,6 +78,12 @@ fn belegt(antwort: &str, stoff: &str, frage: &str) -> bool {
     fremd < 2 || fremd * 3 <= haupt.len()
 }
 
+/// Strenger, für Sätze im Lernzettel: Jede Zahl und jedes Hauptwort muss im Lernstoff vorkommen. Das erste Wort ist immer groß und zählt nicht.
+pub fn satz_belegt(satz: &str, stoff_klein: &str) -> bool {
+    woerter(satz).enumerate().all(|(n, w)| if w.chars().all(|c| c.is_ascii_digit()) { woerter(stoff_klein).any(|x| x == w) }
+        else { n == 0 || w.chars().count() < 4 || !w.starts_with(char::is_uppercase) || stoff_klein.contains(&anfang(w)) })
+}
+
 /// Die passendsten Stellen im Wortlaut, in der Reihenfolge des Zettels.
 pub fn fundstellen(stoff: &str, frage: &str, hoechstens: usize) -> Vec<String> {
     let zeilen = inhaltszeilen(stoff);
@@ -121,6 +127,12 @@ mod tests {
         assert!(ist_nachfrage("Kannst du das genauer erklären?") && !ist_nachfrage("Wann war der Dreißigjährige Krieg?"));
         assert!(stellen(Z, "Fass den Lernzettel zusammen").unwrap().contains("Glukose"));
         assert!(stellen(&lang, "Was macht die Zelle mit Glukose?").unwrap().chars().count() < 2_600);
+    }
+
+    #[test]
+    fn neue_saetze_nur_mit_woertern_aus_dem_lernstoff() {
+        let stoff = "1883 führt bismarck die krankenversicherung ein. unternehmer wie krupp bauen werkswohnungen.";
+        for (satz, gut) in [("Bismarck führt 1883 die Krankenversicherung ein", true), ("Der deutsche Kaiser Bismarck half", false), ("Die Familie Rothschild half", false), ("Das war 1884", false), ("Damit bauen die Unternehmer viele Werkswohnungen", true)] { assert_eq!(satz_belegt(satz, stoff), gut, "{satz}"); }
     }
 
     #[test]

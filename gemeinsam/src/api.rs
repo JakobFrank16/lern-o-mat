@@ -365,8 +365,18 @@ pub struct ProbearbeitKurz { pub id: i64, pub titel: String, pub alt: bool, pub 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BearbeitungKurz { pub id: i64, pub abgegeben: bool, pub note: Option<f64>, pub am: i64 }
 
+/// Stichpunkte ausführlicher oder, wenn nicht `mehr`, kürzer.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Laenge { pub mehr: bool }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Anpassung { pub kapitel: i64, pub mehr: bool, pub laeuft: bool, pub fehler: String, pub fortschritt: String }
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Zettel {
+    /// Kapitel, deren Stichpunkte gerade oder vor Kurzem länger oder kürzer wurden. Nur für den Admin.
+    #[serde(default)]
+    pub anpassungen: Vec<Anpassung>,
     pub kurz: ZettelKurz,
     pub kapitel: Vec<Kapitel>,
     /// Fragen, die gerade schwerfallen, zuerst.

@@ -1,5 +1,5 @@
 //! Lernmodus: ein Lernzettel Seite für Seite, dazu der Fortschritt.
-use crate::{gestaltung::wort, abfrage::Konfetti, glas::{Lesewerkzeug, still}, netz::*, zettel::{note_schild, punkte, schritt}};
+use crate::{gestaltung::wort, abfrage::Konfetti, glas::{Lesewerkzeug, still}, netz::*, zettel::{note_schild, punkte, schritt, wichtigstes}};
 use gemeinsam::*;
 use leptos::prelude::*;
 
@@ -30,6 +30,7 @@ pub fn Seite(id: i64) -> impl IntoView {
             merke_hier("zeichen", marken.with_untracked(|m| m.iter().map(usize::to_string).collect::<Vec<_>>().join(",")));
         });
         let titel = z.kurz.titel.clone();
+        let farbe = stichpunkte::farbe(&z.kurz.fach);
         let namen = { let (k, s) = (z.kapitel.iter().map(|k| k.thema.clone()).collect::<Vec<_>>(), seiten.clone()); move |i: usize| s.get(i).map(|(a, b)| if *b == 0 { format!("{}: Überblick", k[*a]) } else { format!("{}: Schritt {b}", k[*a]) }).unwrap_or_default() };
         let quiz = z.kurz.fragen > 0;
         let kapitel = z.kapitel;
@@ -46,10 +47,10 @@ pub fn Seite(id: i64) -> impl IntoView {
                         <button class="alt" on:click=move |_| springe(0)>"Von vorne lesen"</button></div> }.into_any();
                 };
                 let (thema, x) = (kapitel[k].thema.clone(), &kapitel[k].inhalt);
-                view! { <article class="lesetext seite">
+                view! { <article class=format!("lesetext seite {farbe}")>
                     <p class="leise">{if s == 0 { "Überblick".to_string() } else { format!("Schritt {s} von {}", x.erklaerschritte.len()) }}</p>
                     <h1>{thema}</h1>
-                    {if s == 0 { view! { <p>{x.ueberblick.clone()}</p>{punkte(wort("wichtigstes"), x.kernpunkte.clone())}{punkte(wort("begriffe"), x.begriffe.clone())} }.into_any() } else { view! { <div>{schritt(x, s - 1, None)}</div> }.into_any() }}
+                    {if s == 0 { view! { <p>{x.ueberblick.clone()}</p>{wichtigstes(&x.kernpunkte)}{punkte(wort("begriffe"), x.begriffe.clone())} }.into_any() } else { view! { <div>{schritt(x, s - 1, None)}</div> }.into_any() }}
                 </article> }.into_any()
             }/>
             {move || { let m = marken.get(); (!m.is_empty()).then(|| view! { <details class="marken"><summary>{format!("Lesezeichen ({})", m.len())}</summary>

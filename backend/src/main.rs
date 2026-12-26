@@ -186,6 +186,7 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/zettel/{id}", get(api::zettel_eins).delete(api::zettel_weg))
         .route("/api/kapitel/{id}/{art}/{schritt}", delete(api::zusatz_weg))
         .route("/api/kapitel/{id}", put(bearbeiten::kapitel))
+        .route("/api/kapitel/{id}/laenge", post(api::laenge))
         .route("/api/kapitel/{id}/versionen", get(bearbeiten::versionen))
         .route("/api/kapitel/{id}/versionen/{version}", post(bearbeiten::zurueckholen))
         .route("/api/hilfe/{id}/{frage}", get(bearbeiten::hilfe))

@@ -392,7 +392,21 @@ pub async fn zettel_eins(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>)
     }
     let in_arbeit = m.db.zahl("SELECT count(*) FROM auftraege WHERE status IN ('wartet', 'laeuft') AND (art = 'probearbeit' AND ziel = ?1 OR art IN ('bebildern', 'hilfen') AND ziel IN (SELECT id FROM zettel WHERE ganz = ?1))", [id])? as u32;
     let beginn = m.db.zahl("SELECT coalesce((SELECT am FROM neustart WHERE nutzer = ?1 AND zettel = ?2), seit) FROM nutzer WHERE id = ?1", [n.0.id, id])?;
-    Ok(Json(Zettel { kurz, kapitel, reihenfolge, schwierig, quiz, probearbeiten, in_arbeit, beginn }))
+    // Je Kapitel der letzte Auftrag, einen Tag lang.
+    let anpassungen = if n.0.admin { m.db.alle("SELECT a.ziel, a.art, a.status, a.fehler, a.fortschritt FROM auftraege a WHERE a.id IN (SELECT max(b.id) FROM auftraege b JOIN zettel z ON z.id = b.ziel WHERE z.ganz = ? AND b.art IN ('ausfuehrlicher', 'kuerzer') AND (b.erstellt > ? OR b.status IN ('wartet', 'laeuft')) GROUP BY b.ziel) ORDER BY a.ziel", [id, jetzt() - 86_400], |r| {
+        let status: String = r.get(2)?;
+        Ok(Anpassung { kapitel: r.get(0)?, mehr: r.get::<_, String>(1)? == "ausfuehrlicher", laeuft: matches!(status.as_str(), "wartet" | "laeuft"), fehler: r.get::<_, Option<String>>(3)?.unwrap_or_default(), fortschritt: r.get(4)? })
+    })? } else { vec![] };
+    Ok(Json(Zettel { kurz, kapitel, reihenfolge, schwierig, quiz, probearbeiten, in_arbeit, beginn, anpassungen }))
+}
+
+/// Stichpunkte eines Kapitels ausführlicher oder kürzer schreiben lassen.
+pub async fn laenge(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, Json(l): Json<Laenge>) -> Leer {
+    let i: Inhalt = m.db.eins("SELECT inhalt FROM zettel WHERE id = ?", [id], |r| r.get::<_, String>(0))?.map(|s| aus_json(&s)).ok_or_else(Fehler::fehlt)?;
+    if i.kernpunkte.is_empty() { return Err(Fehler::eingabe("Hier gibt es keine Stichpunkte.")); }
+    if m.db.zahl("SELECT count(*) FROM auftraege WHERE art IN ('ausfuehrlicher', 'kuerzer') AND ziel = ? AND status IN ('wartet', 'laeuft')", [id])? > 0 { return Err(Fehler::eingabe("Daran schreibt die KI schon.")); }
+    ki::beauftrage(&m, if l.mehr { "ausfuehrlicher" } else { "kuerzer" }, None, id)?;
+    OK
 }
 
 /// Lässt die Grafiken und Beispiele aller Themen neu zeichnen, etwa bei älteren Zetteln.

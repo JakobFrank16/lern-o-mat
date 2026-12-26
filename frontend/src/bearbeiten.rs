@@ -67,7 +67,16 @@ fn KapitelForm(k: Kapitel, zettel: i64, g: Geladen<Zettel>) -> impl IntoView {
     view! { <details class="zettel"><summary>{thema}</summary>
         <label class="feld"><span>"Thema"</span><input maxlength="200" bind:value=thema/></label>
         <Feld name="Überblick" wert=ueberblick/>
-        <Feld name="Das Wichtigste (je Zeile ein Punkt)" wert=kernpunkte zeilen=6/>
+        <Feld name="Das Wichtigste (je Zeile ein Punkt)" wert=kernpunkte zeilen=12/>
+        <details><summary>"So gliederst du den Text"</summary><ul>
+            <li><code>"# Überschrift"</code>" mit Textmarker, die Nummer kommt von selbst"</li>
+            <li><code>"Stichwort: Text"</code>" macht das Stichwort fett"</li>
+            <li><code>"- Text"</code>" ist ein Unterpunkt"</li>
+            <li><code>"**Wort**"</code>" macht ein Wort fett"</li>
+            <li><code>"Formel: v = s / t"</code>" steht in Rot mit Bruchstrich, auch „Formelzeichen:“ und „Einheit:“"</li>
+            <li><code>"Merke: Text"</code>" und "<code>"Achtung: Text"</code>" heben etwas hervor"</li>
+            <li><code>"| | partir | servir |"</code>" ist eine Tabelle, jede weitere Zeile genauso"</li>
+        </ul></details>
         <Feld name="Begriffe (je Zeile „Begriff: Bedeutung“)" wert=begriffe zeilen=6/>
         <Feld name="Erklärschritte (je Zeile ein Schritt)" wert=schritte zeilen=10/>
         <Feld name="Hinweis" wert=hinweis zeilen=2/>

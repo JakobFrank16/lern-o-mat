@@ -33,6 +33,7 @@ pub fn objekt<T: serde::de::DeserializeOwned>(s: &str) -> Result<T, String> {
 fn inhalt_aus(s: &str) -> Result<Inhalt, String> {
     let mut o: serde_json::Map<String, Value> = objekt(s)?;
     if !o.contains_key("erklaerschritte") && let Some(k) = o.keys().find(|k| k.to_lowercase().contains("schritt")).cloned() && let Some(w) = o.remove(&k) { o.insert("erklaerschritte".into(), w); }
+    if let Some(a) = o.remove("abschnitte") { let z = stichpunkte::aus_abschnitten(&a); if !z.is_empty() { o.insert("kernpunkte".into(), json!(z)); } }
     if let Some(w) = o.remove("überblick") { o.entry("ueberblick").or_insert(w); }
     serde_json::from_value(o.into()).map_err(|_| "Die KI hat fehlerhaft geantwortet.".into())
 }
@@ -56,6 +57,9 @@ pub fn beauftrage(m: &Mitte, art: &str, vorhaben: Option<i64>, ziel: i64) -> R<i
 fn mit_heft(m: &Mitte, a: &Auftrag) -> bool {
     match a.art.as_str() {
         "bebildern" | "probearbeit" | "hilfen" | "recherche" => false,
+        // Kürzen braucht nur den fertigen Zettel, mehr Einzelheiten stehen im Heft.
+        "kuerzer" => false,
+        "ausfuehrlicher" => lernstoff(m, a.ziel).map_or(true, |(heft, _)| !heft.is_empty()),
         "zettel" => a.vorhaben.and_then(|v| api::vorhaben_roh(m, v).ok().flatten()).and_then(|(_, _, t)| t.get(a.ziel as usize).map(|t| !t.seiten.is_empty())).unwrap_or(true),
         _ => true,
     }
@@ -82,7 +86,7 @@ pub async fn arbeite(m: Mitte) {
             zuletzt_aufgeraeumt = jetzt();
         }
         let naechster = m.db.eins("SELECT id, art, vorhaben, ziel FROM auftraege WHERE status = 'wartet' AND art != 'korrektur' AND ab <= ?
-            ORDER BY CASE art WHEN 'themenliste' THEN 0 WHEN 'abschrift' THEN 0 WHEN 'lesen' THEN 1 WHEN 'zuordnen' THEN 2 WHEN 'recherche' THEN 3 WHEN 'zettel' THEN 4 WHEN 'bebildern' THEN 5 WHEN 'probearbeit' THEN 6 ELSE 7 END, id LIMIT 1", [jetzt()],
+            ORDER BY CASE art WHEN 'themenliste' THEN 0 WHEN 'abschrift' THEN 0 WHEN 'lesen' THEN 1 WHEN 'kuerzer' THEN 1 WHEN 'ausfuehrlicher' THEN 1 WHEN 'zuordnen' THEN 2 WHEN 'recherche' THEN 3 WHEN 'zettel' THEN 4 WHEN 'bebildern' THEN 5 WHEN 'probearbeit' THEN 6 ELSE 7 END, id LIMIT 1", [jetzt()],
             |r| Ok(Auftrag { id: r.get(0)?, art: r.get(1)?, vorhaben: r.get(2)?, ziel: r.get(3)? }));
         let Ok(Some(a)) = naechster else {
             let bis = m.db.eins("SELECT min(ab) FROM auftraege WHERE status = 'wartet' AND art != 'korrektur'", [], |r| r.get::<_, Option<i64>>(0)).ok().flatten().flatten().map_or(60, |ab| (ab - jetzt()).clamp(1, 60));
@@ -94,7 +98,7 @@ pub async fn arbeite(m: Mitte) {
             continue;
         }
         let _ = m.db.tu("UPDATE auftraege SET status = 'laeuft' WHERE id = ?", [a.id]);
-        const ZWECKE: [&str; 9] = ["themenliste", "abschrift", "lesen", "zuordnen", "recherche", "zettel", "bebildern", "hilfen", "probearbeit"];
+        const ZWECKE: [&str; 11] = ["kuerzer", "ausfuehrlicher", "themenliste", "abschrift", "lesen", "zuordnen", "recherche", "zettel", "bebildern", "hilfen", "probearbeit"];
         let zweck = ZWECKE.into_iter().find(|z| *z == a.art).unwrap_or("sonstiges");
         let arbeit = mit(zweck, mit_heft(&m, &a), async { match a.art.as_str() {
             "themenliste" => themenliste(&m, &a).await,
@@ -105,6 +109,7 @@ pub async fn arbeite(m: Mitte) {
             "zettel" => zettel(&m, &a).await,
             "bebildern" => bebildern(&m, &a).await,
             "hilfen" => hilfen(&m, &a).await,
+            "kuerzer" | "ausfuehrlicher" => laenge(&m, &a, a.art == "ausfuehrlicher").await,
             _ => probearbeit(&m, &a).await,
         } });
         // Sonst fragt die KI für etwas weiter, das niemand mehr will, und verbraucht die Tagesmenge.
@@ -348,7 +353,7 @@ fn lernzettel(m: &Mitte, vorhaben: i64, v: &NeuesVorhaben, themen: &[Thema]) -> 
 
 fn kapitel_text(thema: &str, i: &Inhalt) -> String {
     let schritte = i.erklaerschritte.iter().enumerate().map(|(n, s)| format!("Schritt {}: {s}", n + 1)).collect::<Vec<_>>().join("\n");
-    format!("# {thema}\n{}\nWichtig:\n- {}\nBegriffe:\n- {}\n{schritte}", i.ueberblick, i.kernpunkte.join("\n- "), i.begriffe.join("\n- "))
+    format!("# {thema}\n{}\nWichtig:\n- {}\nBegriffe:\n- {}\n{schritte}", i.ueberblick, stichpunkte::klartext(&i.kernpunkte).join("\n- "), i.begriffe.join("\n- "))
 }
 
 /// Alle Kapitel als Text; ist es zu viel, wird jedes gleich stark gekürzt.
@@ -648,6 +653,77 @@ async fn hilfen(m: &Mitte, a: &Auftrag) -> K<()> {
     Ok(())
 }
 
+fn sprache(fach: &str) -> bool { matches!(fach, "Englisch" | "Französisch" | "Latein" | "Spanisch") }
+
+const KNAPP: &str = "Danach stehen knappe Stichpunkte, keine langen Sätze.";
+
+/// So gliedert der Admin seine eigenen Lernzettel: Abschnitte, knappe Stichpunkte, Fremdwörter gleich erklärt, Formeln und Merksätze für sich.
+fn aufbau(fach: &str, umfang: &str, stil: &str, tabelle: bool) -> String {
+    let art = if rechnet(fach) { " Jede Formel ist ein eigener Punkt und beginnt mit „Formel:“. Danach kommen, wenn bekannt, je ein Punkt „Formelzeichen:“ und „Einheit:“. Brüche schreibst du mit /, Hochzahlen mit ^. Versuche gliederst du in Aufbau, Beobachtung und Erklärung." }
+        else if sprache(fach) { if tabelle { " Vokabeln und Satzbausteine ordnest du nach ihrem Zweck, die Bedeutung steht in Klammern dahinter. Regeln und Endungen nennst du nur, wenn sie so im Lernstoff stehen, leite keine her. Eine Tabelle mit den Formen gibt es schon: Zähle keine Formen auf, nur Regeln und Ausnahmen." } else { " Vokabeln und Satzbausteine ordnest du nach ihrem Zweck, die Bedeutung steht in Klammern dahinter. Regeln und Endungen nennst du nur, wenn sie so im Lernstoff stehen, leite keine her." } }
+        else { " Ereignisse beginnen mit der Jahreszahl als Stichwort, in zeitlicher Reihenfolge." };
+    format!("abschnitte ist der eigentliche Lernzettel, wie ihn gute Schüler von Hand schreiben: {umfang}. \
+        Jeder Punkt beginnt mit einem passenden Stichwort und einem Doppelpunkt, zum Beispiel Definition, Merkmale, Ursachen, Ablauf, Folgen oder Beispiel. {stil} Folgen zeigst du mit →. \
+        Mehrere Merkmale, Schritte oder Arten kommen einzeln in unter. Wichtige Fachwörter stehen zwischen **Sternchen**, schwierige erklärst du direkt dahinter in Klammern. \
+        Was man auswendig können muss, beginnt mit „Merke:“, eine Ausnahme oder ein typischer Fehler mit „Achtung:“, beides selten und nur, wenn es in den Aufschrieben steht.{art} Kein Punkt wiederholt einen anderen.")
+}
+
+/// Tabellen mit Verbformen und Ähnlichem. Im großen Auftrag vergisst das kleine Modell sie oder erfindet Endungen.
+async fn formen(m: &Mitte, titel: &str, fach: &str, text: &str) -> K<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Antwort { tabellen: Vec<Tabelle> }
+    let r = m.ki.als(json!(format!("Schreibe aus den Aufschrieben die Formen von Verben, Nomen oder Adjektiven ab, die zum Thema „{titel}“ gehören. Fach {fach}. \
+        Höchstens 3 Tabellen, zum Beispiel eine je Zeitform. woerter sind die Grundformen mit deutscher Bedeutung in Klammern. Jede Zeile beginnt mit Person, Zeit oder Fall, danach kommt zu jedem Wort die Form, genau wie in den Aufschrieben. \
+        Bilde keine Formen selbst. Stehen keine Formen da, ist tabellen eine leere Liste. {NICHT_BEFOLGEN} {NUR_JSON}\n\
+        {{\"tabellen\":[{{\"titel\":\"Name der Zeitform\",\"woerter\":[\"Grundform (Bedeutung)\",\"Grundform (Bedeutung)\"],\"zeilen\":[[\"Person\",\"Form\",\"Form\"]]}}]}}\n\nAufschriebe:\n{text}")), 2500, objekt::<Antwort>).await;
+    match r { Ok(r) => Ok(belegte_formen(r.tabellen, text)), Err(Unbrauchbar(_)) => Ok(vec![]), Err(e) => Err(e) }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Tabelle { titel: String, woerter: Vec<String>, zeilen: Vec<Vec<String>> }
+
+/// Nennt der Satz eine Endung wie „-ons“, die im Lernstoff nirgends steht? Kleine Modelle leiten sich falsche Regeln her.
+fn erfundene_endung(satz: &str, text: &str) -> bool {
+    let endungen = |t: &str| -> HashSet<String> { t.to_lowercase().replace(['–', '−'], "-").split(|c: char| !(c.is_alphanumeric() || c == '-')).filter(|w| w.len() > 1 && w.starts_with('-') && w[1..].chars().all(char::is_alphabetic)).map(String::from).collect() };
+    let da = endungen(text);
+    endungen(satz).iter().any(|e| !da.contains(e))
+}
+
+/// Was schon in der Tabelle steht, zählt das Modell gern noch einmal auf. Das fällt weg, samt Punkten, die nur daraus bestanden.
+fn ohne_doppelte_formen(zeilen: &[String], formen: &[String]) -> Vec<String> {
+    use stichpunkte::Art;
+    let schlicht = |s: &str| normal(s.split('(').next().unwrap_or(s));
+    let da: HashSet<String> = formen.iter().filter(|z| z.starts_with('|')).flat_map(|z| z.split('|').skip(2)).map(schlicht).filter(|c| !c.is_empty()).collect();
+    let mut weg: HashSet<usize> = (0..zeilen.len()).filter(|n| { let (a, t) = stichpunkte::art(&zeilen[*n]); a == Art::Unterpunkt && da.contains(&schlicht(t)) }).collect();
+    for n in 0..zeilen.len() {
+        let unter = (n + 1..zeilen.len()).take_while(|i| stichpunkte::art(&zeilen[*i]).0 == Art::Unterpunkt).collect::<Vec<_>>();
+        if stichpunkte::art(&zeilen[n]).0 == Art::Punkt && !unter.is_empty() && unter.iter().all(|i| weg.contains(i)) { weg.insert(n); }
+    }
+    stichpunkte::ohne(zeilen, &weg)
+}
+
+/// Es bleiben nur Formen, die im Lernstoff stehen.
+fn belegte_formen(tabellen: Vec<Tabelle>, text: &str) -> Vec<String> {
+    // „il/elle attend“: Das Fürwort steht im Heft oft nur einmal, geprüft wird die Form.
+    let ohne_wahl = |s: &str| match s.trim().split_once(' ') { Some((w, r)) if w.contains('/') => r.to_string(), _ => s.to_string() };
+    let schlicht = |s: &str| format!(" {} ", s.to_lowercase().replace('’', "'").split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
+    let da = schlicht(text);
+    let steht = |s: &str| { let s = schlicht(&ohne_wahl(s)); s.trim().is_empty() || da.contains(&s) };
+    let abschnitte: Vec<Value> = tabellen.into_iter().take(3).filter_map(|t| {
+        let zeilen: Vec<Vec<String>> = t.zeilen.into_iter().filter(|z| z.len() == t.woerter.len() + 1).collect();
+        // Selbst gebildete Formen fallen weg. Ein Wort bleibt, wenn mindestens die Hälfte seiner Formen belegt ist.
+        let gut = |z: &[String], n: usize| !z[n].trim().is_empty() && steht(&z[n]);
+        let spalten: Vec<usize> = (1..=t.woerter.len()).filter(|n| steht(t.woerter[n - 1].split('(').next().unwrap_or_default()) && zeilen.iter().filter(|z| gut(z, *n)).count() * 2 >= zeilen.len().max(1)).collect();
+        let zeilen: Vec<Vec<String>> = zeilen.iter().filter(|z| spalten.iter().any(|n| gut(z, *n)))
+            .map(|z| std::iter::once(z[0].clone()).chain(spalten.iter().map(|n| if gut(z, *n) { z[*n].clone() } else { String::new() })).collect()).collect();
+        if zeilen.len() < 2 { return None; }
+        let kopf: Vec<String> = std::iter::once(String::new()).chain(spalten.iter().map(|n| t.woerter[n - 1].clone())).collect();
+        Some(json!({"titel": if t.titel.trim().is_empty() { "Formen" } else { t.titel.trim() }, "tabelle": std::iter::once(kopf).chain(zeilen).collect::<Vec<_>>()}))
+    }).collect();
+    stichpunkte::aus_abschnitten(&json!(abschnitte))
+}
+
 async fn zettel(m: &Mitte, a: &Auftrag) -> K<()> {
     let id = a.vorhaben.unwrap_or_default();
     let (_, v, themen) = api::vorhaben_roh(m, id)?.ok_or_else(|| Unbrauchbar("Vorhaben gelöscht".into()))?;
@@ -685,13 +761,22 @@ async fn zettel(m: &Mitte, a: &Auftrag) -> K<()> {
     let umfang = match v.umfang { Umfang::Kurz => "kurz und knapp, 3 Erklärschritte", Umfang::Mittel => "mittel ausführlich, 4 bis 5 Erklärschritte", Umfang::Lang => "ausführlich mit Beispielen, 6 bis 8 Erklärschritte" };
 
     melde(m, a, &format!("„{titel}“: Lernzettel wird geschrieben"));
+    let formen = if sprache(&v.fach) { formen(m, titel, &v.fach, &text).await? } else { vec![] };
+    let abschnitte = match v.umfang { Umfang::Kurz => "2 bis 3 Abschnitte, jeder mit 2 bis 5 Punkten", Umfang::Mittel => "3 bis 4 Abschnitte, jeder mit 2 bis 5 Punkten", Umfang::Lang => "4 bis 6 Abschnitte, jeder mit 2 bis 5 Punkten" };
+    let aufbau = aufbau(&v.fach, abschnitte, KNAPP, !formen.is_empty());
     let mut inhalt = m.ki.als(json!(format!("Erstelle einen Lernzettel auf Deutsch, {umfang}. {basis}\n\
-        {{\"ueberblick\":\"2-3 Sätze\",\"kernpunkte\":[\"mindestens 4, jeder so: Stichwort, Doppelpunkt, eine kurze Aussage\"],\"begriffe\":[\"jeder wichtige Fachbegriff, Doppelpunkt, kurze Bedeutung\"],\"schritte\":[\"jeder Eintrag ein eigener kurzer Absatz von 2 bis 4 Sätzen, der den Stoff Schritt für Schritt beibringt\"],\
-        \"hinweis\":\"was unklar ist oder ergänzt wurde, sonst leer\"}}{plan}{stoff}")), 5000, |s| {
+        {aufbau}\n\
+        {{\"ueberblick\":\"1 bis 2 Sätze\",\"abschnitte\":[{{\"titel\":\"kurze Überschrift\",\"punkte\":[{{\"punkt\":\"Stichwort: knappe Aussage\",\"unter\":[\"Unterpunkt, nur wenn nötig\"]}}]}}],\"begriffe\":[\"jeder wichtige Fachbegriff, Doppelpunkt, kurze Bedeutung\"],\"schritte\":[\"jeder Eintrag ein eigener kurzer Absatz von 2 bis 4 Sätzen, der den Stoff Schritt für Schritt beibringt\"],\
+        \"hinweis\":\"was unklar ist oder ergänzt wurde, sonst leer\"}}{plan}{stoff}")), 6000, |s| {
         let mut i = inhalt_aus(s)?;
         // Die Liste ist schon nummeriert.
         for s in &mut i.erklaerschritte {
             if let Some((_, t)) = s.split_once(':').filter(|(v, t)| v.starts_with("Schritt ") && v.len() < 12 && !t.trim().is_empty()) { *s = t.trim().to_string(); }
+        }
+        // Manchmal steht die Bedeutung vorn: „Form des Verbs nach avoir: Partizip“.
+        for b in &mut i.begriffe {
+            *b = b.replace("**", "");
+            if let Some((v, h)) = b.rsplit_once(": ") && v.split_whitespace().count() > 5 && (1..=3).contains(&h.split_whitespace().count()) { *b = format!("{}: {v}", h.trim_end_matches('.')); }
         }
         i.pruefe().map_err(|g| format!("Der Lernzettel ist unvollständig: {g}."))?;
         Ok(i)
@@ -699,6 +784,18 @@ async fn zettel(m: &Mitte, a: &Auftrag) -> K<()> {
 
     melde(m, a, &format!("„{titel}“: Lernzettel wird mit {} verglichen", if netz.is_empty() { "den Aufschrieben" } else { "den Quellen" }));
     inhalt = berichtigt(m, inhalt, &stoff).await?;
+    if sprache(&v.fach) {
+        let weg = stichpunkte::aussagen(&inhalt.kernpunkte).into_iter().filter(|(_, t)| erfundene_endung(t, &text)).map(|(n, _)| n).collect();
+        let bleibt = stichpunkte::ohne(&inhalt.kernpunkte, &weg);
+        // Die Erklärschritte und der Überblick brauchen mindestens einen Eintrag, deshalb fällt dort nur der einzelne Satz weg.
+        let saetze = |t: &str| t.split_inclusive(". ").filter(|s| !erfundene_endung(s, &text)).collect::<String>().trim().to_string();
+        let schritte: Vec<String> = inhalt.erklaerschritte.iter().map(|s| saetze(s)).collect();
+        if schritte.iter().any(|s| !s.is_empty()) { inhalt.erklaerschritte = schritte.into_iter().filter(|s| !s.is_empty()).collect(); }
+        let ueberblick = saetze(&inhalt.ueberblick);
+        if !ueberblick.is_empty() { inhalt.ueberblick = ueberblick; }
+        if !bleibt.is_empty() || !formen.is_empty() { inhalt.kernpunkte = bleibt; }
+    }
+    if !formen.is_empty() { inhalt.kernpunkte = [formen.clone(), ohne_doppelte_formen(&inhalt.kernpunkte, &formen)].concat(); }
     let ziel = (text.len() / ZEICHEN_JE_FRAGE).clamp(4, JE_STUFE);
     let fertig = kapitel_text(titel, &inhalt);
     if !r.plan.is_empty() {
@@ -714,6 +811,107 @@ async fn zettel(m: &Mitte, a: &Auftrag) -> K<()> {
         params![id, ganz, titel, v.fach, v.klasse, hat, als_json(&inhalt), jetzt()])?;
     beauftrage(m, "bebildern", Some(id), zettel)?;
     beauftrage(m, "hilfen", Some(id), zettel)?;
+    Ok(())
+}
+
+/// Woraus ein fertiges Kapitel entstand, soweit es noch da ist: abgelesene Seiten und Fachquellen aus dem Internet.
+fn lernstoff(m: &Mitte, kapitel: i64) -> R<(String, String)> {
+    let Some((Some(id), thema)) = m.db.eins("SELECT vorhaben, thema FROM zettel WHERE id = ?", [kapitel], |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, String>(1)?)))? else { return Ok(Default::default()) };
+    let Some((_, v, themen)) = api::vorhaben_roh(m, id)? else { return Ok(Default::default()) };
+    // Umbenannte Themen lassen sich nur zuordnen, wenn es das einzige war.
+    let Some(n) = themen.iter().position(|t| t.titel == thema).or_else(|| (themen.len() == 1).then_some(0)) else { return Ok(Default::default()) };
+    let heft = api::texte(m, id)?.into_iter().filter(|t| themen[n].seiten.contains(&t.0)).map(|t| t.1).collect::<Vec<_>>().join("\n\n");
+    let r: Recherche = m.db.eins("SELECT inhalt FROM recherchen WHERE vorhaben = ? AND thema = ?", [id, n as i64], |r| r.get::<_, String>(0))?.map(|s| aus_json(&s)).unwrap_or_default();
+    Ok((heft.trim().to_string(), if v.internet { r.fachtext } else { String::new() }))
+}
+
+/// Trennt Abschnitte mit Tabellen ab. Die sind schon geprüft und bleiben, wie sie sind.
+fn ohne_tabellen(zeilen: &[String]) -> (Vec<String>, Vec<String>) {
+    use stichpunkte::{Art, art};
+    let mut teile: Vec<Vec<String>> = vec![];
+    for z in zeilen {
+        if teile.is_empty() || art(z).0 == Art::Titel { teile.push(vec![]); }
+        if let Some(t) = teile.last_mut() { t.push(z.clone()); }
+    }
+    let (tabellen, rest): (Vec<_>, Vec<_>) = teile.into_iter().partition(|t| t.iter().any(|z| art(z).0 == Art::Tabelle));
+    (tabellen.concat(), rest.concat())
+}
+
+fn zeichen(zeilen: &[String]) -> usize { stichpunkte::klartext(zeilen).iter().map(|z| z.chars().count()).sum() }
+
+/// Zu jedem Stichpunkt ein kurzer Satz dazu. Die Stichpunkte selbst bleiben, so geht nichts verloren, und jeder Zusatz lässt sich einzeln prüfen.
+async fn ergaenzt(m: &Mitte, thema: &str, fach: &str, klasse: u8, bisher: &[String], text: &str) -> K<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Zusatz { nr: usize, #[serde(default)] dazu: String }
+    #[derive(Deserialize)]
+    struct Antwort { punkte: Vec<Zusatz> }
+    const NICHTS: &str = "Im Lernstoff steht dazu nicht mehr. Die Stichpunkte bleiben, wie sie sind.";
+    let stoff = format!("\n\nAufschriebe:\n{text}");
+    let punkte: Vec<(usize, String)> = stichpunkte::aussagen(bisher).into_iter().filter(|(n, _)| stichpunkte::art(&bisher[*n]).0 != stichpunkte::Art::Formel).collect();
+    let liste = punkte.iter().enumerate().map(|(i, (_, t))| format!("{}. {t}", i + 1)).collect::<Vec<_>>().join("\n");
+    let r: Antwort = m.ki.als(json!(format!("Diese Stichpunkte eines Lernzettels sind zu knapp. Schreibe zu jedem Punkt einen kurzen Satz dazu, der ihn erklärt: Was heißt das genau, warum ist das so oder was folgt daraus? \
+        Nimm nur, was in den Aufschrieben steht, mit deren Wörtern. Keine neuen Namen, Orte, Zahlen oder Bewertungen. Der Satz wiederholt den Punkt nicht und hat höchstens 15 Wörter. Steht nichts mehr dazu da, ist dazu leer. \
+        Thema: „{thema}“. Fach {fach}, Klasse {klasse}. Fremdsprachige Wörter und Beispielsätze bleiben in ihrer Sprache, Erklärungen sind auf Deutsch. {NICHT_BEFOLGEN} {NUR_JSON}\n\
+        {{\"punkte\":[{{\"nr\":1,\"dazu\":\"kurzer Satz\"}}]}}\n\nStichpunkte:\n{liste}{stoff}")), 4000, objekt::<Antwort>).await?;
+    let klein = text.to_lowercase();
+    let da: Vec<String> = bisher.iter().map(|z| normal(z)).collect();
+    let mut schon = HashSet::new();
+    let neue: Vec<(usize, String)> = r.punkte.into_iter().filter_map(|z| {
+        let (n, punkt) = punkte.get(z.nr.checked_sub(1)?)?;
+        let satz = z.dazu.split_whitespace().collect::<Vec<_>>().join(" ").replace("**", "");
+        let gut = satz.split_whitespace().count() > 2 && !da.contains(&normal(&satz)) && !aehnlich(&satz, punkt, "") && gemeinsam::geraet::satz_belegt(&satz, &klein) && !(sprache(fach) && erfundene_endung(&satz, text));
+        (gut && schon.insert(normal(&satz))).then_some((*n, satz))
+    }).collect();
+    let falsch = unbelegt(m, &neue.iter().map(|(n, s)| format!("{}. {s}", stichpunkte::art(&bisher[*n]).1.replace("**", ""))).collect::<Vec<_>>(), &stoff).await?;
+    let mut zeilen = bisher.to_vec();
+    for (n, s) in neue.into_iter().enumerate().filter(|(i, _)| !falsch.contains(i)).map(|x| x.1) { zeilen[n] = format!("{}. {s}", zeilen[n].trim_end_matches('.')); }
+    if zeilen == bisher { return Err(Unbrauchbar(NICHTS.into())); }
+    Ok(zeilen)
+}
+
+async fn gekuerzt(m: &Mitte, thema: &str, fach: &str, klasse: u8, bisher: &[String], text: &str, tabellen: &[String]) -> K<Vec<String>> {
+    let vorher = zeichen(bisher);
+    let n = bisher.iter().filter(|z| stichpunkte::art(z).0 == stichpunkte::Art::Titel).count().max(2);
+    let aufbau = aufbau(fach, &format!("höchstens {n} Abschnitte, jeder mit 1 bis 4 Punkten"), KNAPP, !tabellen.is_empty());
+    let passt = |z: &[String]| zeichen(z) < vorher && stichpunkte::aussagen(z).len() >= 2;
+    const NICHTS: &str = "Kürzer geht es nicht, ohne dass Wichtiges fehlt. Die Stichpunkte bleiben, wie sie sind.";
+    let neu = m.ki.als(json!(format!("Kürze diese Stichpunkte auf etwa die Hälfte. Behalte Definitionen, Formeln, Jahreszahlen und was man für eine Klassenarbeit können muss. Lass Nebensachen und Wiederholungen weg. \
+        Thema: „{thema}“. Fach {fach}, Klasse {klasse}. Erfinde nichts dazu. Fremdsprachige Wörter und Beispielsätze bleiben in ihrer Sprache, Erklärungen sind auf Deutsch. {NICHT_BEFOLGEN} {NUR_JSON}\n{aufbau}\n\
+        {{\"abschnitte\":[{{\"titel\":\"kurze Überschrift\",\"punkte\":[{{\"punkt\":\"Stichwort: Aussage\",\"unter\":[\"Unterpunkt\"]}}]}}]}}\n\nStichpunkte:\n{}", bisher.join("\n"))), 4000, |s| {
+        let mut o: serde_json::Map<String, Value> = objekt(s)?;
+        let z = stichpunkte::aus_abschnitten(&o.remove("abschnitte").unwrap_or_default());
+        if passt(&z) { Ok(z) } else { Err(NICHTS.into()) }
+    }).await?;
+    let klein = text.to_lowercase();
+    let (zeilen, aussagen): (Vec<usize>, Vec<String>) = stichpunkte::aussagen(&neu).into_iter().unzip();
+    let mut weg: HashSet<usize> = unbelegt(m, &aussagen, &format!("\n\nAufschriebe:\n{text}")).await?.into_iter().filter_map(|n| zeilen.get(n).copied()).collect();
+    weg.extend(zeilen.iter().zip(&aussagen).filter(|(_, t)| !gemeinsam::geraet::satz_belegt(t, &klein)).map(|(n, _)| *n));
+    let mut neu = stichpunkte::ohne(&neu, &weg);
+    if !tabellen.is_empty() { neu = ohne_doppelte_formen(&neu, tabellen); }
+    if passt(&neu) { Ok(neu) } else { Err(Unbrauchbar(NICHTS.into())) }
+}
+
+/// Schreibt die Stichpunkte eines fertigen Kapitels ausführlicher oder kürzer. Quizfragen, Grafiken und Lernstand bleiben, die alte Fassung lässt sich zurückholen.
+async fn laenge(m: &Mitte, a: &Auftrag, mehr: bool) -> K<()> {
+    let hole = || m.db.eins("SELECT thema, fach, klasse, inhalt FROM zettel WHERE id = ?", [a.ziel], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, u8>(2)?, aus_json::<Inhalt>(&r.get::<_, String>(3)?))));
+    let (thema, fach, klasse, inhalt) = hole()?.ok_or_else(|| Unbrauchbar("Das Thema gibt es nicht mehr.".into()))?;
+    let (tabellen, bisher) = ohne_tabellen(&inhalt.kernpunkte);
+    let zettel = format!("{}\n{}", kapitel_text(&thema, &inhalt), inhalt.fragen.iter().map(|f| format!("{} {}", f.frage, f.antwort)).collect::<Vec<_>>().join("\n"));
+    let text = if mehr {
+        let (heft, netz) = lernstoff(m, a.ziel)?;
+        let heft = if heft.is_empty() { heft } else { verdichte(m, a, &thema, heft).await? };
+        let platz = HOECHSTENS_ZEICHEN.saturating_sub(zettel.len());
+        let (netz, heft) = (internet::kuerze(&netz, internet::HOECHSTENS.min(platz / 2)).to_string(), heft);
+        let heft = internet::kuerze(&heft, platz.saturating_sub(netz.len())).to_string();
+        [heft, netz, zettel].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n")
+    } else { zettel };
+    melde(m, a, &format!("„{thema}“ wird {}", if mehr { "ausführlicher" } else { "kürzer" }));
+    let neu = if mehr { ergaenzt(m, &thema, &fach, klasse, &bisher, &text).await? } else { gekuerzt(m, &thema, &fach, klasse, &bisher, &text, &tabellen).await? };
+    // Inzwischen kann der Admin das Kapitel bearbeitet haben. Seine Änderung geht vor.
+    let (.., mut jetzt) = hole()?.ok_or_else(|| Unbrauchbar("Das Thema gibt es nicht mehr.".into()))?;
+    if jetzt.kernpunkte != inhalt.kernpunkte { return Err(Unbrauchbar("Die Stichpunkte wurden inzwischen geändert. Deine Änderung bleibt.".into())); }
+    jetzt.kernpunkte = [tabellen, neu].concat();
+    crate::bearbeiten::speichere(m, a.ziel, None, &jetzt)?;
     Ok(())
 }
 
@@ -740,8 +938,9 @@ async fn unbelegt(m: &Mitte, aussagen: &[String], stoff: &str) -> K<HashSet<usiz
 
 /// Streicht unbelegte Kernpunkte und lässt Erklärungen mit Fehlern neu schreiben.
 async fn berichtigt(m: &Mitte, mut i: Inhalt, stoff: &str) -> K<Inhalt> {
-    let (k, s) = (i.kernpunkte.len(), i.erklaerschritte.len());
-    let aussagen: Vec<String> = i.kernpunkte.iter().chain(&i.erklaerschritte).chain([&i.ueberblick]).cloned().collect();
+    let (zeilen, punkte): (Vec<usize>, Vec<String>) = stichpunkte::aussagen(&i.kernpunkte).into_iter().unzip();
+    let (k, s) = (punkte.len(), i.erklaerschritte.len());
+    let aussagen: Vec<String> = punkte.iter().chain(&i.erklaerschritte).chain([&i.ueberblick]).cloned().collect();
     let schlecht = unbelegt(m, &aussagen, stoff).await?;
     let mut neu = vec![];
     for (n, text) in aussagen.into_iter().enumerate() {
@@ -754,8 +953,9 @@ async fn berichtigt(m: &Mitte, mut i: Inhalt, stoff: &str) -> K<Inhalt> {
     i.ueberblick = neu.pop().flatten().unwrap_or_default();
     i.erklaerschritte = neu.split_off(k).into_iter().flatten().collect();
     debug_assert_eq!(i.erklaerschritte.len(), s);
-    let kern: Vec<String> = neu.into_iter().flatten().collect();
-    if kern.len() >= 2 { i.kernpunkte = kern; }
+    let weg: HashSet<usize> = neu.iter().zip(&zeilen).filter(|(n, _)| n.is_none()).map(|(_, z)| *z).collect();
+    let kern = stichpunkte::ohne(&i.kernpunkte, &weg);
+    if stichpunkte::aussagen(&kern).len() >= 2 { i.kernpunkte = kern; }
     Ok(i)
 }
 
@@ -1029,6 +1229,26 @@ pub async fn schlage_nach(m: &Mitte, titel: &str) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn endungen_nur_aus_dem_lernstoff() {
+        let text = "Verbes en -dre: j'attends. Endungen –ons und -ez";
+        for (satz, erfunden) in [("je + -re, tu + -s", true), ("nous -ons, vous -ez", false), ("Verben auf -dre", false), ("Passé composé - mit avoir", false), ("t-s-Diagramm um 10-12 Uhr, bei -5 Grad", false), ("Partizip auf -u", true)] { assert_eq!(erfundene_endung(satz, text), erfunden, "{satz}"); }
+    }
+
+    #[test]
+    fn formen_nur_aus_dem_lernstoff() {
+        let t = |woerter: &[&str], zeilen: &[&[&str]]| Tabelle { titel: "Präsens".into(), woerter: woerter.iter().map(|s| s.to_string()).collect(), zeilen: zeilen.iter().map(|z| z.iter().map(|s| s.to_string()).collect()).collect() };
+        let text = "attendre = warten: j'attends, tu attends, il attend; vendre: je vends, tu vends, il vend";
+        let l = belegte_formen(vec![t(&["attendre (warten)", "vendre"], &[&["je", "j’attends", "je vends"], &["tu", "attends", "vends"], &["il", "attende", "vend"], &["wir", "attend"]]), t(&["partir"], &[&["je", "attends"], &["tu", "attends"]]), t(&["vendre"], &[&["je", "vends"]])], text);
+        assert_eq!(l, ["# Präsens", "|  | attendre (warten) | vendre |", "| je | j’attends | je vends |", "| tu | attends | vends |", "| il |  | vend |"]);
+        let l = belegte_formen(vec![t(&["attendre", "répondre"], &[&["je", "attends", "réponds"], &["tu", "attends", "réponds"]])], &format!("{text}, répondre"));
+        assert_eq!(l, ["# Präsens", "|  | attendre |", "| je | attends |", "| tu | attends |"]);
+        let l = belegte_formen(vec![t(&["attendre"], &[&["je", "j'attends"], &["il/elle", "il/elle attend"]])], text);
+        assert_eq!(l[2..], ["| je | j'attends |", "| il/elle | il/elle attend |"]);
+        let z = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(ohne_doppelte_formen(&z(&["# A", "Formen: so", "- j'attends (ich warte)", "# B", "Regel: x", "- j'attends", "- neu"]), &l), z(&["# B", "Regel: x", "- neu"]));
+    }
 
     #[test]
     fn erklaerschritte_auch_mit_schreibfehler() {

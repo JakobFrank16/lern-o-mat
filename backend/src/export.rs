@@ -42,16 +42,17 @@ fn kapitel(k: &Kapitel) -> String {
     let mut bilder = i.uebersicht(&k.thema).map(|g| grafik(&g)).unwrap_or_default();
     if i.abbildungen.is_empty() { bilder += &grafik(&i.grafik); }
     for a in &i.abbildungen { bilder += &grafik(&a.grafik); }
+    let wichtig = if i.kernpunkte.is_empty() || stichpunkte::gegliedert(&i.kernpunkte) { "" } else { "<h3>Das Wichtigste</h3>" }.to_string() + &stichpunkte::html(&i.kernpunkte);
     let schritte = if schritte.is_empty() { schritte } else { format!("<ol>{schritte}</ol>") };
     format!("<section class=\"zettel\"><h2>{}</h2><p class=\"merksatz\">{}</p><div class=\"bildreihe\">{bilder}</div>{}{}<div class=\"mehrere\">{}{}{}</div></section>",
-        e(&k.thema), e(&i.ueberblick), liste("Das Wichtigste", &i.kernpunkte), begriffe(&i.begriffe), aufdecken("Schritt für Schritt erklärt", &schritte), aufdecken("Abfrage: erst überlegen, dann antippen", &fragen),
+        e(&k.thema), e(&i.ueberblick), wichtig, begriffe(&i.begriffe), aufdecken("Schritt für Schritt erklärt", &schritte), aufdecken("Abfrage: erst überlegen, dann antippen", &fragen),
         aufdecken("Quellen und Hinweise", &format!("{warnung}{hinweis}{}{mehr}{quellen}", liste("Geprüft", &i.pruefung))))
 }
 
 pub fn html(z: &ZettelKurz, alle: &[Kapitel]) -> String {
     format!("<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{t}</title><style>{css}</style></head>\
-        <body><main><p class=\"leise\">{f}, Klasse {k}</p><h1>{t}</h1>{kapitel}</main></body></html>",
-        t = e(&z.titel), f = e(&z.fach), k = z.klasse, css = include_str!("../../frontend/stil.css"), kapitel = alle.iter().map(kapitel).collect::<String>())
+        <body><main class=\"{farbe}\"><p class=\"leise\">{f}, Klasse {k}</p><h1>{t}</h1>{kapitel}</main></body></html>",
+        t = e(&z.titel), f = e(&z.fach), k = z.klasse, farbe = stichpunkte::farbe(&z.fach), css = include_str!("../../frontend/stil.css"), kapitel = alle.iter().map(kapitel).collect::<String>())
 }
 
 #[cfg(test)]

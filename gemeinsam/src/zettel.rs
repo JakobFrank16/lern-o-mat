@@ -1,4 +1,5 @@
 //! Lernzettel, Fragen und Probearbeiten. Das Lesen verzeiht, was lokale Modelle ungenau liefern.
+use crate::stichpunkte::{Art, art};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -204,6 +205,7 @@ pub fn aehnlich(a: &str, b: &str, thema: &str) -> bool {
 pub struct Inhalt {
     #[serde(deserialize_with = "text")]
     pub ueberblick: String,
+    /// Zeilen im Aufbau von `stichpunkte`.
     #[serde(deserialize_with = "texte")]
     pub kernpunkte: Vec<String>,
     #[serde(deserialize_with = "texte")]
@@ -261,7 +263,7 @@ impl Inhalt {
         if self.ueberblick.is_empty() {
             return Err("Überblick fehlt");
         }
-        if self.kernpunkte.len() < 3 {
+        if crate::stichpunkte::aussagen(&self.kernpunkte).len() < 3 {
             return Err("zu wenige Kernpunkte");
         }
         if self.erklaerschritte.is_empty() {
@@ -274,8 +276,9 @@ impl Inhalt {
     pub fn uebersicht(&self, thema: &str) -> Option<Grafik> {
         if self.grafik.brauchbar() || self.abbildungen.len() > 1 || self.abbildungen.iter().any(|a| a.grafik.typ == GrafikTyp::Mindmap) { return None; }
         let kurz = |v: &[String]| { let mut w: Vec<String> = v.iter().filter_map(|x| stichwort(x).0.map(String::from)).filter(|x| x.chars().count() <= 40).collect(); w.dedup(); w.truncate(8); w };
-        let (b, k) = (kurz(&self.begriffe), kurz(&self.kernpunkte));
-        let punkte = if b.len() >= 3 { b } else { k };
+        let von = |a: Art| -> Vec<String> { self.kernpunkte.iter().map(|z| art(z)).filter(|x| x.0 == a).map(|x| x.1.replace("**", "")).collect() };
+        let (b, abschnitte, k) = (kurz(&self.begriffe), von(Art::Titel).into_iter().filter(|t| t.chars().count() <= 40).take(8).collect::<Vec<_>>(), kurz(&von(Art::Punkt)));
+        let punkte = if b.len() >= 3 { b } else if abschnitte.len() >= 3 { abschnitte } else { k };
         if punkte.len() < 3 { return None; }
         let mitte = if thema.chars().count() > 45 { thema.chars().take(43).chain(['…']).collect() } else { thema.to_string() };
         let g = Grafik { typ: GrafikTyp::Mindmap, titel: "Darum geht es".into(), mitte, punkte, ..Default::default() };
