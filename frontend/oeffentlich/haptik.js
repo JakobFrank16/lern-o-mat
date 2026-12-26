@@ -19,8 +19,11 @@ if (vibriert) {
 }
 
 if (schalter) {
+  // Safari gibt eine Berührung, die auf einem Schalter beginnt, nicht zum Scrollen frei. In der Planung füllen die Kacheln den ganzen Bildschirm:
+  // Dort bekommen nur die festen Leisten oben und unten einen, sonst ließe sich nur in den Lücken scrollen.
+  const scrollt = h => h.closest(".assistent") && !h.closest(".assistent-kopf, .assistent-fuss");
   const lege = h => {
-    if (h.lastElementChild?.classList.contains("tick") || h.querySelector(":scope > .tick")) return;
+    if (scrollt(h) || h.lastElementChild?.classList.contains("tick") || h.querySelector(":scope > .tick")) return;
     const s = document.createElement("input");
     s.type = "checkbox"; s.className = "tick"; s.tabIndex = -1;
     s.setAttribute("switch", ""); s.setAttribute("aria-hidden", "true");
