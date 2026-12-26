@@ -11,11 +11,10 @@ pub fn Liste() -> impl IntoView {
     let admin = move || wer.with(|w| w.as_ref().is_some_and(|i| i.admin));
     let suche = RwSignal::new(String::new());
     let liste = lade::<Vec<ZettelKurz>>("/api/zettel");
-    let auf = RwSignal::new(None::<i64>);
-    let lang = LangDruck::neu(move |id| auf.set(Some(id)));
+    let lang = LangDruck::neu();
     view! { <h1>{move || wort("seite-zettel")}</h1><label class="suche glas"><Symbol name="suche"/><input type="search" placeholder="Suchen" aria-label="Lernzettel suchen" bind:value=suche/></label>
     {move || (admin() && liste.wert.with(|l| matches!(l, Some(Ok(l)) if !l.is_empty()))).then(|| view! { <p class="leise">"Halte einen Zettel länger gedrückt, um ihn freizugeben. Am PC geht auch ein Rechtsklick."</p> })}
-    {move || auf.get().map(|id| view! { <FreigabeBlatt id zu=move |neu: bool| { auf.set(None); if neu { liste.neu() } }/> })}
+    {move || lang.offen.get().map(|(id, von)| view! { <FreigabeBlatt id von zu=move |neu: bool| { lang.zu(); if neu { liste.neu() } }/> })}
     {liste.zeige(move |mut alle| {
         if alle.is_empty() {
             return view! { <div class="zettel"><p>{if admin() { "Noch keine Zettel. Erstelle deinen ersten mit dem Plus oben rechts." } else { "Noch keine Zettel für dich freigegeben. Öffne den Link, den du bekommen hast, oder schau später wieder vorbei." }}</p></div> }.into_any();
@@ -32,7 +31,7 @@ pub fn Liste() -> impl IntoView {
         }
         faecher.into_iter().map(|f| {
             let zeilen = alle.iter().filter(|z| z.fach == f).map(|z| { let (id, stand) = (z.id, z.freigabe); let an = stand.is_some(); view! {
-                <a class="zeile" class:druck=an draggable="false" href=format!("#/zettel/{id}") aria-haspopup=an.then_some("dialog")
+                <a class="zeile" class:druck=an class:gedrueckt=move || lang.gedrueckt(id) class:gehoben=move || lang.gehoben(id) draggable="false" href=format!("#/zettel/{id}") aria-haspopup=an.then_some("dialog")
                     on:pointerdown=move |ev| if an { lang.runter(&ev, id) } on:pointermove=move |ev| lang.bewegt(&ev) on:pointerup=move |_| lang.weg() on:pointercancel=move |_| lang.weg() on:pointerleave=move |_| lang.weg()
                     on:contextmenu=move |ev| if an { lang.menue(&ev, id) } on:click=move |ev| lang.klick(&ev)>
                     <span><strong>{z.titel.clone()}</strong><br/><span class="leise">{format!("Klasse {} · {} · {}", z.klasse, if z.kapitel.len() == 1 { "1 Thema".into() } else { format!("{} Themen", z.kapitel.len()) }, if !z.quiz { "ohne Quiz".into() } else if z.fragen == 1 { "1 Frage".into() } else { format!("{} Fragen", z.fragen) })}</span>{stand.map(|s| view! { <br/><span class="schild" class:gut=s.frei()>{s.text()}</span> })}</span>

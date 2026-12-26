@@ -15,12 +15,18 @@ pub fn Regler(stellung: RwSignal<usize>, stufen: &'static [&'static str], name: 
     // Wo der Finger aufsetzte und wohin er den Griff gerade zieht.
     let (start, zug) = (StoredValue::new(None::<i32>), RwSignal::new(None::<f64>));
     let ort = move |x: i32| bahn.get_untracked().map_or(0.0, |b| { let r = b.get_bounding_client_rect(); ((f64::from(x) - r.left()) / r.width().max(1.0) * n as f64 - 0.5).clamp(0.0, (n - 1) as f64) });
+    let lage_jetzt = move || zug.get_untracked().unwrap_or(stellung.get_untracked() as f64);
     let lage = move || zug.get().unwrap_or(stellung.get() as f64);
     let lass_los = move || { start.set_value(None); zug.set(None); };
     view! { <div class="regler" class:zieht=move || zug.get().is_some() node_ref=bahn role="slider" tabindex="0" aria-label=name
         aria-valuemin="0" aria-valuemax=n - 1 aria-valuenow=move || stellung.get() aria-valuetext=move || stufen[stellung.get()] style=format!("--n:{n}")
         on:pointerdown=move |ev| if ev.button() == 0 { start.set_value(Some(ev.client_x())); if let Some(b) = bahn.get_untracked() { let _ = b.set_pointer_capture(ev.pointer_id()); } }
-        on:pointermove=move |ev| if let Some(s) = start.get_value() && (zug.with_untracked(Option::is_some) || (ev.client_x() - s).abs() > 4) { zug.set(Some(ort(ev.client_x()))) }
+        on:pointermove=move |ev| if let Some(s) = start.get_value() && (zug.with_untracked(Option::is_some) || (ev.client_x() - s).abs() > 4) {
+            // An jeder Stellung einmal ticken.
+            let neu = ort(ev.client_x());
+            if neu.round() != lage_jetzt().round() { crate::glas::tick() }
+            zug.set(Some(neu));
+        }
         on:pointerup=move |ev| if start.get_value().is_some() { stellung.set(ort(ev.client_x()).round() as usize); lass_los() }
         on:pointercancel=move |_| lass_los()
         on:keydown=move |ev| {

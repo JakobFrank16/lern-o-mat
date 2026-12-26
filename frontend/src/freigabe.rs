@@ -8,28 +8,55 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 use wasm_bindgen::JsCast;
 
-const DRUCK: Duration = Duration::from_millis(500);
+const DRUCK: Duration = Duration::from_millis(450);
+/// So lange hebt sich der Zettel ab, bevor das Menü kommt.
+const HEBEN: Duration = Duration::from_millis(230);
 
 // ── Langes Drücken ────────────────────────────────────────────────────────
 
-/// Merkt sich, ob gerade lange gedrückt wird. Auch der Rechtsklick und die Menütaste öffnen.
+/// Wo der Finger ist, wenn sich das Menü öffnet.
+pub type Ort = (i32, i32);
+
+#[derive(Clone, Copy, PartialEq)]
+enum Lage { Gedrueckt, Gehoben }
+
+/// Langes Drücken auf einen Zettel: Er gibt erst nach, hebt sich dann ab, und das Menü springt aus ihm heraus. Auch der Rechtsklick und die Menütaste öffnen.
 #[derive(Clone, Copy)]
-pub struct LangDruck { start: StoredValue<Option<(i32, i32, TimeoutHandle)>>, gerade: StoredValue<bool>, tu: Callback<i64> }
+pub struct LangDruck { start: StoredValue<Option<(Ort, TimeoutHandle)>>, gerade: StoredValue<bool>, wer: RwSignal<Option<(i64, Lage)>>, pub offen: RwSignal<Option<(i64, Ort)>> }
 
 impl LangDruck {
-    pub fn neu(tu: impl Fn(i64) + Send + Sync + 'static) -> Self { Self { start: StoredValue::new(None), gerade: StoredValue::new(false), tu: Callback::new(tu) } }
+    pub fn neu() -> Self { Self { start: StoredValue::new(None), gerade: StoredValue::new(false), wer: RwSignal::new(None), offen: RwSignal::new(None) } }
+    pub fn gedrueckt(self, id: i64) -> bool { self.wer.get() == Some((id, Lage::Gedrueckt)) }
+    pub fn gehoben(self, id: i64) -> bool { self.wer.get() == Some((id, Lage::Gehoben)) }
     pub fn runter(self, ev: &web_sys::PointerEvent, id: i64) {
         self.weg();
         self.gerade.set_value(false);
         if ev.button() != 0 { return; }
-        if let Ok(t) = set_timeout_with_handle(move || { self.start.set_value(None); self.gerade.set_value(true); self.tu.run(id) }, DRUCK) { self.start.set_value(Some((ev.client_x(), ev.client_y(), t))); }
+        let ort = (ev.client_x(), ev.client_y());
+        self.wer.set(Some((id, Lage::Gedrueckt)));
+        if let Ok(t) = set_timeout_with_handle(move || self.hebe(id, ort), DRUCK) { self.start.set_value(Some((ort, t))); }
+    }
+    fn hebe(self, id: i64, ort: Ort) {
+        // Ist die Seite inzwischen weg, gibt es nichts zu heben.
+        if self.wer.try_set(Some((id, Lage::Gehoben))).is_some() { return; }
+        self.start.set_value(None);
+        self.gerade.set_value(true);
+        crate::glas::tick();
+        set_timeout(move || { let _ = self.offen.try_set(Some((id, ort))); }, HEBEN);
     }
     /// Wer scrollt oder zieht, drückt nicht lange.
-    pub fn bewegt(self, ev: &web_sys::PointerEvent) { if self.start.get_value().is_some_and(|(x, y, _)| (ev.client_x() - x).abs() + (ev.client_y() - y).abs() > 10) { self.weg() } }
-    pub fn weg(self) { if let Some((.., t)) = self.start.get_value() { t.clear(); self.start.set_value(None); } }
-    pub fn menue(self, ev: &web_sys::MouseEvent, id: i64) { ev.prevent_default(); self.weg(); if !self.gerade.get_value() { self.tu.run(id) } }
+    pub fn bewegt(self, ev: &web_sys::PointerEvent) { if self.start.get_value().is_some_and(|((x, y), _)| (ev.client_x() - x).abs() + (ev.client_y() - y).abs() > 10) { self.weg() } }
+    pub fn weg(self) {
+        if let Some((_, t)) = self.start.get_value() { t.clear(); self.start.set_value(None); self.wer.set(None); }
+    }
+    pub fn menue(self, ev: &web_sys::MouseEvent, id: i64) {
+        ev.prevent_default();
+        // Android meldet das lange Drücken selbst, manchmal etwas früher.
+        if !self.gerade.get_value() { self.weg(); self.hebe(id, (ev.client_x(), ev.client_y())); }
+    }
     /// Das Loslassen nach langem Drücken soll den Zettel nicht öffnen.
     pub fn klick(self, ev: &web_sys::MouseEvent) { if self.gerade.get_value() { ev.prevent_default(); self.gerade.set_value(false); } }
+    pub fn zu(self) { self.offen.set(None); self.wer.set(None); self.gerade.set_value(false); }
 }
 
 // ── Auswahl ───────────────────────────────────────────────────────────────
@@ -62,7 +89,7 @@ fn grund(e: &Empfaenger) -> String {
 
 /// Blatt mit Menü, Auswahl und Prüfung für einen Lernzettel. `zu` bekommt, ob sich etwas geändert hat.
 #[component]
-pub fn FreigabeBlatt(id: i64, #[prop(into)] zu: Callback<bool>) -> impl IntoView {
+pub fn FreigabeBlatt(id: i64, #[prop(optional)] von: Option<Ort>, #[prop(into)] zu: Callback<bool>) -> impl IntoView {
     let blatt = NodeRef::<leptos::html::Dialog>::new();
     let (frei, konten, gruppen) = (lade::<ZettelFreigabe>(format!("/api/zettel/{id}/freigabe")), lade::<Vec<Konto>>("/api/konten"), lade::<Vec<Gruppe>>("/api/gruppen"));
     let (schritt, wahl, suche) = (RwSignal::new(Schritt::Menue), RwSignal::new(Wahl::default()), RwSignal::new(String::new()));
@@ -70,7 +97,10 @@ pub fn FreigabeBlatt(id: i64, #[prop(into)] zu: Callback<bool>) -> impl IntoView
     // Erst schließen, wenn der Finger auch hier aufgesetzt hat: Sonst zählt das Loslassen nach dem langen Drücken.
     let unten = StoredValue::new(false);
     let schliesse = move || zu.run(neu.get_value());
-    Effect::new(move |_| if let Some(b) = blatt.get() && !b.open() { let _ = b.show_modal(); });
+    Effect::new(move |_| if let Some(b) = blatt.get() && !b.open() {
+        let _ = b.show_modal();
+        if let Some((x, y)) = von { let _ = web_sys::HtmlElement::style(&b).set_property("transform-origin", &format!("{}px {}px", x - b.offset_left(), y - b.offset_top())); }
+    });
     Effect::new(move |_| { schritt.track(); if let Some(b) = blatt.get() { b.set_scroll_top(0); } });
 
     let leute = Memo::new(move |_| konten.wert.with(|k| match k { Some(Ok(k)) => k.iter().filter(|k| !k.admin && k.stand != KontoStand::Wartet).map(|k| (k.id, if k.stand == KontoStand::Gesperrt { format!("{} (gesperrt)", k.name) } else { k.name.clone() })).collect::<Vec<_>>(), _ => vec![] }));
@@ -170,7 +200,7 @@ pub fn FreigabeBlatt(id: i64, #[prop(into)] zu: Callback<bool>) -> impl IntoView
         }
     };
 
-    view! { <dialog class="blatt glas freigabe" node_ref=blatt aria-labelledby="freigabe-titel"
+    view! { <dialog class="blatt glas freigabe" class:springt=von.is_some() node_ref=blatt aria-labelledby="freigabe-titel"
         on:close=move |_| schliesse()
         on:pointerdown=move |_| unten.set_value(true)
         on:click=move |ev| if unten.get_value() && ev.target() == blatt.get_untracked().map(|b| b.unchecked_into()) { schliesse() }>

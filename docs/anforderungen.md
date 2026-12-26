@@ -104,7 +104,9 @@ Eindeutige Fälle werden berichtigt und sichtbar gekennzeichnet, unklare dem Adm
 - Vorgelesen wird nur mit Stimmen auf dem Gerät. Andere Stimmen schicken den Text an ihren Hersteller.
 - Karteikarten: umdrehen, dann wischen (links nochmal, rechts gut) oder bewerten. Nochmal legt die Karte zurück auf Anfang, Schwer lässt sie stehen, Gut rückt sie ein Fach weiter, Einfach zwei. Vorrücken geht nur einmal am Tag. Es zählt die erste Bewertung je Durchgang.
 - Fortschritt zeigt nur die eigenen Karten, Sterne und Noten.
-- Einstellungen je Gerät: hell oder dunkel, Durchsichtigkeit, Größe des Lesetexts, extra große Knöpfe. Weniger Bewegung, weniger Durchsichtigkeit und mehr Kontrast kommen vom Gerät.
+- Langes Drücken auf einen Zettel: Er gibt erst nach, hebt sich dann ab, und das Menü springt an dieser Stelle auf. Wer dabei scrollt, löst nichts aus.
+- Tippen spüren: Knöpfe, Tabs, Zettel, Schalter und Regler geben ein kurzes Ticken, das lange Drücken ein stärkeres. Android vibriert. Auf dem iPhone geht das im Web nur über einen unsichtbaren Schalter unter dem Finger (ab iOS 17.4), deshalb dort immer gleich stark und beim langen Drücken ohne Gewähr. Am PC passiert nichts. Alles muss auch ohne Ticken gehen.
+- Einstellungen je Gerät: hell oder dunkel, Durchsichtigkeit, Größe des Lesetexts, extra große Knöpfe, Tippen spüren. Weniger Bewegung, weniger Durchsichtigkeit und mehr Kontrast kommen vom Gerät.
 - Echte Lichtbrechung am Glasrand können nur Chrome und Edge. Andere Browser zeigen Unschärfe und Lichtkanten.
 - Die Symbole sind selbst gezeichnet, weil Apples SF Symbols im Web nicht erlaubt sind.
 

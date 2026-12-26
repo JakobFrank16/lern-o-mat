@@ -209,6 +209,9 @@ details.zettel>summary{font-size:1.1rem}.quellen li{margin:8px 0;overflow-wrap:a
 /* ── Freigabe ── */
 .druck{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:pan-y}.zeile .schild{display:inline-block;margin-top:6px;white-space:normal}
 .freigabe{background:var(--karte)}.freigabe .blatt-innen{padding-bottom:0}.freigabe .blatt-innen::after{content:"";display:block;height:22px}.freigabe .blatt-kopf{padding-top:18px;gap:12px}.freigabe .blatt-kopf h2{overflow-wrap:anywhere;hyphens:auto}
+.druck{transition:scale .4s var(--feder),box-shadow .3s,background-color .3s,border-radius .3s}.druck.gedrueckt{scale:.965;transition:scale .35s ease-out .1s}
+.druck.gehoben{position:relative;z-index:3;scale:1.05;border-color:transparent;border-radius:14px;background:var(--karte);box-shadow:0 0 0 12px var(--karte),0 20px 50px 14px rgb(0 0 0/.32)}
+.blatt.springt[open]{animation:springen .5s var(--feder)}@keyframes springen{from{scale:.25;opacity:0}45%{opacity:1}}
 .empfaenger{list-style:none;margin:0;padding:0}.empfaenger li{display:flex;flex-direction:column;border-top:1px solid var(--line);padding:9px 0}.empfaenger li:first-child{border-top:0}
 .freigabe .abschluss{margin:12px -22px -22px;padding:10px 22px}.freigabe .abschluss .breit{flex:1}
 /* ── Vorschau der Nutzeransicht im Admin-Bereich ── */
@@ -226,3 +229,7 @@ button.person{margin:0;border-radius:0;background:none;color:inherit;font-weight
 .abschluss{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;position:sticky;bottom:0;margin:12px -16px 0;padding:8px 16px calc(10px + env(safe-area-inset-bottom));background:var(--karte);border-top:1px solid var(--line)}.abschluss p{flex:1 1 8rem;margin:0;font-size:.93rem}.abschluss button{flex:0 1 auto;width:auto;margin:0}.gestalten>.leiste button{margin-left:0}
 @media(max-width:52rem){.studio-mitte{flex-direction:column}.gestalten{flex:0 0 62%;border-left:0;border-top:1px solid var(--line)}}
 @media(max-width:30rem){.studio-werkzeug .regler{font-size:.85rem}.studio-leiste{padding-top:calc(4px + env(safe-area-inset-top));padding-bottom:6px}.studio-leiste strong{font-size:.95rem}.studio-leiste span{font-size:.78rem}.abschluss{flex-wrap:nowrap}.abschluss p{flex:1 1 0;min-width:0;font-size:.82rem;line-height:1.3}.abschluss button{flex:none;min-height:44px;padding:8px 14px;font-size:.93rem}}
+/* ── Tippen spüren, siehe haptik.js ── */
+.tick{position:absolute!important;inset:0!important;z-index:2;width:100%!important;height:100%!important;min-height:0!important;margin:0!important;padding:0!important;border:0!important;-webkit-appearance:auto!important;appearance:auto!important;opacity:0!important;cursor:inherit;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+:disabled>.tick,[aria-disabled=true]>.tick,:root[data-haptik=nein] .tick{pointer-events:none!important}
+.fuehlbar .blatt,.fuehlbar .gestalten{overflow-x:hidden}:root:not(.fuehlbar) .nur-fuehlbar{display:none}

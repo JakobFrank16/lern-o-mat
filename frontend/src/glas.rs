@@ -13,7 +13,13 @@ extern "C" {
     pub fn still();
     #[wasm_bindgen(js_name = lomSpricht)]
     fn spricht() -> bool;
+    /// Ein kurzes Ticken unter dem Finger, wenn das Gerät es kann. Siehe haptik.js.
+    #[wasm_bindgen(js_name = lomTick)]
+    fn tick_js();
 }
+
+/// Fehlt das Skript, geht alles andere weiter.
+pub fn tick() { if js_sys::Reflect::has(&window(), &"lomTick".into()).unwrap_or(false) { tick_js() } }
 
 /// Eigene Linien-Symbole; SF Symbols darf man im Web nicht verwenden.
 #[component]
@@ -55,6 +61,8 @@ pub struct Stil {
     /// Größe des Lesetexts, 1 = normal
     lese: RwSignal<f64>,
     gross: RwSignal<bool>,
+    /// Tippen spüren
+    haptik: RwSignal<bool>,
     pub blatt: RwSignal<bool>,
 }
 
@@ -67,13 +75,13 @@ impl Stil {
         let zahl = |n: &str, sonst: f64| gemerkt(n).and_then(|w| w.parse().ok()).unwrap_or(sonst);
         let s = Self {
             modus: RwSignal::new((zahl("modus", 0.0) as usize).min(2)), glas: RwSignal::new((zahl("glas", 1.0) as usize).min(2)),
-            lese: RwSignal::new(zahl("lese", 1.0).clamp(KLEINSTE, GROESSTE)), gross: RwSignal::new(zahl("gross", 0.0) > 0.0), blatt: RwSignal::new(false),
+            lese: RwSignal::new(zahl("lese", 1.0).clamp(KLEINSTE, GROESSTE)), gross: RwSignal::new(zahl("gross", 0.0) > 0.0), haptik: RwSignal::new(zahl("haptik", 1.0) > 0.0), blatt: RwSignal::new(false),
         };
         Effect::new(move |_| {
-            let (modus, glas, lese, gross) = (s.modus.get(), s.glas.get(), s.lese.get(), s.gross.get());
-            for (n, w) in [("modus", modus.to_string()), ("glas", glas.to_string()), ("lese", lese.to_string()), ("gross", u8::from(gross).to_string())] { merke(n, &w); }
+            let (modus, glas, lese, gross, haptik) = (s.modus.get(), s.glas.get(), s.lese.get(), s.gross.get(), s.haptik.get());
+            for (n, w) in [("modus", modus.to_string()), ("glas", glas.to_string()), ("lese", lese.to_string()), ("gross", u8::from(gross).to_string()), ("haptik", u8::from(haptik).to_string())] { merke(n, &w); }
             let Some(h) = document().document_element().and_then(|h| h.dyn_into::<web_sys::HtmlElement>().ok()) else { return };
-            for (n, w) in [("data-modus", ["auto", "hell", "dunkel"][modus]), ("data-glas", ["klar", "normal", "getoent"][glas]), ("data-gross", if gross { "ja" } else { "nein" })] { let _ = h.set_attribute(n, w); }
+            for (n, w) in [("data-modus", ["auto", "hell", "dunkel"][modus]), ("data-glas", ["klar", "normal", "getoent"][glas]), ("data-gross", if gross { "ja" } else { "nein" }), ("data-haptik", if haptik { "ja" } else { "nein" })] { let _ = h.set_attribute(n, w); }
             let _ = h.style().set_property("--lese", &lese.to_string());
             for (wahl, farbe) in [("light", ["#f2f2f7", "#f2f2f7", "#000000"]), ("dark", ["#000000", "#f2f2f7", "#000000"])] {
                 if let Ok(Some(m)) = document().query_selector(&format!("meta[name=theme-color][media*={wahl}]")) { let _ = m.set_attribute("content", farbe[modus]); }
@@ -130,6 +138,7 @@ pub fn Einstellungen() -> impl IntoView {
             <SchriftRegler/>
             <p class="probe-text lesetext">"So groß ist dein Lerntext."</p>
             <label class="wahl"><input type="checkbox" class="schalter" role="switch" bind:checked=s.gross/><span>"Extra große Knöpfe"</span></label>
+            <label class="wahl nur-fuehlbar"><input type="checkbox" class="schalter" role="switch" bind:checked=s.haptik/><span>"Tippen spüren"</span></label>
             <p class="leise">"Gilt nur auf diesem Gerät. Weniger Bewegung, weniger Durchsichtigkeit und mehr Kontrast übernimmt die App aus den Einstellungen deines Geräts."</p>
         </div>
     </dialog> }
