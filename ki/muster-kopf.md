@@ -21,14 +21,16 @@ Diese Datei entsteht aus `ki/muster.json` und `ki/muster-kopf.md` mit `python3 k
 - Gelesen sind meist die Zusammenfassungen der Studien, nicht die ganzen Arbeiten. Reisman 2012, Kim und Webb 2022, Rittle-Johnson 2017, Skulmowski 2021, Menendez und die Seiten zu Chemie, Latein und Gemeinschaftskunde kenne ich nur aus Auszügen der Suche.
 - Am dünnsten belegt sind Deutsch (Textdeutung), Latein, Kunst, Musik und der Zeitstrahl in Geschichte.
 
-## So benutzt es ein lokales Modell
+## So benutzt es die App
 
-1. **Wählen:** Das Modell bekommt nur die höchstens zehn Muster seines Fachs, dazu „Einfach erklärt“, und nennt ein oder zwei. Gibt es Bilder zum Thema, wird getrennt gefragt, ob eines hilft. In derselben Liste gewinnt sonst fast immer das Schema. Ein Bild kommt dazu, es ersetzt nichts.
+1. **Wählen:** Das Modell bekommt nur die höchstens zehn Muster seines Fachs, dazu „Einfach erklärt“, und nennt bis zu drei. Passt oder klappt keines, erklärt es das Thema mit Worten.
 2. **Ausfüllen:** Je Muster ein eigener Auftrag mit Regeln und einem fertigen Beispiel aus einem anderen Thema. Eine leere Vorlage geht schief: Das kleine Modell lässt dann Felder leer oder schreibt die Hinweise ab.
-3. **Prüfen im Programm:** Felder, Anzahl, Zahlen, Zitate und Namen müssen zum Lernstoff passen. Sonst ein zweiter Versuch, der den Fehler nennt.
-4. **Gegenprobe:** Pfeile werden als Sätze einzeln am Lernstoff geprüft. „Je mehr Pflanzen, desto mehr Bodenabtrag“ sieht im Netz richtig aus und fällt nur so auf. Ob sich ein Kreis verstärkt oder bremst, rechnet das Programm aus den Pfeilen aus.
+3. **Prüfen im Programm:** Felder, Anzahl, Zahlen, Zitate und Namen müssen zum Lernstoff passen. Tabelle und Term rechnet das Programm nach. Sonst ein zweiter Versuch, der den Fehler nennt.
+4. **Gegenprobe:** Jeder Pfeil und jede Aussage wird einzeln am Lernstoff geprüft, Rechnungen löst das Modell ein zweites Mal. Was nicht stimmt, fällt weg. „Je mehr Pflanzen, desto mehr Bodenabtrag“ sieht im Netz richtig aus und fällt nur so auf. Ob sich ein Kreis verstärkt oder bremst, rechnet das Programm aus den Pfeilen aus.
+5. **Genaue Bilder:** Ein eigener Auftrag sucht sie bei Wikipedia. Dorthin gehen nur Stichwörter zum Thema. Das Modell sieht sich jedes Bild an, bevor es auf den Zettel kommt. Ein Bild kommt dazu, es ersetzt nichts.
+6. **Frag dich selbst:** Am Ende stehen Fragen aus den geprüften Quizfragen, dafür braucht es keine KI.
 
-## Was der Test zeigt
+## Was der Test vor dem Einbau zeigte
 
 Geprüft mit `lern-o-mat-vl:8b` und 30 selbst geschriebenen Texten aus 15 Fächern: 28 Mal ein passendes Muster gewählt, 27 Mal ohne gemeldeten Fehler ausgefüllt.
 
@@ -37,4 +39,10 @@ Geprüft mit `lern-o-mat-vl:8b` und 30 selbst geschriebenen Texten aus 15 Fäche
 - Als „Einfach erklärt“ dazukam, passte die Wahl bei 27 von 30 Texten. Von drei angebotenen Bildern wurden Herz und Motor richtig ausgesucht und ein Fuchsfoto ohne Nutzen abgelehnt. Ein Ethik-Text über das Gewissen wurde fälschlich als Streitfrage gesehen.
 - Für einen Teil der Texte wurden die Beschreibungen nachgebessert, die Zahl fällt bei neuen Texten eher niedriger aus. Andere Modelle sind nicht getestet.
 
-Die Aufträge und Prüfungen dazu stehen in `ki/muster.py`. Gezeichnet wird nie von der KI: Sie liefert nur die Daten. Genaue Bilder kommen fertig aus dem Internet, mit freier Lizenz und mit Urheber.
+## Was der Test nach dem Einbau zeigte
+
+- Von 16 Texten bekamen 14 ein passendes Muster als erste Wahl. Der volle Durchlauf mit allen 35 Texten steht noch aus.
+- Bei Aussagen, die im Netz oder in der Kette falsch waren, griff die Gegenprobe, zum Beispiel „Die Hasenzahl steigt, weil viele Hasen das Gras wegfressen“.
+- Bilder: Herz, Arterie, Venenklappe, Blatt und Elektromotor wurden gefunden. Beim Motor nur ein Foto ohne Beschriftung, das einen anderen Motortyp zeigt als der Text. Einmal erfand das Modell Beschriftungen, darum liest es die Schrift jetzt zweimal.
+
+Die Aufträge und Prüfungen stehen in `backend/src/muster.rs`, die Bildersuche in `backend/src/bilder.rs`, das Aussehen in `gemeinsam/src/muster.rs`. Gezeichnet wird nie von der KI: Sie liefert nur die Daten. Genaue Bilder kommen fertig aus dem Internet, mit freier Lizenz und mit Urheber.

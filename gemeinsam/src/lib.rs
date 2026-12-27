@@ -10,6 +10,7 @@ pub mod grafik;
 pub mod diagramme;
 pub mod heute;
 pub mod lernpfad;
+pub mod muster;
 pub mod quiz;
 pub mod rechnen;
 pub mod stichpunkte;

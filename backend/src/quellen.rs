@@ -66,7 +66,7 @@ impl Netz {
         Self { client, umleitung, zuletzt: Default::default() }
     }
 
-    fn ziel(&self, u: &Url) -> String {
+    pub fn ziel(&self, u: &Url) -> String {
         match &self.umleitung { Some(b) => format!("{b}/{}{}{}", u.host_str().unwrap_or_default(), u.path(), u.query().map(|q| format!("?{q}")).unwrap_or_default()), None => u.to_string() }
     }
 

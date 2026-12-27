@@ -1,6 +1,6 @@
 //! Lernen in einer Station: ein Durchgang über den ganzen Bildschirm. Erst ein Konzept, dann gleich üben, am Ende die Fehler noch einmal.
 //! Ob es stimmt, zeigt die App sofort. Der Server hält jede Antwort fest, deshalb geht es nach einer Pause genau dort weiter.
-use crate::{aufgabe::{Aufgeloest, Eingabe, abgabe}, figur::{Figur, Spricht}, glas::{Symbol, tick}, netz::*, pfad::Lauf, zettel::GrafikBild};
+use crate::{aufgabe::{Aufgeloest, Eingabe, abgabe}, figur::{Figur, Spricht}, glas::{Symbol, tick}, netz::*, pfad::Lauf, zettel::{GrafikBild, MusterBild}};
 use gemeinsam::lernpfad::SchrittRef;
 use gemeinsam::*;
 use leptos::prelude::*;
@@ -160,6 +160,7 @@ fn Konzept(s: Spiel, stelle: usize, r: Option<SchrittRef>) -> impl IntoView {
             {(normal(&titel) != normal(&k.thema)).then(|| view! { <p class="dg-thema">{k.thema.clone()}</p> })}
             <div class="lesetext dg-text">{absaetze(&ohne, &i.begriffe)}</div>
             {i.abbildungen.iter().filter(|a| a.schritt == n as usize).map(|a| view! { <GrafikBild g=a.grafik.clone()/> }).collect_view()}
+            {i.muster.iter().filter(|d| d.schritt == n as usize).map(|d| view! { <MusterBild d=d.clone()/> }).collect_view()}
             {i.beispiele.iter().filter(|b| b.schritt == n as usize).map(|b| view! { <div class="dg-beispiel"><strong>"Beispiel"</strong><p>{b.text.clone()}</p></div> }).collect_view()}
             {move || anders.get().then(|| { let (b, u) = mehr.get_value(); view! { <div class="dg-anders" role="status" node_ref=mehr_da><strong>"Noch einmal kurz"</strong><p>{u}</p>
                 {(!b.is_empty()).then(|| view! { <dl class="begriffe">{b.iter().map(|x| { let (w, t) = stichwort(x); view! { <div><dt>{w.unwrap_or_default().to_string()}</dt><dd>{t.to_string()}</dd></div> } }).collect_view()}</dl> })}</div> } })}

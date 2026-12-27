@@ -46,6 +46,7 @@ pub async fn kapitel(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, Json
     // Grafiken und Beispiele wandern mit ihrem Schritt. Bei gleicher Anzahl wurde nur der Text geändert.
     let wohin = |s: usize| schritte.iter().position(|x| Some(x) == alt.erklaerschritte.get(s)).or_else(|| (schritte.len() == alt.erklaerschritte.len()).then_some(s));
     let abbildungen = alt.abbildungen.iter().filter_map(|a| Some(Abbildung { schritt: wohin(a.schritt)?, ..a.clone() })).collect();
+    let muster = alt.muster.iter().map(|d| Darstellung { schritt: wohin(d.schritt).unwrap_or(0), ..d.clone() }).collect();
     let beispiele = alt.beispiele.iter().filter_map(|b| Some(Beispiel { schritt: wohin(b.schritt)?, ..b.clone() })).collect();
     // Neue Fragen bekommen eine nie benutzte Nummer, sonst erben sie den Lernstand einer gelöschten.
     let mut naechste = alt.fragen.iter().map(|f| f.id + 1).max().unwrap_or(0).max(m.db.zahl("SELECT coalesce(max(frage) + 1, 0) FROM karten WHERE zettel = ?", [id])? as u32)
@@ -58,7 +59,7 @@ pub async fn kapitel(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, Json
         if !alt.fragen.iter().any(|a| a.id == f.id) || fragen.iter().any(|x| x.id == f.id) { f.id = naechste; naechste += 1; }
         fragen.push(f);
     }
-    let neu = Inhalt { ueberblick: k.ueberblick.trim().into(), kernpunkte: zeilen(k.kernpunkte), begriffe: zeilen(k.begriffe), erklaerschritte: schritte, hinweis: k.hinweis.trim().into(), fragen, abbildungen, beispiele, ..alt };
+    let neu = Inhalt { ueberblick: k.ueberblick.trim().into(), kernpunkte: zeilen(k.kernpunkte), begriffe: zeilen(k.begriffe), erklaerschritte: schritte, hinweis: k.hinweis.trim().into(), fragen, abbildungen, beispiele, muster, ..alt };
     speichere(&m, id, Some(&thema), &neu)?;
     OK
 }

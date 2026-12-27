@@ -252,7 +252,7 @@ fn Links() -> impl IntoView {
 // ── KI ────────────────────────────────────────────────────────────────────
 
 fn zweck_text(z: &str) -> &str {
-    match z { "lesen" => "Fotos ablesen", "themenliste" => "Themenliste lesen", "zuordnen" => "Themen zuordnen", "recherche" => "Recherche", "zettel" => "Lernzettel schreiben", "bebildern" => "Grafiken und Beispiele", "ausfuehrlicher" | "kuerzer" => "Länge der Stichpunkte", "hilfen" => "Tipps zum Quiz", "probearbeit" => "Probearbeiten schreiben", "korrektur" => "Arbeiten bewerten", "chat" => "Chat", z => z }
+    match z { "lesen" => "Fotos ablesen", "themenliste" => "Themenliste lesen", "zuordnen" => "Themen zuordnen", "recherche" => "Recherche", "zettel" => "Lernzettel schreiben", "bebildern" => "Darstellungen und Beispiele", "bilder" => "Genaue Bilder", "ausfuehrlicher" | "kuerzer" => "Länge der Stichpunkte", "hilfen" => "Tipps zum Quiz", "probearbeit" => "Probearbeiten schreiben", "korrektur" => "Arbeiten bewerten", "chat" => "Chat", z => z }
 }
 
 /// Die PCs mit KI. Ein neuer verbindet sich mit einem Code, der einmal gilt.

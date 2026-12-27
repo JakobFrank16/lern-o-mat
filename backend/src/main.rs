@@ -6,6 +6,7 @@ mod api;
 mod arbeit;
 mod auth;
 mod bearbeiten;
+mod bilder;
 mod chat;
 mod db;
 mod durchgang;
@@ -17,6 +18,7 @@ mod ki;
 mod koppeln;
 mod lernen;
 mod meldung;
+mod muster;
 mod pdf;
 mod pfad;
 mod post;
@@ -205,6 +207,7 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/zettel", get(api::zettel_liste))
         .route("/api/zettel/{id}", get(api::zettel_eins).delete(api::zettel_weg))
         .route("/api/kapitel/{id}/{art}/{schritt}", delete(api::zusatz_weg))
+        .route("/api/bild/{id}", get(bilder::zeige))
         .route("/api/kapitel/{id}", put(bearbeiten::kapitel))
         .route("/api/kapitel/{id}/laenge", post(api::laenge))
         .route("/api/kapitel/{id}/versionen", get(bearbeiten::versionen))

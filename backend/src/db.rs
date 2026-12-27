@@ -90,7 +90,7 @@ fn auf_fassung_2(c: &mut Connection) -> rusqlite::Result<()> {
     c.execute_batch("PRAGMA foreign_keys=ON;")
 }
 
-const FASSUNG: i64 = 17;
+const FASSUNG: i64 = 18;
 
 /// Fassung 3: Eine Probearbeit umfasst alle Themen und Stufen, im Lernpfad auch über mehrere Zettel. Grafiken im Chat, Sterne, Rückmeldung der KI.
 /// Ältere Arbeiten bleiben für alle, die sie schon bearbeitet haben.
@@ -273,6 +273,12 @@ CREATE TABLE texte (id INTEGER PRIMARY KEY AUTOINCREMENT, nutzer INTEGER NOT NUL
 CREATE INDEX texte_nutzer ON texte (nutzer);
 CREATE TABLE rechenstand (nutzer INTEGER NOT NULL REFERENCES nutzer ON DELETE CASCADE, thema TEXT NOT NULL, stand TEXT NOT NULL, am INTEGER NOT NULL, PRIMARY KEY (nutzer, thema));
 PRAGMA user_version=17; COMMIT;";
+
+/// Fassung 18: Genaue Bilder zu Kapiteln, fertig aus Wikipedia. Sie liegen hier, damit beim Lernen niemand bei Wikipedia anklopft und sie mit dem Kapitel verschwinden.
+const FASSUNG_18: &str = "BEGIN;
+CREATE TABLE bilder (id INTEGER PRIMARY KEY AUTOINCREMENT, kapitel INTEGER NOT NULL REFERENCES zettel ON DELETE CASCADE, daten BLOB NOT NULL, am INTEGER NOT NULL);
+CREATE INDEX bilder_kapitel ON bilder (kapitel);
+PRAGMA user_version=18; COMMIT;";
 const FASSUNG_15: &str = "BEGIN;
 CREATE TABLE durchgaenge (pfad INTEGER NOT NULL REFERENCES pfade ON DELETE CASCADE, einheit INTEGER NOT NULL, art TEXT NOT NULL, tag TEXT NOT NULL, marke TEXT NOT NULL, stand TEXT NOT NULL, PRIMARY KEY (pfad, einheit, art));
 PRAGMA user_version=15; COMMIT;";
@@ -314,6 +320,7 @@ impl Db {
         if version < 15 { c.execute_batch(FASSUNG_15)?; }
         if version < 16 { c.execute_batch(FASSUNG_16)?; }
         if version < 17 { c.execute_batch(FASSUNG_17)?; }
+        if version < 18 { c.execute_batch(FASSUNG_18)?; }
         // Beim letzten Beenden unterbrochene Aufträge laufen neu.
         c.execute("UPDATE auftraege SET status='wartet' WHERE status='laeuft'", [])?;
         Ok(Self(Mutex::new(c)))

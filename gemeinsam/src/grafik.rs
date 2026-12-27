@@ -1,5 +1,5 @@
 //! Zeichnet Grafiken als SVG. Für die App und die HTML-Datei gleich; aller Text wird maskiert.
-use crate::zettel::{Grafik, GrafikTyp, Wert};
+use crate::zettel::{Grafik, GrafikTyp, Wert, normal};
 use std::fmt::Write;
 
 const B: f64 = 360.0;
@@ -148,7 +148,7 @@ fn kreislauf(g: &Grafik) -> Bild {
         b.pfeil(rand(orte[i], 118.0, h[i], orte[j]), rand(orte[j], 118.0, h[j], orte[i]));
     }
     for (o, p) in orte.iter().zip(&g.punkte) { b.kasten(o.0, o.1, 118.0, p, "g-kasten"); }
-    if !g.mitte.is_empty() { b.text(B / 2.0, ry + 45.0, &zeilen(&g.mitte, 110.0, 13.0), 13.0, "g-fett", "middle"); }
+    if !g.mitte.is_empty() { b.text(B / 2.0, ry + 45.0, &zeilen(&g.mitte, 94.0, 13.0), 13.0, "g-fett", "middle"); }
     b
 }
 
@@ -377,6 +377,79 @@ fn kraefte(g: &Grafik) -> Bild {
     b
 }
 
+/// Was an einem Pfeil im Netz steht.
+#[derive(Clone, Copy)]
+pub enum Marke<'a> { Plus, Minus, Text(&'a str) }
+
+/// Begriffe im Kreis mit gebogenen Pfeilen dazwischen. None, wenn sich Beschriftungen in die Quere kämen.
+pub fn netz(namen: &[String], pfeile: &[(&str, &str, Marke)]) -> Option<String> {
+    const BREITE: f64 = 112.0;
+    if !(3..=8).contains(&namen.len()) { return None; }
+    let ry = 50.0 + 24.0 * namen.len() as f64;
+    let orte = ringsum(namen.len(), (B / 2.0, ry + 45.0), 118.0, ry);
+    let hoch: Vec<f64> = namen.iter().map(|n| Bild::kasten_hoehe(n, BREITE)).collect();
+    let wo = |n: &str| namen.iter().position(|x| normal(x) == normal(n));
+    // Mittelpunkt, halbe Breite und Höhe von allem, was frei bleiben muss.
+    let mut belegt: Vec<[f64; 4]> = orte.iter().zip(&hoch).map(|(o, h)| [o.0, o.1, BREITE / 2.0, h / 2.0]).collect();
+    let (mut b, mut oben) = (Bild::neu(), Bild::neu());
+    for (von, zu, marke) in pfeile {
+        let (i, j) = (wo(von)?, wo(zu)?);
+        let (p, q) = (orte[i], orte[j]);
+        // Gebogen, damit Hin- und Rückweg nicht aufeinanderliegen.
+        let c = ((p.0 + q.0) / 2.0 - (q.1 - p.1) * 0.16, (p.1 + q.1) / 2.0 + (q.0 - p.0) * 0.16);
+        let (p, q) = (rand(p, BREITE, hoch[i], c), rand(q, BREITE, hoch[j], c));
+        let w = (q.1 - c.1).atan2(q.0 - c.0);
+        let e = |d: f64| (q.0 - 9.0 * (w + d).cos(), q.1 - 9.0 * (w + d).sin());
+        let (l, r) = (e(0.45), e(-0.45));
+        let _ = write!(b.s, "<path d=\"M{:.1} {:.1}Q{:.1} {:.1} {:.1} {:.1}\" class=\"g-pfeil\"/><polygon points=\"{:.1},{:.1} {:.1},{:.1} {:.1},{:.1}\" class=\"g-spitze\"/>", p.0, p.1, c.0, c.1, q.0, q.1, q.0, q.1, l.0, l.1, r.0, r.1);
+        // Etwas näher an der Spitze: In der Mitte lägen die Zeichen zweier gekreuzter Pfeile übereinander.
+        let auf = |a: f64, c: f64, z: f64| 0.16 * a + 0.48 * c + 0.36 * z;
+        let (x, y) = (auf(p.0, c.0, q.0), auf(p.1, c.1, q.1));
+        let platz = match marke {
+            Marke::Text(t) => {
+                let z = zeilen(t, 84.0, 11.0);
+                let (lang, h) = (z.iter().map(|z| z.chars().count()).max().unwrap_or(0) as f64 * 6.0 + 8.0, z.len() as f64 * 13.75 + 5.0);
+                let x = x.clamp(lang / 2.0 + 1.0, B - lang / 2.0 - 1.0);
+                oben.schild(x, y, &z, lang, h);
+                [x, y, lang / 2.0, h / 2.0]
+            }
+            m => {
+                let plus = matches!(m, Marke::Plus);
+                let _ = write!(oben.s, "<circle cx=\"{x:.1}\" cy=\"{y:.1}\" r=\"9\" class=\"{}\"/><path d=\"M{:.1} {y:.1}h9{}\" class=\"g-zeichen\"/>", if plus { "g-plus" } else { "g-minus" }, x - 4.5, if plus { "m-4.5 -4.5v9" } else { "" });
+                [x, y, 9.0, 9.0]
+            }
+        };
+        if matches!(marke, Marke::Text(_)) && belegt.iter().any(|b| (b[0] - platz[0]).abs() < b[2] + platz[2] + 1.0 && (b[1] - platz[1]).abs() < b[3] + platz[3] + 1.0) { return None; }
+        belegt.push(platz);
+        b.hoehe = b.hoehe.max(platz[1] + platz[3]);
+    }
+    for (o, n) in orte.iter().zip(namen) { b.kasten(o.0, o.1, BREITE, n, "g-kasten"); }
+    b.s += &oben.s;
+    Some(b.fertig("Netz"))
+}
+
+/// Zeitformen auf einer Zeitlinie, je Form eine Zeile: Name, Zeit und Lage (punkt, spanne, bis_jetzt).
+pub fn zeitenlinie(formen: &[[String; 3]]) -> String {
+    let mut b = Bild::neu();
+    let unten = 30.0 + 44.0 * formen.len() as f64;
+    b.linie((190.0, 22.0), (190.0, unten), "g-achse");
+    for (x, t) in [(70.0, "früher"), (190.0, "jetzt"), (310.0, "später")] { b.text(x, 14.0, &[t.into()], 12.0, "g-leise", "middle"); }
+    for (i, [name, zeit, lage]) in formen.iter().enumerate() {
+        let y = 62.0 + 44.0 * i as f64;
+        b.text(8.0, y - 14.0, &[name.chars().take(40).collect()], 13.0, "g-fett", "start");
+        b.linie((8.0, y), (352.0, y), "g-gitter");
+        let zeit = zeit.to_lowercase();
+        let x = if zeit.contains("zukunft") { 290.0 } else if zeit.contains("gegenwart") { 190.0 } else { 90.0 };
+        match lage.as_str() {
+            "punkt" => { let _ = write!(b.s, "<circle cx=\"{x}\" cy=\"{y:.1}\" r=\"6\" class=\"g-spitze\"/>"); }
+            "bis_jetzt" => b.pfeil((70.0, y), (188.0, y)),
+            _ => { let _ = write!(b.s, "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"90\" height=\"8\" rx=\"4\" class=\"g-spitze\"/>", x - 45.0, y - 4.0); }
+        }
+    }
+    b.hoehe = unten;
+    b.fertig("Zeitformen auf der Zeitlinie")
+}
+
 impl Grafik {
     /// Fertiges SVG; None beim Vergleich, der eine Tabelle ist.
     pub fn svg(&self) -> Option<String> {
@@ -416,7 +489,7 @@ impl Grafik {
                 let mut namen = self.punkte.clone();
                 namen.sort();
                 namen.dedup();
-                kurz(&self.punkte, 2, 7, 40) && namen.len() == self.punkte.len() && (1..=9).contains(&self.kanten.len())
+                kurz(&self.punkte, 2, 8, 40) && namen.len() == self.punkte.len() && (1..=9).contains(&self.kanten.len())
                     && self.kanten.iter().all(|k| k.von != k.zu && self.punkte.contains(&k.von) && self.punkte.contains(&k.zu) && k.text.chars().count() <= 45)
             }
             GrafikTyp::Vergleich => (2..=5).contains(&self.kopf().len()) && self.zeilen.len() >= 2 && self.zeilen.iter().all(|z| z.len() == self.kopf().len()),

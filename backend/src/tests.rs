@@ -5,14 +5,14 @@ use serde_json::{Value, json};
 use gemeinsam::{Aufgabe, AufgabenArt};
 use tower::ServiceExt;
 
-struct App { m: Mitte, ordner: PathBuf }
+pub struct App { pub m: Mitte, ordner: PathBuf }
 impl Drop for App { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.ordner); } }
 
 impl App {
     fn neu() -> Self { Self::mit(anbieter::tests::ki(None, None), None) }
 
     /// `netz`: falscher Webserver für die Recherche.
-    fn mit(ki: anbieter::Ki, netz: Option<String>) -> Self {
+    pub fn mit(ki: anbieter::Ki, netz: Option<String>) -> Self {
         let ordner = std::env::temp_dir().join(format!("lern-o-mat-{}", auth::zufall()));
         std::fs::create_dir_all(ordner.join("fotos")).unwrap();
         let m = Arc::new(Innen {
@@ -2560,4 +2560,64 @@ async fn schreiben_mit_belegten_stellen() {
     a.ruf("PUT", &w, &kind, json!({"baustein": "eroerterung-absatz", "thema": "", "text": "Ganz neu."})).await;
     assert_eq!(a.hole(&kind, "/api/texte").await[0]["stellen"], json!(null));
     assert_eq!(a.ruf("DELETE", &w, &kind, json!(null)).await.0, 204);
+}
+
+/// Genaue Bilder: Ins Internet gehen nur Suchwörter, angesehen werden sie nur vom eigenen Rechner, sehen darf sie nur, wer den Zettel lesen darf.
+#[tokio::test]
+async fn genaue_bilder_kommen_geprueft_und_mit_urheber() {
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nBILD";
+    let gesehen = Gesehen::default();
+    let g = gesehen.clone();
+    let app = Router::new().fallback(move |r: Request| { let g = g.clone(); async move {
+        let u = r.uri().to_string();
+        g.lock().unwrap().push(u.clone());
+        if u.contains("upload.wikimedia.org") { return if u.contains("fremd") { "<svg onload=alert(1)>".into_response() } else { PNG.into_response() }; }
+        let b = |n: &str, lizenz: &str| json!({"title": format!("Datei:{n}.svg"), "imageinfo": [{"mime": "image/svg+xml", "width": 900, "thumburl": format!("https://upload.wikimedia.org/{n}.png"), "descriptionurl": format!("https://commons.wikimedia.org/wiki/{n}"),
+            "extmetadata": {"LicenseShortName": {"value": lizenz}, "LicenseUrl": {"value": "https://creativecommons.org/licenses/by-sa/3.0"}, "Artist": {"value": "<b>Mia</b>"}, "ImageDescription": {"value": "Schnitt durch das Herz, beschriftet: Vorhof, Kammer, Klappe"}}}]});
+        Json(json!({"query": {"pages": [b("geschuetzt", "Fair use"), b("fremd", "CC0"), b("Herz_de", "CC BY-SA 3.0")]}})).into_response()
+    } });
+    let netz = anbieter::tests::server(app).await;
+    let (pc, fragen) = falsche_ki(|f| if f.contains("Schulthema") { json!({"dinge": ["Herz"]}) } else if f.contains("Wähle aus den Bildern") { json!({"nummern": [1, 2]}) }
+        else if f.contains("Sieh genau hin") { json!({"passt": true, "schrift": "deutsch", "beschriftungen": ["Vorhof", "Kammer"]}) }
+        else if f.contains("Lies ab") { json!({"woerter": ["VORHOF", "Kammer"]}) }
+        else if f.contains("Vergleiche streng") { json!({"urteile": (1..=5).map(|n| json!({"nr": n, "punkte": 2})).collect::<Vec<_>>()}) }
+        else { json!({"teile": [{"teil": "Vorhof", "aufgabe": "nimmt das Blut auf"}, {"teil": "Kammer", "aufgabe": "pumpt"}, {"teil": "Klappe", "aufgabe": "verhindert Rückfluss"}], "zusammen": "Blut fließt durch das Herz."}) }.to_string()).await;
+    let (wolke, w) = falsche_ki(|_| "{}".into()).await;
+    let a = App::mit(anbieter::tests::ki(Some(anbieter::tests::anbieter(anbieter::Art::Connector, &pc)), Some(anbieter::tests::anbieter(anbieter::Art::Cloud("Mistral"), &wolke))), Some(netz));
+    let (admin, kind, z, _) = a.klasse().await;
+    let k = z + 100;
+    a.m.db.tu("UPDATE zettel SET fach = 'Biologie', thema = 'Herz und Kreislauf', aus_aufschrieben = 0, inhalt = ? WHERE id = ?", rusqlite::params![json!({"ueberblick": "GEHEIMES HEFT: Das Herz pumpt.", "erklaerschritte": ["Zuerst etwas anderes.", "Vorhof, Kammer und Klappe im Herz"]}).to_string(), k]).unwrap();
+    tokio::spawn(ki::arbeite(a.m.clone()));
+    ki::beauftrage(&a.m, "bilder", None, k).unwrap();
+    let inhalt = || a.m.db.eins("SELECT inhalt FROM zettel WHERE id = ?", [k], |r| Ok(serde_json::from_str::<gemeinsam::Inhalt>(&r.get::<_, String>(0)?).unwrap())).unwrap().unwrap();
+    bis("das Bild ist da", || async { !inhalt().muster.is_empty() }).await;
+    let d = inhalt().muster.remove(0);
+    let b = d.bild.clone().unwrap();
+    assert_eq!((b.titel.as_str(), b.urheber.as_str(), b.lizenz.as_str(), d.schritt, d.daten["teile"][0]["teil"].as_str()), ("Herz_de", "Mia", "CC BY-SA 3.0", 1, Some("Vorhof")), "kein geschütztes und kein falsches Bild");
+    assert!(w.lock().unwrap().is_empty(), "nichts davon geht an die Cloud");
+    let raus = gesehen.lock().unwrap().join(" ");
+    assert!(raus.contains("titles=Herz") && !raus.contains("GEHEIM") && !raus.contains("geschuetzt"), "{raus}");
+    assert!(!fragen.lock().unwrap().iter().find(|f| f.contains("Schulthema")).unwrap().contains("GEHEIM"), "aus dem Zettel selbst werden keine Suchwörter");
+    // Wer den Zettel nicht lesen darf, bekommt auch das Bild nicht.
+    let pfad = format!("/api/bild/{}", b.id);
+    let r = a.roh("GET", &pfad, &admin, Body::empty(), "").await;
+    assert_eq!((r.status().as_u16(), r.headers()["content-type"].to_str().unwrap().to_string()), (200, "image/png".to_string()));
+    assert_eq!(&to_bytes(r.into_body(), 1000).await.unwrap()[..], PNG);
+    a.m.db.tu("UPDATE lernzettel SET freigegeben = 0 WHERE id = ?", [z]).unwrap();
+    assert_eq!(a.ruf("GET", &pfad, &kind, json!(null)).await.0, 404);
+    assert_eq!(a.ruf("GET", &pfad, "", json!(null)).await.0, 401);
+    // Die HTML-Datei bringt das Bild selbst mit.
+    let r = a.roh("GET", &format!("/api/zettel/{z}/export"), &admin, Body::empty(), "").await;
+    let h = String::from_utf8(to_bytes(r.into_body(), 10_000_000).await.unwrap().to_vec()).unwrap();
+    assert!(h.contains("src=\"data:image/png;base64,") && h.contains("Mia") && !h.contains("/api/bild"));
+    // Ein neuer Lauf ersetzt das Bild, das alte ist danach auch aus der Datenbank weg.
+    ki::beauftrage(&a.m, "bilder", None, k).unwrap();
+    bis("das Bild ist ersetzt", || async { inhalt().muster[0].bild.as_ref().unwrap().id != b.id }).await;
+    bis("aufgeräumt", || async { a.m.db.zahl("SELECT count(*) FROM bilder", []).unwrap() == 1 }).await;
+    // Entfernen geht wie bei Grafiken.
+    assert_eq!(a.ruf("DELETE", &format!("/api/kapitel/{k}/muster/0"), &admin, json!(null)).await.0, 204);
+    assert!(inhalt().muster.is_empty());
+    // Nur aus den Aufschrieben heißt: auch keine Bilder aus dem Internet.
+    a.m.db.tu("UPDATE zettel SET aus_aufschrieben = 1 WHERE id = ?", [k]).unwrap();
+    assert!(!bilder::erlaubt(&a.m, k).unwrap());
 }

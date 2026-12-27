@@ -56,7 +56,7 @@ pub async fn quizfragen(m: &Mitte, a: &Auftrag) -> K<()> {
     let mut w = Wuerfel(rand::random());
     let hebe_auf = |f: &Aufgabe| m.db.neu("INSERT INTO quizfragen (kapitel, stufe, aufgabe, am) SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM zettel WHERE id = ?1)", params![a.ziel, f.stufe, als_json(f), jetzt()]);
     // Abbildungen zum Beschriften gibt es ohne KI.
-    for g in [&inhalt.grafik].into_iter().chain(inhalt.abbildungen.iter().map(|x| &x.grafik)) {
+    for g in &inhalt.grafiken() {
         let Some(f) = beschriften(g, &mut w) else { continue };
         if !schon.iter().any(|x| x.grafik.as_ref().is_some_and(|y| y.titel == g.titel)) { hebe_auf(&f)?; schon.push(f); }
     }
@@ -164,7 +164,7 @@ async fn schreibe(m: &Mitte, a: &Auftrag, v: Vorgabe) -> K<()> {
     // Wie in der Vorlage: 40 Punkte in 45 Minuten.
     let ziel = v.minuten * 8 / 9;
     let mut w = Wuerfel(rand::random());
-    let mut bilder: Vec<Aufgabe> = kapitel.iter().flat_map(|k| [&k.inhalt.grafik].into_iter().chain(k.inhalt.abbildungen.iter().map(|x| &x.grafik)).filter_map(|g| Some(Aufgabe { kapitel: k.id, thema: k.thema.clone(), titel: g.titel.chars().take(80).collect(), ..beschriften(g, &mut w)? })).collect::<Vec<_>>()).collect();
+    let mut bilder: Vec<Aufgabe> = kapitel.iter().flat_map(|k| k.inhalt.grafiken().iter().filter_map(|g| Some(Aufgabe { kapitel: k.id, thema: k.thema.clone(), titel: g.titel.chars().take(80).collect(), ..beschriften(g, &mut w)? })).collect::<Vec<_>>()).collect();
     bilder.retain(|b| !schon_da.iter().any(|x| x.grafik == b.grafik));
     w.mische(&mut bilder);
     bilder.truncate(if v.minuten > 45 { 2 } else { 1 });

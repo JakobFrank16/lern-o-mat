@@ -146,6 +146,38 @@ pub struct Abbildung { pub schritt: usize, pub grafik: Grafik }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Beispiel { pub schritt: usize, pub text: String }
 
+/// Lernstoff nach einem Muster aus `ki/muster.json`. Wie er aussieht, steht in `muster.rs`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Darstellung {
+    /// Kennung im Katalog.
+    pub muster: String,
+    pub name: String,
+    pub titel: String,
+    /// Passt zu diesem Erklärschritt (ab 0).
+    pub schritt: usize,
+    /// Felder wie im Katalog.
+    pub daten: Value,
+    /// Nur beim Muster „bild“.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bild: Option<Bildnachweis>,
+}
+
+/// Ein fertiges Bild mit freier Lizenz. Die Lizenz verlangt Urheber und Link.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Bildnachweis {
+    pub id: i64,
+    pub titel: String,
+    pub urheber: String,
+    pub lizenz: String,
+    pub lizenz_url: String,
+    /// Seite, auf der das Bild beschrieben ist.
+    pub seite: String,
+    /// Wofür die Nummern im Bild stehen, wenn es welche hat.
+    pub hinweis: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Frage {
@@ -216,6 +248,7 @@ pub struct Inhalt {
     pub grafik: Grafik,
     pub abbildungen: Vec<Abbildung>,
     pub beispiele: Vec<Beispiel>,
+    pub muster: Vec<Darstellung>,
     #[serde(deserialize_with = "text")]
     pub hinweis: String,
     pub fragen: Vec<Frage>,
@@ -274,7 +307,7 @@ impl Inhalt {
 
     /// Übersicht aus den Begriffen, ohne KI: So hat jedes Thema wenigstens eine Grafik.
     pub fn uebersicht(&self, thema: &str) -> Option<Grafik> {
-        if self.grafik.brauchbar() || self.abbildungen.len() > 1 || self.abbildungen.iter().any(|a| a.grafik.typ == GrafikTyp::Mindmap) { return None; }
+        if self.grafik.brauchbar() || self.abbildungen.len() + self.muster.len() > 1 || self.abbildungen.iter().any(|a| a.grafik.typ == GrafikTyp::Mindmap) { return None; }
         let kurz = |v: &[String]| { let mut w: Vec<String> = v.iter().filter_map(|x| stichwort(x).0.map(String::from)).filter(|x| x.chars().count() <= 40).collect(); w.dedup(); w.truncate(8); w };
         let von = |a: Art| -> Vec<String> { self.kernpunkte.iter().map(|z| art(z)).filter(|x| x.0 == a).map(|x| x.1.replace("**", "")).collect() };
         let (b, abschnitte, k) = (kurz(&self.begriffe), von(Art::Titel).into_iter().filter(|t| t.chars().count() <= 40).take(8).collect::<Vec<_>>(), kurz(&von(Art::Punkt)));

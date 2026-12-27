@@ -134,7 +134,7 @@ fn Formular(von: Option<Anfrage>) -> impl IntoView {
                 {(material > 0).then(|| view! { <label class="wahl"><input type="checkbox" bind:checked=mitnehmen/><span>{if material == 1 { "1 Seite Material mitnehmen".to_string() } else { format!("{material} Seiten Material mitnehmen") }}<br/><span class="leise">"Wird abgelesen wie Fotos deiner Aufschriebe."</span></span></label> })}
             </div> })}
             <label class="wahl"><input type="checkbox" class="schalter" role="switch" bind:checked=internet/><span><strong>"Zusätzlich zu meinen Aufschrieben Informationen aus dem Internet nutzen?"</strong></span></label>
-            <p class="leise">{move || if internet.get() { "Ja: Deine Aufschriebe gehen vor. Was fehlt, sucht die App im Bildungsplan und auf geprüften Fachseiten, zur Not bei Wikipedia. Ins Internet gehen nur Suchwörter zum Thema. Du kannst die Fotos auch weglassen, dann kommt alles aus dem Internet." } else { "Nein: Nur was in deinen Aufschrieben steht, kommt in den Lernzettel." }}</p>
+            <p class="leise">{move || if internet.get() { "Ja: Deine Aufschriebe gehen vor. Was fehlt, sucht die App im Bildungsplan und auf geprüften Fachseiten, zur Not bei Wikipedia. Genaue Bilder, zum Beispiel vom Herzen, holt sie fertig aus Wikipedia. Ins Internet gehen nur Suchwörter zum Thema. Du kannst die Fotos auch weglassen, dann kommt alles aus dem Internet." } else { "Nein: Nur was in deinen Aufschrieben steht, kommt in den Lernzettel. Genaue Bilder aus dem Internet gibt es dann nicht." }}</p>
             {move || ki.wert.get().and_then(Result::ok).map(|k| {
                 let eigener = k.anbieter.iter().any(|a| a.name == "Eigener KI-Rechner");
                 let claude = k.schreiber != Schreiber::Lokal;

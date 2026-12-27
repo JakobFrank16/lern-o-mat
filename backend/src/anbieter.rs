@@ -47,7 +47,7 @@ pub async fn bevorzugt<T>(eigen: bool, f: impl Future<Output = T>) -> T { LAGE.s
 pub async fn mit_claude<T>(modell: Option<&'static str>, f: impl Future<Output = T>) -> T { LAGE.scope(Lage { claude: modell, ..lage() }, f).await }
 
 /// Diese Aufträge brauchen viele Anfragen. Sie schreibt nur der eigene KI-Rechner, nie ein Cloud-Dienst. Ist er aus, warten sie.
-pub const NUR_EIGENER: [&str; 3] = ["quizfragen", "eigenarbeit", "probearbeit"];
+pub const NUR_EIGENER: [&str; 4] = ["quizfragen", "eigenarbeit", "probearbeit", "bilder"];
 
 fn nur_eigener() -> bool { NUR_EIGENER.contains(&lage().zweck) }
 
@@ -206,7 +206,7 @@ impl Ki {
     }
 
     fn waehle(&self, nachrichten: &Value) -> K<&Anbieter> {
-        if nur_eigener() { return self.lokal.as_ref().ok_or_else(|| Unbrauchbar("Quizfragen und Probearbeiten schreibt nur der eigene KI-Rechner, und der ist nicht eingerichtet.".into())); }
+        if nur_eigener() { return self.lokal.as_ref().ok_or_else(|| Unbrauchbar("Das macht nur der eigene KI-Rechner, und der ist nicht eingerichtet.".into())); }
         let heft = lage().heft || hat_bild(nachrichten);
         // Lange Aufträge würden die kostenlose Menge sofort aufbrauchen.
         let cloud = self.cloud_frei().filter(|c| c.art != CLOUDFLARE || self.lokal.is_none() || (!lage().eigen && matches!(lage().zweck, "chat" | "korrektur")));
@@ -523,7 +523,7 @@ pub mod tests {
         let pc = k.lokal.take();
         for z in NUR_EIGENER { assert!(matches!(mit(z, false, k.frage(json!("x"), 5)).await, Err(Unbrauchbar(_))), "{z} geht ohne PC gar nicht"); }
         k.lokal = pc;
-        assert_eq!(k.db.zahl("SELECT count(*) FROM ki_protokoll WHERE zweck IN ('quizfragen', 'eigenarbeit', 'probearbeit') AND anbieter IN ('Cloudflare', 'Mistral')", []).unwrap(), 0);
+        assert_eq!(k.db.zahl("SELECT count(*) FROM ki_protokoll WHERE zweck IN ('quizfragen', 'eigenarbeit', 'probearbeit', 'bilder') AND anbieter IN ('Cloudflare', 'Mistral')", []).unwrap(), 0);
         // Der Rest der Tagesmenge gehört dem Chat. Was gestern war, zählt nicht mehr.
         let verbraucht = |k: &Ki, am: i64, ein: i64, aus: i64| k.db.tu("INSERT INTO ki_protokoll (am, zweck, anbieter, modell, dauer, eingabe, ausgabe, ergebnis) VALUES (?, 'zettel', 'Cloudflare', 'test', 1, ?, ?, 'gut')", [am, ein, aus]).unwrap();
         verbraucht(&k, jetzt() / TAG * TAG - 1, 900_000, 0);

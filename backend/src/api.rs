@@ -92,7 +92,7 @@ fn vorhaben_ganz(m: &Mitte, id: i64) -> R<Vorhaben> {
         }
         _ => meldung,
     };
-    let fehler = m.db.alle("SELECT art, ziel, coalesce(fehler, '') FROM auftraege WHERE vorhaben = ? AND status = 'fehler' AND art NOT IN ('lesen', 'bebildern', 'hilfen') ORDER BY id", [id], |r| {
+    let fehler = m.db.alle("SELECT art, ziel, coalesce(fehler, '') FROM auftraege WHERE vorhaben = ? AND status = 'fehler' AND art NOT IN ('lesen', 'bebildern', 'bilder', 'hilfen') ORDER BY id", [id], |r| {
         let (art, ziel, f): (String, i64, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
         let was = match art.as_str() { "zettel" | "recherche" => themen.get(ziel as usize).map_or("Lernzettel".into(), |t| format!("„{}“", t.titel)), "zuordnen" => "Themen".into(), _ => "Probearbeit".into() };
         Ok(format!("{was}: {f}"))
@@ -413,7 +413,7 @@ pub async fn zettel_eins(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>)
     quiz.extend(m.db.alle("SELECT richtig, gesamt, am FROM quiz WHERE nutzer = ? AND zettel = ? ORDER BY id DESC LIMIT 5", [n.0.id, id], |r| Ok(QuizErgebnis { richtig: r.get(0)?, gesamt: r.get(1)?, am: r.get(2)? }))?);
     quiz.truncate(5);
     let probearbeiten = crate::arbeit::zum_zettel(&m, &n, id)?;
-    let in_arbeit = m.db.zahl("SELECT count(*) FROM auftraege WHERE status IN ('wartet', 'laeuft') AND (art = 'probearbeit' AND ziel = ?1 OR art IN ('bebildern', 'hilfen', 'quizfragen') AND ziel IN (SELECT id FROM zettel WHERE ganz = ?1))", [id])? as u32;
+    let in_arbeit = m.db.zahl("SELECT count(*) FROM auftraege WHERE status IN ('wartet', 'laeuft') AND (art = 'probearbeit' AND ziel = ?1 OR art IN ('bebildern', 'bilder', 'hilfen', 'quizfragen') AND ziel IN (SELECT id FROM zettel WHERE ganz = ?1))", [id])? as u32;
     let beginn = m.db.zahl("SELECT coalesce((SELECT am FROM neustart WHERE nutzer = ?1 AND zettel = ?2), seit) FROM nutzer WHERE id = ?1", [n.0.id, id])?;
     // Je Kapitel der letzte Auftrag, einen Tag lang.
     let anpassungen = if n.0.admin { m.db.alle("SELECT a.ziel, a.art, a.status, a.fehler, a.fortschritt FROM auftraege a WHERE a.id IN (SELECT max(b.id) FROM auftraege b JOIN zettel z ON z.id = b.ziel WHERE z.ganz = ? AND b.art IN ('ausfuehrlicher', 'kuerzer') AND (b.erstellt > ? OR b.status IN ('wartet', 'laeuft')) GROUP BY b.ziel) ORDER BY a.ziel", [id, jetzt() - 86_400], |r| {
@@ -436,8 +436,11 @@ pub async fn laenge(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, Json(
 pub async fn grafiken_neu(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> Leer {
     let kapitel = m.db.alle("SELECT id FROM zettel WHERE ganz = ?", [id], |r| r.get::<_, i64>(0))?;
     if kapitel.is_empty() { return Err(Fehler::fehlt()); }
-    if m.db.zahl("SELECT count(*) FROM auftraege WHERE art = 'bebildern' AND ziel IN (SELECT id FROM zettel WHERE ganz = ?) AND status IN ('wartet', 'laeuft')", [id])? > 0 { return Err(Fehler::eingabe("Die Grafiken werden schon gezeichnet.")); }
-    for k in kapitel { ki::beauftrage(&m, "bebildern", None, k)?; }
+    if m.db.zahl("SELECT count(*) FROM auftraege WHERE art IN ('bebildern', 'bilder') AND ziel IN (SELECT id FROM zettel WHERE ganz = ?) AND status IN ('wartet', 'laeuft')", [id])? > 0 { return Err(Fehler::eingabe("Die Grafiken werden schon gezeichnet.")); }
+    for k in kapitel {
+        ki::beauftrage(&m, "bebildern", None, k)?;
+        if crate::bilder::erlaubt(&m, k)? { ki::beauftrage(&m, "bilder", None, k)?; }
+    }
     OK
 }
 
@@ -446,6 +449,7 @@ pub async fn zusatz_weg(State(m): State<Mitte>, _: Admin, Path((id, art, schritt
     let mut i: Inhalt = m.db.eins("SELECT inhalt FROM zettel WHERE id = ?", [id], |r| r.get::<_, String>(0))?.map(|s| aus_json(&s)).ok_or_else(Fehler::fehlt)?;
     match art.as_str() {
         "grafik" => i.abbildungen.retain(|a| a.schritt != schritt),
+        "muster" if schritt < i.muster.len() => { i.muster.remove(schritt); }
         "beispiel" => i.beispiele.retain(|b| b.schritt != schritt),
         "uebersicht" => i.grafik = Grafik::default(),
         _ => return Err(Fehler::fehlt()),
@@ -479,7 +483,7 @@ pub async fn freigeben(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, Js
 }
 
 pub async fn zettel_weg(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> Leer {
-    m.db.tu("DELETE FROM auftraege WHERE status != 'laeuft' AND (art = 'probearbeit' AND ziel = ?1 OR art IN ('bebildern', 'hilfen', 'quizfragen') AND ziel IN (SELECT id FROM zettel WHERE ganz = ?1))", [id])?;
+    m.db.tu("DELETE FROM auftraege WHERE status != 'laeuft' AND (art = 'probearbeit' AND ziel = ?1 OR art IN ('bebildern', 'bilder', 'hilfen', 'quizfragen') AND ziel IN (SELECT id FROM zettel WHERE ganz = ?1))", [id])?;
     m.db.tu("DELETE FROM lernzettel WHERE id = ?", [id])?;
     OK
 }
@@ -487,7 +491,7 @@ pub async fn zettel_weg(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -
 pub async fn export(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<impl IntoResponse> {
     let k = zettel_kurz(&m, &n, id)?;
     if !k.lesen { return Err(Fehler::fehlt()); }
-    Ok(([(header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"Lernzettel_{}.html\"", dateiname(&k.titel)))], export::html(&k, &kapitel_fuer(&m, &k)?)))
+    Ok(([(header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"Lernzettel_{}.html\"", dateiname(&k.titel)))], export::html(&k, &kapitel_fuer(&m, &k)?, |id| crate::bilder::eingebettet(&m, id))))
 }
 
 pub fn dateiname(titel: &str) -> String {

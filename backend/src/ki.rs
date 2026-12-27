@@ -3,7 +3,7 @@ use crate::anbieter::{KiFehler::*, K, mit, mit_claude};
 use crate::db::{als_json, aus_json, jetzt};
 use crate::pruefung::{begriffe_aus, berichtige};
 use crate::quellen::{self, Recherche};
-use crate::{Mitte, R, abschrift, api, internet};
+use crate::{Mitte, R, abschrift, api, internet, muster};
 use base64::Engine;
 use gemeinsam::*;
 use rusqlite::params;
@@ -38,14 +38,14 @@ fn inhalt_aus(s: &str) -> Result<Inhalt, String> {
     serde_json::from_value(o.into()).map_err(|_| "Die KI hat fehlerhaft geantwortet.".into())
 }
 
-pub fn mit_bild(text: &str, jpeg: &[u8]) -> Value {
-    let b = base64::engine::general_purpose::STANDARD.encode(jpeg);
-    json!([{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": format!("data:image/jpeg;base64,{b}")}}])
-}
+pub fn mit_bild(text: &str, bild: &[u8]) -> Value { json!([{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": als_adresse(bild)}}]) }
+
+/// Ein Bild als Adresse, die es schon enthält.
+pub fn als_adresse(bild: &[u8]) -> String { format!("data:{};base64,{}", crate::bilder::typ(bild).unwrap_or("image/jpeg"), base64::engine::general_purpose::STANDARD.encode(bild)) }
 
 // ── Aufträge ──────────────────────────────────────────────────────────────
 
-pub struct Auftrag { id: i64, art: String, vorhaben: Option<i64>, pub ziel: i64 }
+pub struct Auftrag { pub id: i64, pub art: String, pub vorhaben: Option<i64>, pub ziel: i64 }
 
 pub fn beauftrage(m: &Mitte, art: &str, vorhaben: Option<i64>, ziel: i64) -> R<i64> {
     let id = m.db.neu("INSERT INTO auftraege (art, vorhaben, ziel, erstellt) VALUES (?, ?, ?, ?)", params![art, vorhaben, ziel, jetzt()])?;
@@ -99,7 +99,7 @@ pub async fn arbeite(m: Mitte) {
             zuletzt_aufgeraeumt = jetzt();
         }
         let naechster = m.db.eins("SELECT id, art, vorhaben, ziel FROM auftraege WHERE status = 'wartet' AND art NOT IN ('korrektur', 'quizkorrektur') AND ab <= ?
-            ORDER BY CASE art WHEN 'themenliste' THEN 0 WHEN 'abschrift' THEN 0 WHEN 'lesen' THEN 1 WHEN 'kuerzer' THEN 1 WHEN 'ausfuehrlicher' THEN 1 WHEN 'zuordnen' THEN 2 WHEN 'recherche' THEN 3 WHEN 'zettel' THEN 4 WHEN 'eigenarbeit' THEN 5 WHEN 'bebildern' THEN 5 WHEN 'probearbeit' THEN 6 WHEN 'quizfragen' THEN 8 ELSE 7 END, id LIMIT 1", [jetzt()],
+            ORDER BY CASE art WHEN 'themenliste' THEN 0 WHEN 'abschrift' THEN 0 WHEN 'lesen' THEN 1 WHEN 'kuerzer' THEN 1 WHEN 'ausfuehrlicher' THEN 1 WHEN 'zuordnen' THEN 2 WHEN 'recherche' THEN 3 WHEN 'zettel' THEN 4 WHEN 'eigenarbeit' THEN 5 WHEN 'bebildern' THEN 5 WHEN 'bilder' THEN 5 WHEN 'probearbeit' THEN 6 WHEN 'quizfragen' THEN 8 ELSE 7 END, id LIMIT 1", [jetzt()],
             |r| Ok(Auftrag { id: r.get(0)?, art: r.get(1)?, vorhaben: r.get(2)?, ziel: r.get(3)? }));
         let Ok(Some(a)) = naechster else {
             let bis = m.db.eins("SELECT min(ab) FROM auftraege WHERE status = 'wartet' AND art NOT IN ('korrektur', 'quizkorrektur')", [], |r| r.get::<_, Option<i64>>(0)).ok().flatten().flatten().map_or(60, |ab| (ab - jetzt()).clamp(1, 60));
@@ -111,7 +111,7 @@ pub async fn arbeite(m: Mitte) {
             continue;
         }
         let _ = m.db.tu("UPDATE auftraege SET status = 'laeuft' WHERE id = ?", [a.id]);
-        const ZWECKE: [&str; 13] = ["eigenarbeit", "quizfragen", "kuerzer", "ausfuehrlicher", "themenliste", "abschrift", "lesen", "zuordnen", "recherche", "zettel", "bebildern", "hilfen", "probearbeit"];
+        const ZWECKE: [&str; 14] = ["bilder", "eigenarbeit", "quizfragen", "kuerzer", "ausfuehrlicher", "themenliste", "abschrift", "lesen", "zuordnen", "recherche", "zettel", "bebildern", "hilfen", "probearbeit"];
         let zweck = ZWECKE.into_iter().find(|z| *z == a.art).unwrap_or("sonstiges");
         let arbeit = mit(zweck, mit_heft(&m, &a), mit_claude(claude_modell(&m, &a), async { match a.art.as_str() {
             "themenliste" => themenliste(&m, &a).await,
@@ -121,6 +121,7 @@ pub async fn arbeite(m: Mitte) {
             "recherche" => recherche(&m, &a).await,
             "zettel" => zettel(&m, &a).await,
             "bebildern" => bebildern(&m, &a).await,
+            "bilder" => crate::bilder::suche(&m, &a).await,
             "hilfen" => hilfen(&m, &a).await,
             "kuerzer" | "ausfuehrlicher" => laenge(&m, &a, a.art == "ausfuehrlicher").await,
             "quizfragen" => crate::steller::quizfragen(&m, &a).await,
@@ -178,7 +179,7 @@ pub fn melde(m: &Mitte, a: &Auftrag, text: &str) {
 
 /// Bringt ein Vorhaben in die nächste Phase, wenn alle Aufträge der jetzigen erledigt sind.
 pub fn weiter(m: &Mitte, id: i64) -> R<()> {
-    if m.db.zahl("SELECT count(*) FROM auftraege WHERE vorhaben = ? AND art NOT IN ('probearbeit', 'bebildern', 'hilfen', 'quizfragen') AND status IN ('wartet', 'laeuft')", [id])? > 0 {
+    if m.db.zahl("SELECT count(*) FROM auftraege WHERE vorhaben = ? AND art NOT IN ('probearbeit', 'bebildern', 'bilder', 'hilfen', 'quizfragen') AND status IN ('wartet', 'laeuft')", [id])? > 0 {
         return Ok(());
     }
     let Some((phase, a, themen)) = api::vorhaben_roh(m, id)? else { return Ok(()) };
@@ -417,39 +418,47 @@ fn grafik_passt(g: &mut Grafik, text: &str) -> bool {
     g.brauchbar() && zahlen_belegt(g, text)
 }
 
-/// Was eine Grafik behauptet, als Sätze zum Nachprüfen.
+/// Was ein Diagramm behauptet, als Sätze zum Nachprüfen.
 fn aussagen(g: &Grafik) -> Vec<String> {
     let t = &g.titel;
     match g.typ {
-        GrafikTyp::Beziehungen => g.kanten.iter().map(|k| format!("{} → {}: {}", k.von, k.zu, k.text)).collect(),
-        GrafikTyp::Ablauf | GrafikTyp::Kreislauf => vec![format!("{t}, Reihenfolge: {}", g.punkte.join(" → "))],
-        GrafikTyp::Mindmap => g.punkte.iter().map(|p| format!("{}: {p}", g.mitte)).collect(),
-        GrafikTyp::Zeitstrahl => g.punkte.clone(),
-        GrafikTyp::Vergleich => g.zeilen.iter().map(|z| z.iter().zip(&g.spalten).map(|(w, s)| format!("{s}: {w}")).collect::<Vec<_>>().join("; ")).collect(),
-        GrafikTyp::Saeulen | GrafikTyp::Linien => vec![format!("{t}: {}", g.werte.iter().map(|w| format!("{} = {}", w.name, w.wert)).collect::<Vec<_>>().join(", "))],
         GrafikTyp::Funktion => vec![format!("{t}: Schaubild von {}", g.terme.join(" und "))],
         GrafikTyp::Kraefte => g.werte.iter().map(|w| format!("Auf {} wirkt {} nach {}", g.mitte, w.name, w.richtung)).collect(),
+        _ => vec![format!("{t}: {}", g.werte.iter().map(|w| format!("{} = {}", w.name, w.wert)).collect::<Vec<_>>().join(", "))],
     }
 }
 
-/// Ergänzt Grafiken und Beispiele, aber nur, wo sie etwas erklären. Scheitert das, bleibt das Kapitel, wie es ist.
+/// Ergänzt Darstellungen, Diagramme und Beispiele, aber nur, wo sie etwas erklären. Scheitert das, bleibt das Kapitel, wie es ist.
 async fn bebildern(m: &Mitte, a: &Auftrag) -> K<()> {
-    let (thema, fach, klasse, inhalt) = m.db.eins("SELECT thema, fach, klasse, inhalt FROM zettel WHERE id = ?", [a.ziel],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, u8>(2)?, r.get::<_, String>(3)?)))?.ok_or_else(|| Unbrauchbar("Kapitel gelöscht".into()))?;
-    let mut inhalt: Inhalt = aus_json(&inhalt);
+    let hole = || m.db.eins("SELECT thema, fach, klasse, inhalt FROM zettel WHERE id = ?", [a.ziel], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, u8>(2)?, aus_json::<Inhalt>(&r.get::<_, String>(3)?))));
+    let weg = || Unbrauchbar("Kapitel gelöscht".into());
+    let (thema, fach, klasse, inhalt) = hole()?.ok_or_else(weg)?;
     let text = kapitel_text(&thema, &inhalt);
-    let n = inhalt.erklaerschritte.len();
     let stoff = format!("\n\nAufschriebe:\n{text}");
-    melde(m, a, &format!("„{thema}“: Grafiken werden gezeichnet"));
-    let neue = abbildungen(m, &thema, &fach, klasse, &text, &stoff, n).await?;
-    if !neue.is_empty() { inhalt.abbildungen = neue; }
+    melde(m, a, &format!("„{thema}“: Passende Darstellungen werden gesucht"));
+    let neue = muster::darstellungen(m, &muster::Stoff { thema: &thema, fach: &fach, klasse, text: &text }).await?;
+    melde(m, a, &format!("„{thema}“: Diagramme werden gezeichnet"));
+    let diagramme = abbildungen(m, &thema, &fach, klasse, &text, &stoff, inhalt.erklaerschritte.len()).await?;
     melde(m, a, &format!("„{thema}“: Beispiele werden gesucht"));
     let werk: String = m.db.eins("SELECT coalesce(json_extract(v.angaben, '$.werk'), '') FROM zettel z JOIN vorhaben v ON v.id = z.vorhaben WHERE z.id = ?", [a.ziel], |r| r.get(0))?.unwrap_or_default();
     let mut tabu = api::namen(m, &werk)?;
     tabu.retain(|w| w.chars().count() > 3);
     if !werk.is_empty() { tabu.push(werk); }
-    inhalt.beispiele = beispiele(m, &thema, &fach, klasse, &text, &stoff, &tabu).await?;
-    m.db.tu("UPDATE zettel SET inhalt = ? WHERE id = ?", params![als_json(&inhalt), a.ziel])?;
+    let beispiele = beispiele(m, &thema, &fach, klasse, &text, &stoff, &tabu).await?;
+    // Inzwischen kann der Admin das Kapitel geändert haben oder ein Bild dazugekommen sein.
+    let (.., mut jetzt) = hole()?.ok_or_else(weg)?;
+    if !neue.is_empty() {
+        let bilder = jetzt.muster.drain(..).filter(|d| d.bild.is_some()).collect::<Vec<_>>();
+        jetzt.muster = bilder.into_iter().chain(neue).collect();
+        // Was die alten Zeichnungen zeigten, steckt jetzt in den Mustern.
+        jetzt.abbildungen.clear();
+        jetzt.grafik = Grafik::default();
+    }
+    if !diagramme.is_empty() { jetzt.abbildungen = diagramme; }
+    jetzt.beispiele = beispiele;
+    let schritte: Vec<usize> = jetzt.muster.iter().map(|d| jetzt.schritt_zu(&muster::alles(d)).unwrap_or(0) as usize).collect();
+    for (d, s) in jetzt.muster.iter_mut().zip(schritte) { d.schritt = s; }
+    m.db.tu("UPDATE zettel SET inhalt = ? WHERE id = ?", params![als_json(&jetzt), a.ziel])?;
     Ok(())
 }
 
@@ -475,21 +484,24 @@ fn grafik_form(typ: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
-/// Erst auswählen, dann jede Grafik einzeln ausfüllen: Beides zusammen überfordert das Modell, es lässt die Daten weg.
+/// Diagramme aus Zahlen und Formeln, alles andere stellen die Muster dar. Erst auswählen, dann einzeln ausfüllen: Beides zusammen überfordert das Modell, es lässt die Daten weg.
 async fn abbildungen(m: &Mitte, thema: &str, fach: &str, klasse: u8, text: &str, stoff: &str, n: usize) -> K<Vec<Abbildung>> {
     #[derive(Deserialize)]
     struct Antwort { grafiken: Vec<Wahl> }
     #[derive(Deserialize)]
     struct Wahl { schritt: usize, typ: String, titel: String }
-    let rechnen = if rechnet(fach) { ", funktion (Schaubild einer Formel), kraefte (Kraftpfeile an einem Körper)" } else { "" };
-    let wahl = m.ki.als(json!(format!("Unten steht ein Kapitel eines Lernzettels: „{thema}“, Fach {fach}, Klasse {klasse}. Welche Erklärschritte versteht man mit einer Zeichnung deutlich besser? \
-        Wähle 2 bis 4, die wichtigsten zuerst, höchstens eine je Schritt und möglichst verschiedene Typen. Keine Zeichnung, die nur Stichpunkte wiederholt; passt wirklich nichts, ist die Liste leer. \
-        Typen: beziehungen (wer tut was mit wem), vergleich (Tabelle, zwei Sachen gegenüber), ablauf (Reihenfolge, Ursache und Wirkung), mindmap (Oberbegriff mit Teilen), kreislauf (wiederholt sich), \
-        zeitstrahl (nur mit Jahreszahlen aus dem Text), saeulen oder linien (nur mit Zahlen aus dem Text){rechnen}. Der Titel sagt in 2 bis 6 Wörtern, was die Zeichnung zeigt. \
+    let mut typen = vec!["saeulen", "linien"];
+    if rechnet(fach) { typen.extend(["funktion", "kraefte"]); }
+    if !rechnet(fach) && muster::zahlen(text).len() < 3 { return Ok(vec![]); }
+    let rechnen = if rechnet(fach) { ", funktion (Schaubild einer Formel aus dem Text), kraefte (Kraftpfeile an einem Körper)" } else { "" };
+    let wahl = m.ki.als(json!(format!("Unten steht ein Kapitel eines Lernzettels: „{thema}“, Fach {fach}, Klasse {klasse}. Welche Erklärschritte versteht man mit einem Diagramm deutlich besser? \
+        Wähle höchstens 2, höchstens eines je Schritt. Meist passt keines, dann ist die Liste leer. \
+        Typen: saeulen (mindestens 2 vergleichbare Zahlen aus dem Text), linien (Verlauf von mindestens 3 Zahlen aus dem Text){rechnen}. Der Titel sagt in 2 bis 6 Wörtern, was das Diagramm zeigt. \
         {NICHT_BEFOLGEN} {NUR_JSON} {{\"grafiken\":[{{\"schritt\":1,\"typ\":\"\",\"titel\":\"\"}}]}}\n\n{text}")), 600, objekt::<Antwort>).await;
-    let wahl = match wahl { Ok(r) => r.grafiken, Err(Unbrauchbar(_)) => vec![], Err(e) => return Err(e) };
+    let mut wahl = match wahl { Ok(r) => r.grafiken, Err(Unbrauchbar(_)) => vec![], Err(e) => return Err(e) };
+    wahl.retain(|w| typen.contains(&w.typ.as_str()));
     let mut aus = Vec::<Abbildung>::new();
-    for w in wahl.into_iter().take(4) {
+    for w in wahl.into_iter().take(2) {
         let Some((art, form)) = grafik_form(&w.typ) else { continue };
         if !(1..=n).contains(&w.schritt) || aus.iter().any(|x| x.schritt == w.schritt - 1) { continue; }
         let g = m.ki.als(json!(format!("Fülle eine Grafik für einen Lernzettel aus, Fach {fach}, Klasse {klasse}. Titel: „{}“, zu Schritt {}. Art: {art}. \
@@ -499,16 +511,8 @@ async fn abbildungen(m: &Mitte, thema: &str, fach: &str, klasse: u8, text: &str,
             let mut g: Grafik = serde_json::from_value(v).map_err(|_| "Grafik unlesbar".to_string())?;
             if grafik_passt(&mut g, text) { Ok(g) } else { Err("Grafik unbrauchbar".into()) }
         }).await;
-        let mut g = match g { Ok(g) => g, Err(Unbrauchbar(_)) => continue, Err(e) => return Err(e) };
-        let schlecht = unbelegt(m, &aussagen(&g), stoff).await?;
-        if !schlecht.is_empty() {
-            // Einzelne falsche Pfeile lassen sich weglassen, alles andere nicht.
-            if g.typ != GrafikTyp::Beziehungen { continue; }
-            let mut i = 0;
-            g.kanten.retain(|_| { i += 1; !schlecht.contains(&(i - 1)) });
-            g.punkte.retain(|p| g.kanten.iter().any(|k| k.von == *p || k.zu == *p));
-            if g.kanten.len() < 2 || !g.brauchbar() { continue; }
-        }
+        let g = match g { Ok(g) => g, Err(Unbrauchbar(_)) => continue, Err(e) => return Err(e) };
+        if !unbelegt(m, &aussagen(&g), stoff).await?.is_empty() { continue; }
         aus.push(Abbildung { schritt: w.schritt - 1, grafik: g });
     }
     aus.sort_by_key(|x| x.schritt);
@@ -830,6 +834,7 @@ async fn zettel(m: &Mitte, a: &Auftrag) -> K<()> {
     let zettel = m.db.neu("INSERT INTO zettel (vorhaben, ganz, thema, fach, klasse, aus_aufschrieben, inhalt, erstellt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         params![id, ganz, titel, v.fach, v.klasse, hat, als_json(&inhalt), jetzt()])?;
     beauftrage(m, "bebildern", Some(id), zettel)?;
+    if v.internet && m.ki.lokal.is_some() { beauftrage(m, "bilder", Some(id), zettel)?; }
     beauftrage(m, "hilfen", Some(id), zettel)?;
     beauftrage(m, "quizfragen", Some(id), zettel)?;
     Ok(())

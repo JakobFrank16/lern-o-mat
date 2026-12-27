@@ -101,12 +101,20 @@ pub fn GrafikBild(g: Grafik) -> impl IntoView {
     innen.map(|i| view! { <figure>{i}<figcaption>{titel}</figcaption></figure> })
 }
 
+/// Eine Darstellung nach einem Muster aus dem Katalog, auch genaue Bilder.
+#[component]
+pub fn MusterBild(d: Darstellung) -> impl IntoView {
+    // Das HTML baut `gemeinsam`; aller Text darin ist maskiert.
+    view! { <div inner_html=d.html(|id| adresse(&format!("/api/bild/{id}")))></div> }
+}
+
 /// Ein Erklärschritt mit Grafik und Beispiel. `weg`: Knopf zum Entfernen, nur für den Admin.
 pub fn schritt(i: &Inhalt, n: usize, weg: Option<Callback<(&'static str, usize)>>) -> impl IntoView + use<> {
     let knopf = move |art, text| weg.map(|w| view! { <Sicher text tu=move |()| w.run((art, n))/> });
     view! {
         {i.erklaerschritte.get(n).cloned().unwrap_or_else(|| i.ueberblick.clone())}
         {i.abbildungen.iter().filter(|a| a.schritt == n).map(|a| view! { <GrafikBild g=a.grafik.clone()/>{knopf("grafik", "Grafik entfernen")} }).collect_view()}
+        {i.muster.iter().filter(|d| d.schritt == n).map(|d| view! { <MusterBild d=d.clone()/> }).collect_view()}
         {i.beispiele.iter().filter(|b| b.schritt == n).map(|b| view! { <p class="beispiel"><strong>"Beispiel: "</strong>{b.text.clone()}</p>{knopf("beispiel", "Beispiel entfernen")} }).collect_view()}
     }
 }
@@ -129,6 +137,8 @@ fn kapitel(k: Kapitel, mehrere: bool, aendern: RwSignal<bool>, weg: Callback<(i6
         b.extend(i.abbildungen.iter().map(|a| view! { <div><GrafikBild g=a.grafik.clone()/>{knopf("grafik", a.schritt, "Grafik entfernen")}</div> }.into_any()));
         b
     };
+    let muster = |foto: bool| i.muster.iter().enumerate().filter(|(_, d)| d.bild.is_some() == foto).map(|(n, d)| view! { <MusterBild d=d.clone()/>{knopf("muster", n, "Darstellung entfernen")} }).collect_view();
+    let (mut fotos, mut muster, abruf) = (Some(muster(true)), Some(muster(false)), i.abruf().map(|d| view! { <MusterBild d/> }));
     let schritte = i.erklaerschritte.iter().enumerate().map(|(n, s)| view! { <li>{s.clone()}
         {i.beispiele.iter().filter(|b| b.schritt == n).map(|b| view! { <p class="beispiel"><strong>"Beispiel: "</strong>{b.text.clone()}</p>{knopf("beispiel", n, "Beispiel entfernen")} }).collect_view()}
     </li> }).collect_view();
@@ -143,14 +153,15 @@ fn kapitel(k: Kapitel, mehrere: bool, aendern: RwSignal<bool>, weg: Callback<(i6
     }));
     let (mut bilder, mut kernpunkte, mut woerter) = (Some(bilder), Some(i.kernpunkte), Some(i.begriffe));
     let teile = gestalt().with(|g| g.zettelseite.clone()).into_iter().map(|t| match t {
-        ZettelTeil::Grafiken => bilder.take().filter(|b| !b.is_empty()).map(|b| view! { <div class="bildreihe">{b}</div> }).into_any(),
-        ZettelTeil::Wichtigstes => wichtigstes(&kernpunkte.take().unwrap_or_default()).into_any(),
+        ZettelTeil::Grafiken => view! { {fotos.take()}{bilder.take().filter(|b| !b.is_empty()).map(|b| view! { <div class="bildreihe">{b}</div> })} }.into_any(),
+        ZettelTeil::Wichtigstes => view! { {wichtigstes(&kernpunkte.take().unwrap_or_default())}{muster.take()} }.into_any(),
         ZettelTeil::Begriffe => begriffe(woerter.take().unwrap_or_default()).into_any(),
     }).collect_view();
     view! { <section id=format!("k{}", k.id)>
         {mehrere.then(|| view! { <h2>{k.thema}</h2> })}
         <p class="merksatz">{i.ueberblick}</p>
         {teile}
+        {abruf}
         <div class="mehrere">
             {(!i.erklaerschritte.is_empty()).then(|| aufdecken(wort("schritte"), view! { <ol>{schritte}</ol> }))}
             {mehr}
@@ -236,8 +247,8 @@ pub fn Eins(id: i64) -> impl IntoView {
                 <button class="alt" on:click=move |_| freigabe.set(true)>"Für Personen oder Gruppen freigeben"</button>
                 <a class="knopf alt" href="#/admin/freigaben">"Nur einzelne Teile freigeben"</a>
                 <a class="knopf alt" href=format!("#/bearbeiten/{id}")>"Inhalt bearbeiten"</a>
-                <Sicher text="Grafiken neu zeichnen lassen" frage="Wirklich? Das ersetzt Grafiken und Beispiele." klasse="alt" tu=move |()| tu("POST", format!("/api/zettel/{id}/grafiken"), serde_json::Value::Null)/>
-                <label class="wahl"><input type="checkbox" class="schalter" role="switch" bind:checked=aendern/><span>"Knöpfe zum Entfernen von Grafiken und Beispielen zeigen"</span></label>
+                <Sicher text="Darstellungen neu erstellen lassen" frage="Wirklich? Das ersetzt Grafiken, genaue Bilder, andere Darstellungen und Beispiele." klasse="alt" tu=move |()| tu("POST", format!("/api/zettel/{id}/grafiken"), serde_json::Value::Null)/>
+                <label class="wahl"><input type="checkbox" class="schalter" role="switch" bind:checked=aendern/><span>"Knöpfe zum Entfernen von Grafiken, Bildern und Beispielen zeigen"</span></label>
                 <details><summary>"Titel ändern"</summary>
                     <input aria-label="Titel" maxlength="120" bind:value=titel/>
                     <button class="alt klein" on:click=move |_| tu("PUT", format!("/api/zettel/{id}/titel"), serde_json::json!({"titel": titel.get_untracked()}))>"Speichern"</button>

@@ -11,8 +11,9 @@ pub const HOECHSTENS: usize = 14_000;
 
 /// Fragt Wikipedia, mit Pausen, wenn es zu viel wird.
 pub async fn wiki(m: &Mitte, was: &[(&str, &str)]) -> Result<Value, KiFehler> {
+    let adresse = m.netz.ziel(&reqwest::Url::parse(WIKI).expect("feste Adresse"));
     for pause in [2, 8, 20, 0] {
-        let r = m.ki.client.get(WIKI).header("User-Agent", "wiki-abfrage/1.0").timeout(Duration::from_secs(15))
+        let r = m.ki.client.get(&adresse).header("User-Agent", "wiki-abfrage/1.0").timeout(Duration::from_secs(15))
             .query(&[("action", "query"), ("format", "json"), ("formatversion", "2")]).query(was).send().await;
         if let Ok(r) = r && r.status().is_success() && let Ok(v) = r.json::<Value>().await && v["error"].is_null() { return Ok(v); }
         if pause > 0 { tokio::time::sleep(Duration::from_secs(pause)).await; }
@@ -37,7 +38,7 @@ pub fn quelle(titel: &str) -> Quelle {
     Quelle { titel: titel.into(), url: u.into(), abgerufen: crate::db::heute().format("%d.%m.%Y").to_string(), ..Default::default() }
 }
 
-fn ohne_tags(s: &str) -> String {
+pub fn ohne_tags(s: &str) -> String {
     let mut drin = false;
     s.chars().filter(|c| { match c { '<' => drin = true, '>' if drin => { drin = false; return false; } _ => {} } !drin }).collect::<String>().replace("&quot;", "\"").replace("&amp;", "&")
 }
