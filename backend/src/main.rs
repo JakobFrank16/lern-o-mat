@@ -10,21 +10,26 @@ mod chat;
 mod db;
 mod durchgang;
 mod export;
+mod fehlerheft;
 mod freigabe;
 mod internet;
 mod ki;
 mod koppeln;
 mod lernen;
+mod meldung;
 mod pdf;
 mod pfad;
 mod post;
 mod pruefung;
 mod quellen;
 mod runde;
+mod schreiben;
 mod stand;
 mod steller;
+mod termine;
 #[cfg(test)]
 mod tests;
+mod training;
 mod verwaltung;
 mod vorschau;
 mod zweifaktor;
@@ -244,6 +249,21 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/pfade/{id}/durchgang", post(durchgang::oeffne))
         .route("/api/pfade/{id}/antwort", post(durchgang::antworte))
         .route("/api/pfade/{id}/station", post(durchgang::schliesse))
+        .route("/api/heute", get(termine::uebersicht))
+        .route("/api/termine", post(termine::neu))
+        .route("/api/termine/{id}", put(termine::aendern).delete(termine::weg))
+        .route("/api/fehlerheft", get(fehlerheft::liste).post(fehlerheft::ueben))
+        .route("/api/meldungen", get(meldung::liste).post(meldung::neu))
+        .route("/api/meldungen/{id}", delete(meldung::erledigt))
+        .route("/api/meldungen/{id}/aufgabe", delete(meldung::aufgabe_weg))
+        .route("/api/vokabeln", get(training::alle).post(training::neu))
+        .route("/api/vokabeln/{id}", get(training::eine).put(training::aendern).delete(training::weg))
+        .route("/api/vokabeln/{id}/runde", get(training::runde))
+        .route("/api/vokabeln/{id}/antwort", post(training::antwort))
+        .route("/api/texte", get(schreiben::alle).post(schreiben::neu))
+        .route("/api/texte/{id}", put(schreiben::aendern).delete(schreiben::weg))
+        .route("/api/texte/{id}/rueckmeldung", post(schreiben::rueckmeldung))
+        .route("/api/rechnen", get(training::rechenstand).post(training::gerechnet))
         .route("/api/chats", get(chat::liste).post(chat::neu))
         .route("/api/chats/{id}", get(chat::eins).post(chat::sende).put(chat::aendere).delete(chat::weg))
         .route("/api/chats/{id}/letzte", get(chat::letzte))

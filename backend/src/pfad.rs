@@ -3,7 +3,7 @@ use crate::api::{self, kapitel, zettel_kurz};
 use crate::arbeit::{bearbeitung, oeffne};
 use crate::auth::Nutzer;
 use crate::db::{als_json, aus_json, heute, jetzt};
-use crate::{Fehler, Mitte, R, durchgang, lernen};
+use crate::{Fehler, Mitte, R, durchgang, lernen, termine};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -362,6 +362,7 @@ pub async fn pfad_neu(State(m): State<Mitte>, n: Nutzer, Json(p): Json<NeuerPfad
         None => m.db.neu("INSERT INTO pfade (nutzer, titel, datum, ziel, zettel, erstellt, benutzt, termin, wuensche) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![n.0.id, titel, p.datum.unwrap_or_else(lernen::ohne_termin).to_string(), p.ziel, als_json(&ids), jetzt(), jetzt(), p.datum.is_some(), als_json(&wuensche)])?,
     };
+    termine::gleiche_ab(&m, id)?;
     m.db.tu("UPDATE pfade SET minuten = ? WHERE id = ?", params![p.minuten, id])?;
     umplanen(&m, &n, id, p.anzahl)?;
     Ok(Json(id))
@@ -426,6 +427,7 @@ pub async fn pfad_aendern(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>
 
 pub async fn pfad_weg(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> Leer {
     pfad_roh(&m, &n, id)?;
+    termine::ohne_pfad(&m, id)?;
     m.db.tu("DELETE FROM pfade WHERE id = ? AND nutzer = ?", [id, n.0.id])?;
     OK
 }

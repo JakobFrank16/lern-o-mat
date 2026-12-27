@@ -95,6 +95,17 @@ for (const n of ["pointerup", "pointercancel"]) addEventListener(n, () => wurzel
 // Vorlesen nur mit Stimmen auf dem Gerät: Andere schicken den Text an den Hersteller.
 const stimme = () => speechSynthesis.getVoices().find(s => s.localService && s.lang.toLowerCase().startsWith("de"));
 if ("speechSynthesis" in window) speechSynthesis.getVoices();
+const stimme_fuer = sprache => "speechSynthesis" in window && speechSynthesis.getVoices().find(s => s.localService && s.lang.toLowerCase().startsWith(sprache));
+window.lomStimme = sprache => !!stimme_fuer(sprache);
+window.lomSag = (text, sprache) => {
+  const s = stimme_fuer(sprache);
+  if (!s) return;
+  // Zickt die Sprachausgabe, bleibt es still, aber die Seite läuft weiter.
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text); u.voice = s; u.lang = s.lang; u.rate = 0.9; speechSynthesis.speak(u);
+  } catch { }
+};
 window.lomLies = () => {
   const s = "speechSynthesis" in window && stimme(), q = document.querySelector("article.lesetext, .erklaerung");
   if (!s || !q) return false;

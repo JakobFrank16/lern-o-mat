@@ -595,6 +595,9 @@ pub struct RundenFrage {
     /// Frage aus dem Lernzettel, sonst Nummer im Fragenvorrat.
     pub quelle: Option<FrageRef>,
     pub vorrat: Option<i64>,
+    /// Eigener Name für Aufgaben aus Probearbeiten, wenn sie im Fehlerheft wiederkommen.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub schluessel: String,
     pub antwort: String,
     pub stand: FragenStand,
     /// Von der Person selbst eingeschätzt.

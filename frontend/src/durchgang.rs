@@ -178,10 +178,11 @@ fn Konzept(s: Spiel, stelle: usize, r: Option<SchrittRef>) -> impl IntoView {
 
 /// Wie eine Aufgabe zu bedienen ist.
 #[derive(Clone, PartialEq)]
-enum Art { Wahl, Paare, Woerter, Feld }
+enum Art { Wahl, Paare, Woerter, Feld, Selbst }
 
 fn art(a: &Aufgabe) -> Art {
     match &a.form {
+        Form::Frei => Art::Selbst,
         Form::Auswahl { mehrere: false, .. } => Art::Wahl,
         Form::Zuordnen { links, rechts, richtig } if a.grafik.is_none() && links.len() == rechts.len() && links.len() <= 6 && (0..rechts.len()).all(|i| richtig.contains(&i)) => Art::Paare,
         Form::Luecken { loesungen, woerter, .. } if loesungen.iter().all(|l| l.iter().any(|x| woerter.contains(x))) => Art::Woerter,
@@ -196,12 +197,17 @@ fn Ueben(s: Spiel, stelle: usize, u: Uebung, r: Option<SchrittRef>) -> impl Into
     let (wert, erg) = (RwSignal::new(String::new()), RwSignal::new(None::<Geprueft>));
     let aufgabe = StoredValue::new(a.clone());
     let nochmal = s.fehlerrunde.get_value();
-    let pruefe = move || {
+    let gib_ab = move |antwort: String| {
         if erg.with_untracked(Option::is_some) { return; }
-        let g = s.antworte(stelle, aufgabe.with_value(|a| abgabe(a, &wert.get_untracked())));
+        let g = s.antworte(stelle, antwort);
         if g.stimmt() { tick(); }
         erg.set(Some(g));
     };
+    let pruefe = move || gib_ab(aufgabe.with_value(|a| abgabe(a, &wert.get_untracked())));
+    // Selbst antworten: erst schreiben, dann mit der Lösung vergleichen. Der Text verlässt das Gerät nicht.
+    let gedanken = StoredValue::new(u.gedanken());
+    let (vergleicht, steht_da) = (RwSignal::new(false), RwSignal::new(vec![false; gedanken.with_value(Vec::len)]));
+    let bewerte = move |alles: Option<bool>| gib_ab(serde_json::to_string(&steht_da.with_untracked(|d| alles.map_or_else(|| d.clone(), |a| vec![a; d.len()]))).unwrap_or_default());
     let unfertig = move || wert.with(|w| aufgabe.with_value(|a| !matches!(a.form, Form::Ordnen { .. }) && unfertig(a, w)));
 
     // Tipps: der eigene der Aufgabe, sonst die gespeicherten, zuletzt die Stelle aus der Erklärung.
@@ -224,33 +230,50 @@ fn Ueben(s: Spiel, stelle: usize, u: Uebung, r: Option<SchrittRef>) -> impl Into
         (Art::Wahl, Form::Auswahl { optionen, richtig, .. }) => wahl(optionen.clone(), richtig[0], wert, erg).into_any(),
         (Art::Paare, Form::Zuordnen { links, rechts, richtig }) => paare(links.clone(), rechts.clone(), richtig.clone(), Callback::new(move |w| { wert.set(w); pruefe(); })).into_any(),
         (Art::Woerter, Form::Luecken { text, woerter, .. }) => woerter_wahl(text.clone(), woerter.clone(), wert, erg).into_any(),
+        (Art::Selbst, _) => (move || {
+            if !vergleicht.get() { return view! { <textarea class="freitext dg-kopf" rows=aufgabe.with_value(|a| (a.punkte * 2).clamp(3, 8)) aria-label="Deine Antwort" placeholder="Schreib aus dem Kopf auf, was du weißt. Stichworte reichen." prop:value=move || wert.get() on:input=move |ev| wert.set(event_target_value(&ev))></textarea> }.into_any(); }
+            let (text, g) = (wert.get_untracked(), gedanken.get_value());
+            view! { <div class="dg-vergleich">
+                {(!text.trim().is_empty()).then(|| view! { <p class="leise">"Deine Antwort"</p><p class="box abschrift">{text}</p> })}
+                <p class="leise">{if g.len() > 1 { "Das gehört hinein. Tippe an, was bei dir steht." } else { "Richtig ist" }}</p>
+                {if g.len() == 1 { view! { <p class="box loesung abschrift">{g[0].clone()}</p> }.into_any() } else { g.into_iter().enumerate().map(|(i, t)| { let an = move || steht_da.with(|d| d[i]); view! {
+                    <button type="button" class="dg-pille gedanke" class:an=an role="checkbox" aria-checked=move || an().to_string() disabled=move || erg.with(Option::is_some) on:click=move |_| steht_da.update(|d| d[i] = !d[i])><span class="buchstabe kasten" aria-hidden="true"><Symbol name="haken"/></span><span>{t}</span></button> } }).collect_view().into_any() }}</div> }.into_any()
+        }).into_any(),
         _ => (move || match erg.get() {
             None => view! { <Eingabe a=aufgabe.get_value() name="Antwort".to_string() wert/> }.into_any(),
             Some(g) => view! { <Aufgeloest a=aufgabe.get_value() antwort=abgabe(&aufgabe.get_value(), &wert.get_untracked()) teile=g.teile/> }.into_any(),
         }).into_any(),
     };
-    let (mit_pruefen, feld) = (art != Art::Paare, art == Art::Feld);
+    let (mit_pruefen, feld, selbst) = (art != Art::Paare, matches!(art, Art::Feld | Art::Selbst), art == Art::Selbst);
     view! {
         <div class="assistent-mitte"><div class="schritt dg-ueben" on:keydown=move |ev| {
             // Eingabetaste prüft, wenn jemand etwas getippt hat.
             let getippt = ev.target().and_then(|t| wasm_bindgen::JsCast::dyn_into::<web_sys::HtmlInputElement>(t).ok()).is_some();
             if ev.key() == "Enter" && getippt && !unfertig() { ev.prevent_default(); pruefe(); }
         }>
-            {if nochmal { marke("fehler", "kreislauf", "Vorheriger Fehler").into_any() } else if u.alt { marke("alt", "uhr", "Altes Thema").into_any() } else { marke("", "ziel", a.art().name()).into_any() }}
+            {if nochmal { marke("fehler", "kreislauf", "Vorheriger Fehler").into_any() } else if u.alt { marke("alt", "uhr", "Altes Thema").into_any() } else { marke("", "ziel", if selbst { "Aus dem Kopf" } else { a.art().name() }).into_any() }}
             <Spricht pose><h1>{bunt(&a.text, &begriffe)}</h1></Spricht>
             {(!a.material.is_empty()).then(|| view! { <div class="material abschrift">{a.material.clone()}</div> })}
             {a.grafik.clone().map(|g| view! { <GrafikBild g/> })}
             {eingabe}
-            {move || (tipps.get() > 0 && erg.with(Option::is_none)).then(|| match hilfe.get() {
+            {move || (tipps.get() > 0 && !vergleicht.get() && erg.with(Option::is_none)).then(|| match hilfe.get() {
                 None => view! { <p class="leise" role="status">"Ich suche einen Tipp …"</p> }.into_any(),
                 Some(h) => view! { <div role="status">
                     {h.tipps.iter().take(tipps.get()).map(|t| view! { <p class="dg-tipp"><Symbol name="idee"/><span>{t.clone()}</span></p> }).collect_view()}
                     {(tipps.get() > h.tipps.len()).then(|| view! { <div class="dg-tipp"><Symbol name="lernen"/><span>{match erklaert.get_value() { Some(t) => format!("So steht es in der Erklärung: {t}"), None => "Zu dieser Aufgabe gibt es keinen Tipp.".into() }}</span></div> })}
                 </div> }.into_any(),
             })}
-            {move || erg.with(Option::is_some).then(|| { let t = aufgabe.with_value(|a| a.loesung.clone()); if t.is_empty() { hilfe.get().map(|h| h.erklaerung).unwrap_or_default() } else { t } }).filter(|t| !t.is_empty()).map(|t| view! { <div class="dg-darum"><strong>"Darum"</strong><p>{t}</p></div> })}
+            {move || erg.with(Option::is_some).then(|| { let t = if selbst && gedanken.with_value(Vec::len) == 1 { String::new() } else { aufgabe.with_value(|a| a.loesung.clone()) }; if t.is_empty() { hilfe.get().map(|h| h.erklaerung).unwrap_or_default() } else { t } }).filter(|t| !t.is_empty()).map(|t| view! { <div class="dg-darum"><strong>"Darum"</strong><p>{t}</p></div> })}
+            <Show when=move || erg.with(Option::is_some)><crate::melden::Melden ort=MeldeOrt::Pfad { pfad: s.l.id, einheit: s.ort.einheit, art: s.ort.art, stelle }/></Show>
         </div></div>
         <div class="assistent-fuss dg-fuss">{move || match erg.get() {
+            None if selbst && vergleicht.get() && gedanken.with_value(Vec::len) == 1 => view! { <p class="leise dg-hinweis">"Stand das so ähnlich bei dir? Sei ehrlich zu dir."</p><div class="dg-reihe">
+                <button type="button" class="dg-knopf blass" on:click=move |_| bewerte(Some(false))>"Noch nicht"</button>
+                <button type="button" class="dg-knopf" on:click=move |_| bewerte(Some(true))>"Ja, stimmt"</button></div> }.into_any(),
+            None if selbst && vergleicht.get() => view! { <button type="button" class="dg-knopf" on:click=move |_| bewerte(None)>{move || match steht_da.with(|d| (d.iter().filter(|x| **x).count(), d.len())) { (0, _) => "Davon hatte ich nichts".to_string(), (a, b) if a == b => "Ich hatte alles".into(), (a, b) => format!("Ich hatte {a} von {b}") }}</button> }.into_any(),
+            None if selbst => view! { <div class="dg-reihe">
+                <button type="button" class="dg-knopf blass" disabled=alle_tipps on:click=move |_| { hole_hilfe(); tipps.update(|t| *t += 1) }>"Tipp"</button>
+                <button type="button" class="dg-knopf" class:blass=move || wert.with(|w| w.trim().is_empty()) on:click=move |_| if wert.with_untracked(|w| w.trim().is_empty()) { vergleicht.set(true); bewerte(Some(false)) } else { vergleicht.set(true) }>{move || if wert.with(|w| w.trim().is_empty()) { "Weiß ich nicht" } else { "Vergleichen" }}</button></div> }.into_any(),
             None if mit_pruefen => view! { <div class="dg-reihe">
                 <button type="button" class="dg-knopf blass" disabled=alle_tipps on:click=move |_| { hole_hilfe(); tipps.update(|t| *t += 1) }>"Tipp"</button>
                 <button type="button" class="dg-knopf" disabled=unfertig on:click=move |_| pruefe()>"Überprüfen"</button></div> }.into_any(),

@@ -222,7 +222,7 @@ async fn fotos_werden_geprueft_und_mit_dem_auftrag_geloescht() {
 /// Die richtige Antwort auf eine Aufgabe, so wie die App sie schickt.
 fn richtig(a: &Value) -> String {
     let f = &a["form"];
-    match f["art"].as_str().unwrap() { "luecken" => json!(f["loesungen"].as_array().unwrap().iter().map(|l| l[0].clone()).collect::<Vec<_>>()).to_string(), "rechnen" => f["ergebnis"].as_str().unwrap().into(), _ => f["richtig"].to_string() }
+    match f["art"].as_str().unwrap() { "luecken" => json!(f["loesungen"].as_array().unwrap().iter().map(|l| l[0].clone()).collect::<Vec<_>>()).to_string(), "rechnen" => f["ergebnis"].as_str().unwrap().into(), "frei" => json!(vec![true; a["erwartung"].as_array().map_or(1, Vec::len)]).to_string(), _ => f["richtig"].to_string() }
 }
 fn ort(s: &Value) -> Value { json!({"einheit": s["einheit"], "art": s["art"]}) }
 /// Beantwortet ein Stück eines Durchgangs.
@@ -340,14 +340,15 @@ async fn durchgang_merkt_sich_alles_und_uebt_die_fehler() {
     let w = format!("/api/pfade/{}", plane(&a, &kind, z).await);
     let lade = || async { a.ruf("GET", &w, &kind, json!(null)).await.1 };
     let s = dran(&lade().await);
-    assert_eq!((&s["art"], &s["aufgaben"], &s["erledigt"], &s["teile"]), (&json!("lernen"), &json!(9), &json!(0), &json!(0)));
+    assert_eq!((&s["art"], &s["aufgaben"], &s["erledigt"], &s["teile"]), (&json!("lernen"), &json!(10), &json!(0), &json!(0)));
     let auf = || async { a.ruf("POST", &format!("{w}/durchgang"), &kind, ort(&s)).await.1 };
     let d = auf().await;
     let stuecke = d["stuecke"].as_array().unwrap().clone();
-    assert_eq!(stuecke.iter().filter(|x| !x["uebung"].is_null()).count(), 9, "so viele, wie die Karte vorher verspricht");
+    assert_eq!(stuecke.iter().filter(|x| !x["uebung"].is_null()).count(), 10, "so viele, wie die Karte vorher verspricht");
     assert!(stuecke[0]["uebung"].is_null(), "erst die Erklärung");
     let arten: std::collections::BTreeSet<&str> = stuecke[1..].iter().map(|x| x["uebung"]["aufgabe"]["form"]["art"].as_str().unwrap()).collect();
-    assert_eq!((stuecke.len(), arten.into_iter().collect::<Vec<_>>()), (10, vec!["auswahl", "luecken", "zuordnen"]), "sechs Fragen, Paare, eine Lücke und eine aus dem Vorrat");
+    assert_eq!((stuecke.len(), arten.into_iter().collect::<Vec<_>>()), (11, vec!["auswahl", "frei", "luecken", "zuordnen"]), "sechs Fragen, Paare, eine Lücke und eine aus dem Vorrat, dazu eine aus dem Kopf");
+    assert_eq!(stuecke[1..10].iter().filter(|x| x["uebung"]["aufgabe"]["form"]["art"] == "frei").count(), 0, "die kommt erst am Ende");
     assert_eq!(lade().await["mindestens"], json!(1));
 
     // Nach zwei Stücken unterbrechen: Beim nächsten Mal geht es genau dort weiter.
@@ -355,28 +356,28 @@ async fn durchgang_merkt_sich_alles_und_uebt_die_fehler() {
     assert_eq!(antworte(&a, &kind, &w, &s, 1, "[9]").await, 204);
     assert_eq!(antworte(&a, &kind, &w, &s, 99, "").await, 409);
     let (h, e) = (dran(&lade().await), auf().await);
-    assert_eq!((&h["erledigt"], &h["teile"], &h["aufgaben"], &h["stand"], &h["gelernt"]), (&json!(1), &json!(10), &json!(9), &json!("dran"), &json!([])));
+    assert_eq!((&h["erledigt"], &h["teile"], &h["aufgaben"], &h["stand"], &h["gelernt"]), (&json!(1), &json!(11), &json!(10), &json!("dran"), &json!([])));
     assert_eq!((&e["stuecke"][0]["geschafft"], &e["stuecke"][1]["erst"], &e["stuecke"][1]["uebung"], &e["sekunden"]), (&json!(true), &json!(false), &stuecke[1]["uebung"], &json!(10)));
     assert_eq!(a.ruf("POST", &format!("{w}/station"), &kind, ort(&s)).await.0, 409, "da fehlt noch viel");
     let kim = a.m.db.zahl("SELECT id FROM nutzer WHERE name = 'Kim'", []).unwrap();
     assert_eq!(a.m.db.zahl("SELECT count(*) FROM leistungen WHERE nutzer = ? AND anteil = 0", [kim]).unwrap(), 1);
 
-    // Fünf von neun falsch: Ohne Verbessern bleibt die Einheit offen, danach ist sie geschafft.
+    // Fünf von zehn falsch: Ohne Verbessern bleibt die Einheit offen, danach ist sie geschafft.
     for (i, x) in stuecke.iter().enumerate().skip(2) { let gut = richtig(&x["uebung"]["aufgabe"]); assert_eq!(antworte(&a, &kind, &w, &s, i, if i < 6 { "[9]" } else { &gut }).await, 204); }
     let (_, r) = a.ruf("POST", &format!("{w}/station"), &kind, ort(&s)).await;
-    assert_eq!(r, json!({"sterne": 0, "xp": 45, "punkte": 44, "sekunden": 50, "fehler": 5}));
-    assert_eq!((dran(&lade().await)["erledigt"].clone(), lade().await["kurz"]["einheiten_fertig"].clone()), (json!(5), json!(0)), "offene Fehler zählen noch nicht");
+    assert_eq!(r, json!({"sterne": 0, "xp": 55, "punkte": 50, "sekunden": 55, "fehler": 5}));
+    assert_eq!((dran(&lade().await)["erledigt"].clone(), lade().await["kurz"]["einheiten_fertig"].clone()), (json!(6), json!(0)), "offene Fehler zählen noch nicht");
     for (i, x) in stuecke.iter().enumerate().take(6).skip(1) { assert_eq!(antworte(&a, &kind, &w, &s, i, &richtig(&x["uebung"]["aufgabe"])).await, 204); }
     let (_, r) = a.ruf("POST", &format!("{w}/station"), &kind, ort(&s)).await;
-    assert_eq!(r, json!({"sterne": 1, "xp": 70, "punkte": 44, "sekunden": 75, "fehler": 0}));
+    assert_eq!(r, json!({"sterne": 1, "xp": 80, "punkte": 50, "sekunden": 80, "fehler": 0}));
     let p = lade().await;
     assert_eq!((&p["einheiten"][0]["fertig"], &p["einheiten"][0]["stationen"][0]["erledigt"]), (&json!(true), &json!(0)));
     assert_eq!(a.m.db.zahl("SELECT count(*) FROM durchgaenge", []).unwrap(), 0);
-    assert_eq!(a.m.db.zahl("SELECT count(*) FROM leistungen WHERE nutzer = ?", [kim]).unwrap(), 9, "jede Aufgabe zählt einmal");
+    assert_eq!(a.m.db.zahl("SELECT count(*) FROM leistungen WHERE nutzer = ?", [kim]).unwrap(), 10, "jede Aufgabe zählt einmal");
     assert_eq!(a.m.db.zahl("SELECT count(*) FROM karten WHERE nutzer = ? AND fach = 1", [kim]).unwrap(), 6);
 
     // Zwei Drittel auf Anhieb reichen auch ohne die Fehler.
-    assert_eq!(gehe_durch(&a, &kind, &w, &s, 2, false).await.1["sterne"], json!(1));
+    assert_eq!(gehe_durch(&a, &kind, &w, &s, 3, false).await.1["sterne"], json!(1));
     // Ändert sich der Lernzettel, beginnt der Durchgang neu.
     auf().await;
     antworte(&a, &kind, &w, &s, 0, "").await;
@@ -2108,7 +2109,7 @@ async fn anfragen_sieht_nur_die_person_selbst_und_der_admin() {
         assert_eq!(a.ruf(art, &weg, &alex, d.clone()).await.0, 404, "{weg}");
         assert_eq!(a.ruf(art, &weg, "", d).await.0, 401, "{weg}");
     }
-    assert_eq!(a.hole(&alex, "/api/neues").await, json!({"ungelesen": 0, "hinweise": []}));
+    assert_eq!(a.hole(&alex, "/api/neues").await, json!({"meldungen": 0, "ungelesen": 0, "hinweise": []}));
     // Was der Admin darf, darf auch die Person selbst nicht.
     let angaben = json!({"angaben": {"fach": "Biologie", "klasse": 10, "werk": "", "umfang": "kurz", "themen": ["Zellatmung"], "automatisch": false, "seiten": []}, "material": true});
     for (art, weg, d) in [("PUT", "stand", json!("angenommen")), ("PUT", "zettel", json!(z)), ("POST", "erstellen", angaben)] {
@@ -2329,4 +2330,201 @@ async fn claude_hat_eine_tagesgrenze() {
     assert_eq!(a.ruf("GET", "/api/ki", &admin, json!(null)).await.1["claude_heute"], json!([2, 2]));
     a.m.db.tu("UPDATE vorhaben SET erstellt = erstellt - 90000", []).unwrap();
     assert_eq!(neu("opus").await, 200, "morgen geht es weiter");
+}
+
+// ── Melden, Fehlerheft, Termine und Trainer ───────────────────────────────
+
+/// Beantwortet die erste Frage einer neuen Quizrunde und liefert die Runde danach.
+async fn quizfrage(a: &App, wer: &str, zettel: i64, antwort: &str) -> Value {
+    let (s, r) = a.ruf("POST", "/api/runden", wer, json!({"zettel": [zettel], "anzahl": 1, "stufe": 1})).await;
+    assert_eq!(s, 200, "{r}");
+    a.ruf("POST", &format!("/api/runden/{}/antwort", r["id"]), wer, json!({"stelle": 0, "antwort": antwort})).await.1
+}
+
+#[tokio::test]
+async fn aufgaben_melden() {
+    let a = App::neu();
+    let (admin, kind, z, p) = a.klasse().await;
+    a.ruf("PUT", &format!("/api/zettel/{z}/freigabe"), &admin, json!({"freigegeben": true})).await;
+    let r = quizfrage(&a, &kind, z, "").await;
+    let melde = |wo: Value, grund: u8, text: &'static str| json!({"ort": wo, "grund": grund, "text": text});
+    let quiz = json!({"wo": "quiz", "runde": r["id"], "stelle": 0});
+    assert_eq!(a.ruf("POST", "/api/meldungen", &kind, melde(quiz.clone(), 9, "")).await.0, 400);
+    assert_eq!(a.ruf("POST", "/api/meldungen", &admin, melde(quiz.clone(), 0, "")).await.0, 404, "nur im eigenen Quiz");
+    assert_eq!(a.ruf("POST", "/api/meldungen", &kind, melde(quiz.clone(), 0, "B stimmt auch")).await.0, 204);
+    assert_eq!(a.ruf("POST", "/api/meldungen", &kind, melde(quiz, 1, "B stimmt auch")).await.0, 204, "noch einmal ändert nur die eigene Meldung");
+    // Aus der Probearbeit, auch während sie läuft. Die Lösung kommt dabei nicht zurück.
+    let (_, b) = a.ruf("POST", &format!("/api/probearbeiten/{p}/start"), &kind, json!(null)).await;
+    assert_eq!(a.ruf("POST", "/api/meldungen", &kind, melde(json!({"wo": "probe", "bearbeitung": b["id"], "stelle": 0}), 2, "")).await, (204, Value::Null));
+    assert_eq!(a.ruf("POST", "/api/meldungen", &kind, melde(json!({"wo": "probe", "bearbeitung": b["id"], "stelle": 7}), 2, "")).await.0, 404);
+
+    for (art, w) in [("GET", "/api/meldungen"), ("DELETE", "/api/meldungen/1"), ("DELETE", "/api/meldungen/1/aufgabe")] { assert_eq!(a.ruf(art, w, &kind, json!(null)).await.0, 403, "{art} {w}"); }
+    assert_eq!(a.ruf("GET", "/api/neues", &admin, json!(null)).await.1["meldungen"], 2);
+    assert_eq!(a.ruf("GET", "/api/neues", &kind, json!(null)).await.1["meldungen"], 0);
+    let (_, l) = a.ruf("GET", "/api/meldungen", &admin, json!(null)).await;
+    assert!(!l.to_string().contains("Kim") && l.to_string().contains("GEHEIM"));
+    let (frage, arbeit) = if l[0]["loeschbar"] == true { (&l[0], &l[1]) } else { (&l[1], &l[0]) };
+    assert_eq!((&frage["mal"], &frage["gruende"], &frage["probe"]), (&json!(1), &json!(["Mehrere Antworten stimmen: B stimmt auch"]), &Value::Null));
+    assert_eq!((&arbeit["probe"], &arbeit["loeschbar"]), (&json!(p), &json!(false)));
+    assert_eq!(a.ruf("DELETE", &format!("/api/meldungen/{}/aufgabe", arbeit["id"]), &admin, json!(null)).await.0, 400);
+    assert_eq!(a.ruf("DELETE", &format!("/api/meldungen/{}", arbeit["id"]), &admin, json!(null)).await.0, 204);
+    let vorher = a.ruf("GET", &format!("/api/zettel/{z}"), &admin, json!(null)).await.1["kapitel"][0]["inhalt"]["fragen"].as_array().unwrap().len();
+    assert_eq!(a.ruf("DELETE", &format!("/api/meldungen/{}/aufgabe", frage["id"]), &admin, json!(null)).await.0, 204);
+    assert_eq!(a.ruf("GET", &format!("/api/zettel/{z}"), &admin, json!(null)).await.1["kapitel"][0]["inhalt"]["fragen"].as_array().unwrap().len(), vorher - 1);
+    assert_eq!(a.m.db.zahl("SELECT count(*) FROM versionen", []).unwrap(), 1, "die frühere Fassung bleibt");
+    assert_eq!(a.ruf("GET", "/api/meldungen", &admin, json!(null)).await.1, json!([]));
+}
+
+#[tokio::test]
+async fn fehlerheft_sammelt_bis_es_sitzt() {
+    let a = App::neu();
+    let (admin, kind, z, p) = a.klasse().await;
+    a.ruf("PUT", &format!("/api/zettel/{z}/freigabe"), &admin, json!({"freigegeben": true})).await;
+    a.m.db.tu("UPDATE probearbeiten SET aufgaben = json_set(aufgaben, '$[0].kapitel', ?)", [z + 100]).unwrap();
+    let heft = async || a.ruf("GET", "/api/fehlerheft", &kind, json!(null)).await.1;
+    assert_eq!(heft().await, json!([]));
+    assert_eq!(a.ruf("POST", "/api/fehlerheft", &kind, json!(null)).await.0, 400);
+    quizfrage(&a, &kind, z, "").await;
+    // Eine Aufgabe aus der Probearbeit, für die es kaum Punkte gab.
+    let (_, b) = a.ruf("POST", &format!("/api/probearbeiten/{p}/start"), &kind, json!(null)).await;
+    a.ruf("PUT", &format!("/api/bearbeitungen/{}/antworten", b["id"]), &kind, json!(["meins"])).await;
+    a.ruf("POST", &format!("/api/bearbeitungen/{}/abgeben", b["id"]), &kind, json!(null)).await;
+    a.ruf("PUT", &format!("/api/bearbeitungen/{}/punkte", b["id"]), &kind, json!([2.0])).await;
+    let h = heft().await;
+    assert_eq!(h.as_array().unwrap().len(), 2, "{h}");
+    assert!(!h.to_string().contains("meins"), "eigene Antworten stehen nicht im Heft");
+    assert_eq!(a.ruf("GET", "/api/fehlerheft", &admin, json!(null)).await.1, json!([]), "jeder sieht nur seine");
+    assert_eq!(a.ruf("GET", "/api/heute", &kind, json!(null)).await.1["fehler_alle"], 2);
+
+    // Üben: Lösungen kommen auch hier erst nach der Antwort.
+    let (s, r) = a.ruf("POST", "/api/fehlerheft", &kind, json!(z)).await;
+    assert_eq!((s, &r["titel"], r["fragen"].as_array().unwrap().len()), (200, &json!("Fehlerheft"), 2));
+    assert!(!r.to_string().contains("GEHEIM"));
+    let stelle = r["fragen"].as_array().unwrap().iter().position(|f| f["quelle"].is_object()).unwrap();
+    let richtig = |r: &Value, i: usize| { let roh: String = a.m.db.eins("SELECT fragen FROM runden WHERE id = ?", [r["id"].as_i64()], |r| r.get(0)).unwrap().unwrap(); serde_json::from_str::<Value>(&roh).unwrap()[i]["aufgabe"]["form"]["richtig"].to_string() };
+    a.ruf("POST", &format!("/api/runden/{}/antwort", r["id"]), &kind, json!({"stelle": stelle, "antwort": richtig(&r, stelle)})).await;
+    let frage = async || heft().await.as_array().unwrap().iter().find(|e| e["schluessel"].as_str().unwrap().starts_with('f')).cloned();
+    assert_eq!(frage().await.unwrap()["gut"], 0, "am selben Tag richtig zählt noch nicht");
+    // An zwei anderen Tagen richtig: weg.
+    let tage_zurueck = |n: i64| { a.m.db.tu("UPDATE leistungen SET am = am - ?", [n * 86400]).unwrap(); };
+    for soll in [Some(1), None] {
+        tage_zurueck(1);
+        let (_, r) = a.ruf("POST", "/api/fehlerheft", &kind, json!(null)).await;
+        let i = r["fragen"].as_array().unwrap().iter().position(|f| f["quelle"].is_object()).unwrap();
+        a.ruf("POST", &format!("/api/runden/{}/antwort", r["id"]), &kind, json!({"stelle": i, "antwort": richtig(&r, i)})).await;
+        assert_eq!(frage().await.map(|f| f["gut"].as_i64().unwrap()), soll);
+    }
+    // Ohne Freigabe verschwindet auch das Heft.
+    a.ruf("PUT", &format!("/api/zettel/{z}/freigabe"), &admin, json!({"freigegeben": false})).await;
+    assert_eq!(heft().await, json!([]));
+}
+
+#[tokio::test]
+async fn termine_folgen_dem_lernpfad() {
+    let a = App::neu();
+    let (admin, kind, z, _) = a.klasse().await;
+    a.ruf("PUT", &format!("/api/zettel/{z}/freigabe"), &admin, json!({"freigegeben": true})).await;
+    let in_tagen = |n: i64| (db::heute() + chrono::Duration::days(n)).to_string();
+    let (_, id) = a.ruf("POST", "/api/pfade", &kind, json!({"titel": "Test Buch", "zettel": [z], "kapitel": [], "datum": in_tagen(5), "ziel": 2, "minuten": 20, "wuensche": []})).await;
+    let heute = async || a.ruf("GET", "/api/heute", &kind, json!(null)).await.1;
+    let h = heute().await;
+    assert_eq!((&h["termine"][0]["titel"], &h["termine"][0]["datum"], &h["termine"][0]["fach"]), (&json!("Test Buch"), &json!(in_tagen(5)), &json!("Deutsch")), "{h}");
+    assert!(h["schritte"][0]["minuten"].as_u64().unwrap() > 0 && h["schritte"][0]["tage"] == 5, "{h}");
+    assert_eq!(a.ruf("PUT", &format!("/api/pfade/{id}"), &kind, json!({"datum": in_tagen(8), "ziel": 2})).await.0, 204);
+    assert_eq!((heute().await["termine"][0]["datum"].clone(), heute().await["termine"].as_array().unwrap().len()), (json!(in_tagen(8)), 1));
+    let t = heute().await["termine"][0]["id"].clone();
+    assert_eq!(a.ruf("DELETE", &format!("/api/termine/{t}"), &kind, json!(null)).await.0, 400, "der gehört zum Lernpfad");
+    for (art, w) in [("PUT", format!("/api/termine/{t}")), ("DELETE", format!("/api/termine/{t}"))] { assert_eq!(a.ruf(art, &w, &admin, json!({"fach": "x", "titel": "", "datum": in_tagen(1)})).await.0, 404, "fremde Termine gehen niemanden etwas an"); }
+
+    // Die Arbeit war gestern: Note eintragen, danach neu planen. Die alte bleibt mit Note stehen.
+    a.m.db.tu("UPDATE termine SET datum = ?", [in_tagen(-1)]).unwrap();
+    a.m.db.tu("UPDATE pfade SET datum = ?", [in_tagen(-1)]).unwrap();
+    assert_eq!(a.ruf("PUT", &format!("/api/termine/{t}"), &kind, json!({"fach": "Mathematik", "titel": "Anders", "datum": in_tagen(3), "note": "2+", "dran": "Kapitel 1"})).await.0, 204);
+    let h = heute().await;
+    assert_eq!((h["termine"].as_array().unwrap().len(), &h["vorbei"][0]["note"], &h["vorbei"][0]["titel"]), (0, &json!("2+"), &json!("Test Buch")), "Titel und Datum kommen aus dem Lernpfad");
+    assert_eq!(a.ruf("PUT", &format!("/api/pfade/{id}"), &kind, json!({"datum": in_tagen(20), "ziel": 1})).await.0, 204);
+    let h = heute().await;
+    assert_eq!((h["termine"].as_array().unwrap().len(), h["vorbei"].as_array().unwrap().len()), (1, 1), "{h}");
+    // Mit dem Lernpfad geht nur, was noch kommt.
+    assert_eq!(a.ruf("DELETE", &format!("/api/pfade/{id}"), &kind, json!(null)).await.0, 204);
+    let h = heute().await;
+    assert_eq!((h["termine"].as_array().unwrap().len(), &h["vorbei"][0]["note"]), (0, &json!("2+")));
+
+    // Die Note bleibt auch, wenn sie noch am Tag der Arbeit eingetragen wurde. Wer kein Fach hat, darf sie trotzdem eintragen.
+    let (_, id) = a.ruf("POST", "/api/pfade", &kind, json!({"titel": "Heute", "zettel": [z], "kapitel": [], "datum": in_tagen(1), "ziel": 2, "minuten": 20, "wuensche": []})).await;
+    a.m.db.tu("UPDATE termine SET datum = ?, fach = '' WHERE pfad = ?", rusqlite::params![in_tagen(0), id.as_i64()]).unwrap();
+    let t = heute().await["termine"][0].clone();
+    assert_eq!(t["fach"], "Schule");
+    assert_eq!(a.ruf("PUT", &format!("/api/termine/{}", t["id"]), &kind, json!({"fach": "", "titel": "", "datum": in_tagen(0), "note": "1"})).await.0, 204);
+    assert_eq!(a.ruf("DELETE", &format!("/api/pfade/{id}"), &kind, json!(null)).await.0, 204);
+    assert_eq!((heute().await["termine"][0]["note"].clone(), heute().await["termine"][0]["pfad"].clone()), (json!("1"), json!(null)));
+    assert_eq!(a.ruf("DELETE", &format!("/api/termine/{}", t["id"]), &kind, json!(null)).await.0, 204);
+
+    // Eigene Termine ohne Lernpfad.
+    assert_eq!(a.ruf("POST", "/api/termine", &kind, json!({"fach": "", "titel": "", "datum": in_tagen(3)})).await.0, 400);
+    assert_eq!(a.ruf("POST", "/api/termine", &kind, json!({"fach": "Sport", "titel": "", "datum": in_tagen(900)})).await.0, 400);
+    let (_, t) = a.ruf("POST", "/api/termine", &kind, json!({"fach": "Mathematik", "titel": "", "datum": in_tagen(3)})).await;
+    assert_eq!(heute().await["termine"][0]["titel"], "Klassenarbeit");
+    assert_eq!(a.ruf("DELETE", &format!("/api/termine/{t}"), &kind, json!(null)).await.0, 204);
+    assert_eq!(heute().await["termine"], json!([]));
+}
+
+#[tokio::test]
+async fn vokabeln_und_rechnen() {
+    let a = App::neu();
+    let (admin, kind, ..) = a.klasse().await;
+    let liste = |text: &str| json!({"titel": "Unit 1", "fach": "Englisch", "text": text});
+    assert_eq!(a.ruf("POST", "/api/vokabeln", &kind, liste("nur Text")).await.0, 400);
+    assert_eq!(a.ruf("POST", "/api/vokabeln", &kind, json!({"titel": "", "fach": "Mathematik", "text": "a = b"})).await.0, 400);
+    let (_, id) = a.ruf("POST", "/api/vokabeln", &kind, liste("house = Haus\ndog = Hund")).await;
+    let w = format!("/api/vokabeln/{id}");
+    for (art, w) in [("GET", w.clone()), ("PUT", w.clone()), ("DELETE", w.clone()), ("GET", format!("{w}/runde")), ("POST", format!("{w}/antwort"))] {
+        assert_eq!(a.ruf(art, &w, &admin, if art == "PUT" { liste("a = b") } else { json!({"fremd": "house", "richtung": "deutsch", "antwort": "Haus"}) }).await.0, 404, "{art} {w}");
+    }
+    let (_, r) = a.ruf("GET", &format!("{w}/runde"), &kind, json!(null)).await;
+    assert_eq!((r.as_array().unwrap().len(), &r[0]["neu"], &r[0]["richtung"]), (2, &json!(true), &json!("deutsch")));
+    assert_eq!(a.ruf("GET", "/api/heute", &kind, json!(null)).await.1["vokabeln"], 0, "neue Listen drängen nicht");
+    for (wort, antwort) in [("house", "Haus"), ("dog", "Katze")] { assert_eq!(a.ruf("POST", &format!("{w}/antwort"), &kind, json!({"fremd": wort, "richtung": "deutsch", "antwort": antwort})).await.0, 204); }
+    assert_eq!(a.m.db.alle("SELECT wort, stand FROM vokabelstand ORDER BY wort", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).unwrap(), [("dog".into(), 0), ("house".into(), 1)]);
+    let (_, r) = a.ruf("GET", &format!("{w}/runde"), &kind, json!(null)).await;
+    assert_eq!((r.as_array().unwrap().len(), &r[0]["richtung"], &r[0]["vokabel"]["fremd"]), (1, &json!("fremd"), &json!("house")), "jetzt andersherum");
+    // Ändern behält den Stand der Wörter, die bleiben.
+    assert_eq!(a.ruf("PUT", &w, &kind, liste("house = Haus; Gebäude\ncat = Katze")).await.0, 204);
+    assert_eq!(a.m.db.zahl("SELECT count(*) FROM vokabelstand", []).unwrap(), 1);
+    assert_eq!(a.ruf("DELETE", &w, &kind, json!(null)).await.0, 204);
+    assert_eq!(a.m.db.zahl("SELECT count(*) FROM vokabelstand", []).unwrap(), 0);
+
+    assert_eq!(a.ruf("POST", "/api/rechnen", &kind, json!({"thema": "gibt-es-nicht", "stimmt": true})).await.0, 404);
+    for _ in 0..3 { a.ruf("POST", "/api/rechnen", &kind, json!({"thema": "prozent", "stimmt": true})).await; }
+    assert_eq!(a.ruf("GET", "/api/rechnen", &kind, json!(null)).await.1[0]["stufe"], "allein");
+    assert_eq!(a.ruf("GET", "/api/rechnen", &admin, json!(null)).await.1, json!([]));
+    for w in ["/api/heute", "/api/fehlerheft", "/api/meldungen", "/api/vokabeln", "/api/rechnen"] { assert_eq!(a.ruf("GET", w, "", json!(null)).await.0, 401, "{w}"); }
+}
+
+/// Beim Schreiben sucht die KI nur Stellen. Was nicht im Text steht, zählt nicht.
+#[tokio::test]
+async fn schreiben_mit_belegten_stellen() {
+    let app = Router::new().route("/v1/chat/completions", post(|Json(v): Json<Value>| async move {
+        let f = v["messages"].to_string();
+        let stelle = if f.contains("die Behauptung, also") { "Die Stadt braucht Radwege." } else if f.contains("konkretes Beispiel") { "Das steht gar nicht da." } else { "" };
+        let teil = json!({"choices": [{"message": {"content": json!({"stelle": stelle}).to_string()}, "delta": {"content": json!({"stelle": stelle}).to_string()}}]});
+        if v["stream"] == json!(true) { ([(header::CONTENT_TYPE, "text/event-stream")], format!("data: {teil}\n\ndata: [DONE]\n\n")) } else { ([(header::CONTENT_TYPE, "application/json")], teil.to_string()) }
+    }));
+    let a = App::mit(cloud(&anbieter::tests::server(app).await), None);
+    let (admin, kind, ..) = a.klasse().await;
+    let text = json!({"baustein": "eroerterung-absatz", "thema": "Radwege", "text": "Die Stadt braucht Radwege. Sie sind sicher."});
+    for falsch in [json!({"baustein": "gibt-es-nicht", "thema": "", "text": "x"}), json!({"baustein": "karte", "thema": "", "text": "  "}), json!({"baustein": "karte", "thema": "", "text": "x".repeat(3001)})] { assert_eq!(a.ruf("POST", "/api/texte", &kind, falsch).await.0, 400); }
+    let (_, id) = a.ruf("POST", "/api/texte", &kind, text.clone()).await;
+    let w = format!("/api/texte/{id}");
+    let (s, r) = a.ruf("POST", &format!("{w}/rueckmeldung"), &kind, json!(null)).await;
+    assert_eq!((s, r), (200, json!(["Die Stadt braucht Radwege.", null, null, null])));
+    // Auch der Admin kommt nicht an fremde Texte.
+    assert_eq!(a.hole(&admin, "/api/texte").await, json!([]));
+    for (art, pfad, d) in [("PUT", w.clone(), text.clone()), ("DELETE", w.clone(), json!(null)), ("POST", format!("{w}/rueckmeldung"), json!(null))] { assert_eq!(a.ruf(art, &pfad, &admin, d).await.0, 404, "{art}"); }
+    // Nur der Titel ist neu: Die Rückmeldung bleibt. Ein neuer Text braucht eine neue.
+    a.ruf("PUT", &w, &kind, json!({"baustein": "eroerterung-absatz", "thema": "Mehr Radwege", "text": text["text"]})).await;
+    assert_eq!(a.hole(&kind, "/api/texte").await[0]["stellen"][0], json!("Die Stadt braucht Radwege."));
+    a.ruf("PUT", &w, &kind, json!({"baustein": "eroerterung-absatz", "thema": "", "text": "Ganz neu."})).await;
+    assert_eq!(a.hole(&kind, "/api/texte").await[0]["stellen"], json!(null));
+    assert_eq!(a.ruf("DELETE", &w, &kind, json!(null)).await.0, 204);
 }

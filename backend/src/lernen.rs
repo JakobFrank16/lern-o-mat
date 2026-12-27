@@ -44,7 +44,7 @@ pub fn ohne_termin() -> chrono::NaiveDate { heute() + chrono::Duration::days(BEH
 pub fn setze_termin(m: &Mitte, pfad: i64, titel: &str, datum: Option<chrono::NaiveDate>, ziel: u8) -> R<()> {
     m.db.tu("UPDATE pfade SET titel = ?, datum = ?, ziel = ?, termin = ? WHERE id = ?", params![titel, datum.unwrap_or_else(ohne_termin).to_string(), ziel, datum.is_some(), pfad])?;
     m.db.tu("DELETE FROM etappen WHERE pfad = ?", [pfad])?;
-    Ok(())
+    crate::termine::gleiche_ab(m, pfad)
 }
 
 /// Löscht Lernpfad und Kartenstände einer Person zu einem Lernzettel. Lernzettel, Probearbeiten, Quizrunden und der Lernstand je Thema bleiben.
@@ -70,6 +70,8 @@ pub fn von_vorn(c: &rusqlite::Connection, nutzer: i64, zettel: i64) -> rusqlite:
     let fotos = c.prepare(&format!("SELECT id FROM abschriften WHERE bearbeitung IN ({arbeiten})"))?.query_map(wer, |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
     c.execute(&format!("DELETE FROM auftraege WHERE status != 'laeuft' AND (art = 'abschrift' AND ziel IN (SELECT id FROM abschriften WHERE bearbeitung IN ({arbeiten})) OR art = 'korrektur' AND ziel IN ({arbeiten}))"), wer)?;
     c.execute(&format!("DELETE FROM bearbeitungen WHERE id IN ({arbeiten})"), wer)?;
+    // Termine gehen mit. Eine echte Note hat die Person selbst eingetragen, die bleibt.
+    c.execute(&format!("DELETE FROM termine WHERE note = '' AND dran = '' AND pfad IN ({pfade})"), wer)?;
     c.execute(&format!("DELETE FROM pfade WHERE id IN ({pfade})"), wer)?;
     // In Pfaden über mehrere Lernzettel zählt nur dieser Teil neu, und der Plan entsteht neu. Gelerntes aus anderen Zetteln steht in `gelesen`.
     let andere = format!("SELECT p.id FROM pfade p WHERE p.nutzer = ?1 AND EXISTS (SELECT 1 FROM json_each(p.zettel) WHERE value IN {KAPITEL})");

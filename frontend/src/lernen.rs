@@ -13,9 +13,14 @@ fn heute_text(p: &PfadKurz) -> String {
 #[component]
 pub fn Uebersicht() -> impl IntoView {
     view! { <h1>{move || wort("seite-lernen")}</h1>
+        <crate::heute::Karte/>
         <div class="wege">
             <a class="weg-kachel f-blau" href="#/quiz"><span class="kachel-bild"><Symbol name="quiz"/></span><strong>"Quiz"</strong><small>"Teste, was du schon kannst"</small></a>
             <a class="weg-kachel f-orange" href="#/arbeiten"><span class="kachel-bild"><Symbol name="aufgaben"/></span><strong>"Probearbeit"</strong><small>"Üben wie in der Prüfung"</small></a>
+            <a class="weg-kachel f-gruen" href="#/vokabeln"><span class="kachel-bild"><Symbol name="sprechen"/></span><strong>"Vokabeln"</strong><small>"In beide Richtungen"</small></a>
+            <a class="weg-kachel f-violett" href="#/rechnen"><span class="kachel-bild"><Symbol name="rechnen"/></span><strong>"Rechnen"</strong><small>"Schritt für Schritt"</small></a>
+            <a class="weg-kachel f-rosa" href="#/schreiben"><span class="kachel-bild"><Symbol name="stift"/></span><strong>"Schreiben"</strong><small>"Aufsätze und Quellen"</small></a>
+            <a class="weg-kachel f-tuerkis" href="#/diagramme"><span class="kachel-bild"><Symbol name="fortschritt"/></span><strong>"Diagramme"</strong><small>"Ablesen und auswerten"</small></a>
         </div>
         {lade::<Vec<PfadKurz>>("/api/pfade").zeige(|l| { (!l.is_empty()).then(|| view! {
             <h2 class="fach">"Deine Lernpläne"</h2>
@@ -97,6 +102,7 @@ pub fn Eins(id: i64) -> impl IntoView {
             LernTeil::Proben => z.zeige(proben_block).into_any(),
             LernTeil::Ki => view! { <button class="alt ki-dazu" on:click=move |_| crate::chat::beginne(Some(id), None, fehler)>{move || wort("ki-dazu")}</button> }.into_any(),
         }).collect_view()}
+        {move || z.wert.with(|w| w.as_ref().and_then(|w| w.as_ref().ok()).map(|z| crate::training::Dazu(crate::training::DazuProps { z: z.kurz.clone() })))}
         {move || z.wert.with(|w| matches!(w, Some(Ok(z)) if z.kurz.lesen)).then(|| view! { <a class="knopf alt" href=format!("#/zettel/{id}")>"Zum Lernzettel"</a> })}
         {move || s_da().and_then(|s| s.pfad).map(|p| p.bleibt).filter(|t| *t <= 3).map(|t| view! { <p class="leise">{if t == 0 { "Lernst du heute nicht weiter, löscht die App den Lernpfad mit seinem Kartenstand.".to_string() } else { format!("Lernst du nicht weiter, löscht die App den Lernpfad mit seinem Kartenstand in {t} {}.", if t == 1 { "Tag" } else { "Tagen" }) }}</p> })}
     }

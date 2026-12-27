@@ -24,7 +24,32 @@ pub fn streng(m: &Mitte, zettel: i64) -> R<bool> { Ok(m.db.eins("SELECT fach FRO
 
 struct Moeglich { frage: RundenFrage, schluessel: String }
 
-fn schluessel(f: &RundenFrage) -> String { match (f.quelle, f.vorrat) { (Some(q), _) => format!("f{}-{}", q.zettel, q.frage), (_, Some(v)) => format!("v{v}"), _ => String::new() } }
+/// Unter diesem Namen merkt sich die App Antworten zu einer Aufgabe.
+pub fn schluessel(f: &RundenFrage) -> String { match (f.quelle, f.vorrat) { _ if !f.schluessel.is_empty() => f.schluessel.clone(), (Some(q), _) => format!("f{}-{}", q.zettel, q.frage), (_, Some(v)) => format!("v{v}"), _ => String::new() } }
+
+/// Die Aufgabe hinter `f{Kapitel}-{Frage}` oder `v{Nummer}`, wie sie jetzt ist. Leer, wenn es sie nicht mehr gibt.
+pub fn aufgabe_zu(m: &Mitte, schluessel: &str) -> R<Option<RundenFrage>> {
+    let kapitel = |id: i64| m.db.eins("SELECT ganz, thema, inhalt FROM zettel WHERE id = ?", [id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, aus_json::<Inhalt>(&r.get::<_, String>(2)?))));
+    let (id, mut frage) = if let Some((k, f)) = schluessel.strip_prefix('f').and_then(|r| r.split_once('-')).and_then(|(k, f)| Some((k.parse::<i64>().ok()?, f.parse::<u32>().ok()?))) {
+        let Some(f) = kapitel(k)?.and_then(|(.., i)| i.fragen.into_iter().find(|x| x.id == f)) else { return Ok(None) };
+        (k, RundenFrage { aufgabe: aus_frage(&f), quelle: Some(FrageRef { zettel: k, frage: f.id }), ..Default::default() })
+    } else if let Some(v) = schluessel.strip_prefix('v').and_then(|v| v.parse::<i64>().ok()) {
+        let Some((k, a)) = m.db.eins("SELECT kapitel, aufgabe FROM quizfragen WHERE id = ?", [v], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? else { return Ok(None) };
+        (k, RundenFrage { aufgabe: aus_json(&a), vorrat: Some(v), ..Default::default() })
+    } else { return Ok(None) };
+    let Some((ganz, thema, _)) = kapitel(id)? else { return Ok(None) };
+    (frage.aufgabe.kapitel, frage.aufgabe.thema, frage.zettel) = (id, thema, ganz);
+    Ok(Some(frage))
+}
+
+/// Eine Runde aus genau diesen Fragen.
+pub fn aus_fragen(m: &Mitte, n: &Nutzer, titel: &str, fragen: Vec<RundenFrage>) -> R<Json<Runde>> {
+    let zettel: Vec<i64> = fragen.iter().map(|f| f.zettel).collect::<BTreeSet<_>>().into_iter().collect();
+    let mut r = Runde { id: 0, titel: titel.into(), zettel, stufe: 1, anzahl: fragen.len() as u32, fragen, fertig: false, am: jetzt(), auswertung: None };
+    r.id = speichere(m, n, &r, &[])?;
+    lernen::benutzt(m, n.0.id, &r.zettel)?;
+    Ok(Json(fuer_person(m, n, r)?))
+}
 
 /// Alle Fragen zu den gewählten Themen: die aus dem Lernzettel und der Vorrat mit den anderen Aufgabenarten.
 fn moegliche(m: &Mitte, zettel: &[i64], nur: &[i64]) -> R<Vec<Moeglich>> {
@@ -108,7 +133,7 @@ pub fn letzte(m: &Mitte, n: &Nutzer, zahl: i64) -> R<Vec<Runde>> {
 }
 
 /// Das Quiz gehört der Person, und sie darf noch mit den Lernzetteln üben.
-fn meine(m: &Mitte, n: &Nutzer, id: i64) -> R<Runde> {
+pub fn meine(m: &Mitte, n: &Nutzer, id: i64) -> R<Runde> {
     let r = m.db.eins(&format!("{RUNDE} WHERE id = ? AND nutzer = ?"), [id, n.0.id], zeile)?.ok_or_else(Fehler::fehlt)?;
     for z in &r.zettel { if !api::zettel_kurz(m, n, *z)?.quiz { return Err(Fehler::fehlt()); } }
     Ok(r)
@@ -163,7 +188,7 @@ pub async fn fehler(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R
     let alt = meine(&m, &n, id)?;
     if !alt.fertig { return Err(Fehler::eingabe("Beantworte zuerst alle Fragen.")); }
     let mut w = wuerfel();
-    let fragen: Vec<RundenFrage> = alt.fragen.into_iter().filter(|f| f.punkte.is_none_or(|p| p < f64::from(f.aufgabe.punkte))).map(|f| { let mut a = f.aufgabe; a.mische(&mut w); RundenFrage { aufgabe: a, zettel: f.zettel, quelle: f.quelle, vorrat: f.vorrat, ..Default::default() } }).collect();
+    let fragen: Vec<RundenFrage> = alt.fragen.into_iter().filter(|f| f.punkte.is_none_or(|p| p < f64::from(f.aufgabe.punkte))).map(|f| { let mut a = f.aufgabe; a.mische(&mut w); RundenFrage { aufgabe: a, zettel: f.zettel, quelle: f.quelle, vorrat: f.vorrat, schluessel: f.schluessel, ..Default::default() } }).collect();
     if fragen.is_empty() { return Err(Fehler::eingabe("Du hattest alles richtig.")); }
     let titel = if alt.titel.starts_with("Noch einmal: ") { alt.titel } else { format!("Noch einmal: {}", alt.titel) };
     let mut r = Runde { id: 0, titel, anzahl: fragen.len() as u32, fragen, fertig: false, am: jetzt(), auswertung: None, ..alt };

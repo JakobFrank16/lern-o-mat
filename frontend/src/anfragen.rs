@@ -19,7 +19,8 @@ impl Post {
             if let Ok(n) = hole::<Neues>("/api/neues").await && ich() == vorher && self.da.with_untracked(|a| *a != n) { self.da.set(n); }
         });
     }
-    pub fn zahl(self) -> u32 { self.da.with(|n| n.ungelesen) }
+    /// Ungelesenes und gemeldete Aufgaben.
+    pub fn zahl(self) -> u32 { self.da.with(|n| n.ungelesen + n.meldungen) }
 }
 
 fn bin_admin() -> bool { expect_context::<Wer>().0.with_untracked(|w| w.as_ref().is_some_and(|i| i.admin)) }
@@ -366,7 +367,8 @@ pub fn Hinweise() -> impl IntoView {
     let post = expect_context::<Post>();
     post.neu();
     view! { <div class="zettel"><h1>"Neuigkeiten"</h1>
-        {move || { let l = post.da.with(|n| n.hinweise.clone()); if l.is_empty() { view! { <p class="leise">"Noch nichts Neues."</p> }.into_any() } else {
+        {move || post.da.with(|n| n.meldungen).ne(&0).then(|| view! { <a class="zeile anfrage neu" href="#/admin/meldungen"><span>{match post.da.with(|n| n.meldungen) { 1 => "Eine Aufgabe ist gemeldet".to_string(), n => format!("{n} Aufgaben sind gemeldet") }}<br/><span class="leise">"Prüfe, ob sie stimmen."</span></span><span class="schild">"Offen"</span></a> })}
+        {move || { let l = post.da.with(|n| n.hinweise.clone()); if l.is_empty() { (post.da.with(|n| n.meldungen) == 0).then(|| view! { <p class="leise">"Noch nichts Neues."</p> }).into_any() } else {
             l.into_iter().map(|h| view! { <a class="zeile anfrage" class:neu=h.neu href=format!("#/anfrage/{}", h.anfrage)><span>{h.text}<br/><span class="leise">{zeitpunkt(h.am)}</span></span>{h.neu.then(|| view! { <span class="schild">"Neu"</span> })}</a> }).collect_view().into_any() } }}
     </div> }
 }

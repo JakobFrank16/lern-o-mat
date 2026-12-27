@@ -90,7 +90,7 @@ fn auf_fassung_2(c: &mut Connection) -> rusqlite::Result<()> {
     c.execute_batch("PRAGMA foreign_keys=ON;")
 }
 
-const FASSUNG: i64 = 16;
+const FASSUNG: i64 = 17;
 
 /// Fassung 3: Eine Probearbeit umfasst alle Themen und Stufen, im Lernpfad auch über mehrere Zettel. Grafiken im Chat, Sterne, Rückmeldung der KI.
 /// Ältere Arbeiten bleiben für alle, die sie schon bearbeitet haben.
@@ -258,6 +258,21 @@ CREATE TABLE einstellungen (name TEXT PRIMARY KEY, wert TEXT NOT NULL);
 ALTER TABLE seiten ADD COLUMN fremd INTEGER NOT NULL DEFAULT 0;
 UPDATE seiten SET fremd = 1 WHERE id IN (SELECT v.seite FROM vorhaben_seiten v JOIN anfragen a ON a.vorhaben = v.vorhaben JOIN anfrage_material x ON x.anfrage = a.id AND x.nutzer = a.nutzer);
 PRAGMA user_version=16; COMMIT;";
+const FASSUNG_17: &str = "BEGIN;
+-- Gemeldete Aufgaben. Wer gemeldet hat, dient nur dazu, dass jede Person einmal zählt.
+CREATE TABLE meldungen (id INTEGER PRIMARY KEY AUTOINCREMENT, nutzer INTEGER NOT NULL REFERENCES nutzer ON DELETE CASCADE, zettel INTEGER NOT NULL REFERENCES lernzettel ON DELETE CASCADE, schluessel TEXT NOT NULL, aufgabe TEXT NOT NULL,
+  grund INTEGER NOT NULL, text TEXT NOT NULL, am INTEGER NOT NULL, UNIQUE (nutzer, schluessel));
+CREATE TABLE termine (id INTEGER PRIMARY KEY AUTOINCREMENT, nutzer INTEGER NOT NULL REFERENCES nutzer ON DELETE CASCADE, fach TEXT NOT NULL, titel TEXT NOT NULL, datum TEXT NOT NULL, pfad INTEGER UNIQUE REFERENCES pfade ON DELETE SET NULL,
+  note TEXT NOT NULL DEFAULT '', dran TEXT NOT NULL DEFAULT '', probe TEXT, am INTEGER NOT NULL);
+CREATE INDEX termine_nutzer ON termine (nutzer, datum);
+INSERT INTO termine (nutzer, fach, titel, datum, pfad, am) SELECT nutzer, coalesce((SELECT k.fach FROM json_each(pfade.zettel) j JOIN zettel k ON k.id = j.value ORDER BY j.key LIMIT 1), ''), titel, datum, id, unixepoch() FROM pfade WHERE termin;
+CREATE TABLE vokabellisten (id INTEGER PRIMARY KEY AUTOINCREMENT, nutzer INTEGER NOT NULL REFERENCES nutzer ON DELETE CASCADE, titel TEXT NOT NULL, fach TEXT NOT NULL, vokabeln TEXT NOT NULL, am INTEGER NOT NULL);
+CREATE INDEX vokabellisten_nutzer ON vokabellisten (nutzer);
+CREATE TABLE vokabelstand (nutzer INTEGER NOT NULL REFERENCES nutzer ON DELETE CASCADE, fach TEXT NOT NULL, wort TEXT NOT NULL, richtung TEXT NOT NULL, stand INTEGER NOT NULL, zuletzt TEXT NOT NULL, PRIMARY KEY (nutzer, fach, wort, richtung));
+CREATE TABLE texte (id INTEGER PRIMARY KEY AUTOINCREMENT, nutzer INTEGER NOT NULL REFERENCES nutzer ON DELETE CASCADE, baustein TEXT NOT NULL, thema TEXT NOT NULL, text TEXT NOT NULL, stellen TEXT, am INTEGER NOT NULL);
+CREATE INDEX texte_nutzer ON texte (nutzer);
+CREATE TABLE rechenstand (nutzer INTEGER NOT NULL REFERENCES nutzer ON DELETE CASCADE, thema TEXT NOT NULL, stand TEXT NOT NULL, am INTEGER NOT NULL, PRIMARY KEY (nutzer, thema));
+PRAGMA user_version=17; COMMIT;";
 const FASSUNG_15: &str = "BEGIN;
 CREATE TABLE durchgaenge (pfad INTEGER NOT NULL REFERENCES pfade ON DELETE CASCADE, einheit INTEGER NOT NULL, art TEXT NOT NULL, tag TEXT NOT NULL, marke TEXT NOT NULL, stand TEXT NOT NULL, PRIMARY KEY (pfad, einheit, art));
 PRAGMA user_version=15; COMMIT;";
@@ -298,6 +313,7 @@ impl Db {
         if version < 14 { c.execute_batch(FASSUNG_14)?; }
         if version < 15 { c.execute_batch(FASSUNG_15)?; }
         if version < 16 { c.execute_batch(FASSUNG_16)?; }
+        if version < 17 { c.execute_batch(FASSUNG_17)?; }
         // Beim letzten Beenden unterbrochene Aufträge laufen neu.
         c.execute("UPDATE auftraege SET status='wartet' WHERE status='laeuft'", [])?;
         Ok(Self(Mutex::new(c)))

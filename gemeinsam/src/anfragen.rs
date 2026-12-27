@@ -117,7 +117,8 @@ pub struct AusAnfrage { pub angaben: NeuesVorhaben, pub material: bool }
 pub struct Hinweis { pub id: i64, pub anfrage: i64, pub text: String, pub am: i64, pub neu: bool }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Neues { pub ungelesen: u32, pub hinweise: Vec<Hinweis> }
+pub struct Neues { pub ungelesen: u32, pub hinweise: Vec<Hinweis>, /// Gemeldete Aufgaben, nur für den Admin.
+    #[serde(default)] pub meldungen: u32 }
 
 /// Text einer Benachrichtigung. `name`: wer angefragt hat, wenn sie an den Admin geht.
 pub fn hinweis_text(art: EreignisArt, stand: Option<AnfrageStand>, titel: &str, name: Option<&str>) -> String {

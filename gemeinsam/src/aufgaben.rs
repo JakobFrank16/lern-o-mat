@@ -85,7 +85,7 @@ fn deutsche_zahl(s: &str) -> String {
 }
 
 /// Zahl am Anfang eines Textes, auch „1.200“, „12,5 m/s“, „3/4“ und „v = 12,5“.
-fn zahl_aus(s: &str) -> Vec<f64> {
+pub(crate) fn zahl_aus(s: &str) -> Vec<f64> {
     let s = s.rsplit(['=', '≈']).next().unwrap_or(s).trim().replace(['−', '–'], "-");
     let ende = s.char_indices().find(|(i, c)| !(c.is_ascii_digit() || matches!(c, ',' | '.' | '/' | '\'') || (*i == 0 && matches!(c, '-' | '+')))).map_or(s.len(), |x| x.0);
     let z = s[..ende].trim_end_matches(['.', ',', '/']).replace('\'', "");
@@ -100,7 +100,7 @@ fn zahl_aus(s: &str) -> Vec<f64> {
 }
 
 /// Gleiche Zahl bis auf übliches Runden: ein Prozent, bei Kommazahlen auch die letzte Stelle.
-fn gleiche_zahl(antwort: &str, loesung: &str) -> Option<bool> {
+pub(crate) fn gleiche_zahl(antwort: &str, loesung: &str) -> Option<bool> {
     let soll = *zahl_aus(loesung).last()?;
     let stellen = loesung.split_once(',').map_or(0, |(_, r)| r.chars().take_while(char::is_ascii_digit).count());
     let spiel = (soll.abs() * 0.01).max(if stellen > 0 { 0.51 * 10f64.powi(-(stellen as i32)) } else { 1e-9 });
@@ -108,7 +108,7 @@ fn gleiche_zahl(antwort: &str, loesung: &str) -> Option<bool> {
 }
 
 /// Unterscheiden sich zwei Wörter höchstens durch einen Tippfehler?
-fn fast_gleich(a: &str, b: &str) -> bool {
+pub(crate) fn fast_gleich(a: &str, b: &str) -> bool {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     if a.len().abs_diff(b.len()) > 1 { return false; }
     let vorn = a.iter().zip(&b).take_while(|(x, y)| x == y).count();

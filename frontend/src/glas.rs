@@ -11,6 +11,11 @@ extern "C" {
     fn lies_vor() -> bool;
     #[wasm_bindgen(js_name = lomStill)]
     pub fn still();
+    /// Ob das Gerät diese Sprache selbst sprechen kann, zum Beispiel „en“. Siehe start.js.
+    #[wasm_bindgen(js_name = lomStimme)]
+    fn hat_stimme(sprache: &str) -> bool;
+    #[wasm_bindgen(js_name = lomSag)]
+    pub fn sag(text: &str, sprache: &str);
     #[wasm_bindgen(js_name = lomSpricht)]
     fn spricht() -> bool;
     /// Ein kurzes Ticken unter dem Finger, wenn das Gerät es kann. Siehe haptik.js.
@@ -18,6 +23,8 @@ extern "C" {
     fn tick_js();
 }
 
+/// Ob das Gerät eine eigene Stimme für diese Sprache hat.
+pub fn kann_sprechen(sprache: &str) -> bool { !sprache.is_empty() && js_sys::Reflect::has(&window(), &"lomStimme".into()).unwrap_or(false) && hat_stimme(sprache) }
 /// Fehlt das Skript, geht alles andere weiter.
 pub fn tick() { if js_sys::Reflect::has(&window(), &"lomTick".into()).unwrap_or(false) { tick_js() } }
 
@@ -76,6 +83,8 @@ pub fn Symbol(name: &'static str) -> impl IntoView {
         "note" => "M9 17.5V6l10-2v11.5M9 17.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM19 15.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z",
         "palette" => "M12 3.5a8.5 8.5 0 1 0 0 17c1.5 0 2-1 1.7-2.2-.4-1.5.3-2.6 1.9-2.6h2c1.8 0 2.9-1.2 2.9-3.2 0-5-3.8-9-8.5-9zM8 10h.01M12 7.5h.01M16 10h.01M7.5 14h.01",
         "ball" => "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 8l3.8 2.8-1.5 4.4H9.7l-1.5-4.4zM12 8V3.2M15.8 10.8l4.6-1.5M14.3 15.2l2.8 3.9M9.7 15.2l-2.8 3.9M8.2 10.8L3.6 9.3",
+        "sprechen" => "M4 5h11v8.5H9.5L6 16.5v-3H4zM18 9h2v8.5h-2v2.5l-3-2.5h-4",
+        "rechnen" => "M6 3.5h12v17H6zM9 7h6M9 11h.01M12 11h.01M15 11h.01M9 14h.01M12 14h.01M15 14h.01M9 17h3M15 17h.01",
         "suche" => "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5L20 20",
         _ => "M4 7h9M17 7h3M4 17h3M11 17h9M15 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM9 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
     };
@@ -182,7 +191,7 @@ pub fn Einstellungen() -> impl IntoView {
 fn tab_info(t: Tab) -> (&'static str, &'static [&'static str]) {
     match t {
         Tab::Zettel => ("lernen", &["zettel", "lesen", "neu", "vorhaben", "aufschriebe", "bearbeiten", "probe-bearbeiten"]),
-        Tab::Lernen => ("karten", &["lernen", "karten", "pfad", "neuer-pfad", "quiz", "quizrunde", "arbeiten", "neue-arbeit"]),
+        Tab::Lernen => ("karten", &["lernen", "karten", "pfad", "neuer-pfad", "quiz", "quizrunde", "arbeiten", "neue-arbeit", "heute", "fehler", "vokabeln", "rechnen", "schreiben", "diagramme"]),
         Tab::Chat => ("chat", &["chat"]),
         Tab::Fortschritt => ("fortschritt", &["fortschritt", "probe"]),
         Tab::Profil => ("profil", &["profil", "konto", "admin", "anfragen", "anfrage", "neues"]),

@@ -21,6 +21,12 @@ fn lade(m: &Mitte, pfad: i64, o: StationsOrt) -> R<Option<(Durchgang, String, St
     Ok(m.db.eins("SELECT stand, marke, tag FROM durchgaenge WHERE pfad = ? AND einheit = ? AND art = ?", params![pfad, platz(o), o.art.kuerzel()], |r| Ok((aus_json(&r.get::<_, String>(0)?), r.get(1)?, r.get(2)?)))?)
 }
 
+/// Eine Übung aus einem offenen Durchgang der Person.
+pub fn uebung(m: &Mitte, n: &Nutzer, pfad: i64, o: StationsOrt, stelle: usize) -> R<Uebung> {
+    pfad_roh(m, n, pfad)?;
+    lade(m, pfad, o)?.ok_or_else(weg)?.0.stuecke.into_iter().nth(stelle).and_then(|s| s.uebung).ok_or_else(Fehler::fehlt)
+}
+
 /// Alles, woraus die Durchgänge eines Pfads entstehen.
 pub fn stoff<'a>(m: &Mitte, material: &'a Material) -> R<Vec<Kapitelstoff<'a>>> {
     material.kapitel.iter().map(|(z, k)| {

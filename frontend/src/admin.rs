@@ -5,7 +5,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
 
-const BEREICHE: [(&str, &str); 7] = [("anfragen", "Anfragen"), ("wuensche", "Lernzettel-Anfragen"), ("gruppen", "Personengruppen"), ("freigaben", "Freigaben"), ("links", "Links"), ("ki", "KI"), ("vorschau", "Nutzeransicht testen")];
+const BEREICHE: [(&str, &str); 8] = [("anfragen", "Anfragen"), ("wuensche", "Lernzettel-Anfragen"), ("meldungen", "Meldungen"), ("gruppen", "Personengruppen"), ("freigaben", "Freigaben"), ("links", "Links"), ("ki", "KI"), ("vorschau", "Nutzeransicht testen")];
 
 /// Schickt eine Änderung und lädt danach neu.
 fn tu<D: Serialize + 'static>(art: &'static str, pfad: String, daten: D, fehler: RwSignal<String>, danach: impl Fn() + 'static) {
@@ -15,11 +15,12 @@ fn tu<D: Serialize + 'static>(art: &'static str, pfad: String, daten: D, fehler:
 
 #[component]
 pub fn Seite(bereich: String) -> impl IntoView {
+    let post = expect_context::<crate::anfragen::Post>();
     let hier = BEREICHE.iter().map(|b| b.0).find(|b| *b == bereich).unwrap_or("anfragen");
     view! {
         <h1>"Verwaltung"</h1>
-        <nav class="chips bereiche" aria-label="Bereiche der Verwaltung">{BEREICHE.map(|(b, t)| view! { <a class="knopf klein" class:alt=b != hier href=format!("#/admin/{b}") aria-current=(b == hier).then_some("page")>{t}</a> }).collect_view()}</nav>
-        {match hier { "wuensche" => view! { <crate::anfragen::Alle/> }.into_any(), "gruppen" => view! { <Gruppen/> }.into_any(), "freigaben" => view! { <Freigaben/> }.into_any(), "links" => view! { <Links/> }.into_any(), "ki" => view! { <KiSeite/> }.into_any(), "vorschau" => view! { <crate::vorschau::Auswahl/> }.into_any(), _ => view! { <Personen/> }.into_any() }}
+        <nav class="chips bereiche" aria-label="Bereiche der Verwaltung">{BEREICHE.map(|(b, t)| view! { <a class="knopf klein" class:alt=b != hier href=format!("#/admin/{b}") aria-current=(b == hier).then_some("page")>{t}{(b == "meldungen").then(|| view! { {move || crate::anfragen::zahl(post.da.with(|n| n.meldungen))} })}</a> }).collect_view()}</nav>
+        {match hier { "wuensche" => view! { <crate::anfragen::Alle/> }.into_any(), "meldungen" => view! { <crate::melden::Meldungen/> }.into_any(), "gruppen" => view! { <Gruppen/> }.into_any(), "freigaben" => view! { <Freigaben/> }.into_any(), "links" => view! { <Links/> }.into_any(), "ki" => view! { <KiSeite/> }.into_any(), "vorschau" => view! { <crate::vorschau::Auswahl/> }.into_any(), _ => view! { <Personen/> }.into_any() }}
     }
 }
 

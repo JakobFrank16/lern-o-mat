@@ -118,7 +118,7 @@ fn MitDerHand(id: i64, g: Geladen<Bearbeitung>, gelesen: RwSignal<Option<Vec<Str
 
 /// Fenster über der Arbeit.
 #[component]
-fn Fenster(auf: RwSignal<bool>, #[prop(into)] titel: String, children: ChildrenFn) -> impl IntoView {
+pub fn Fenster(auf: RwSignal<bool>, #[prop(into)] titel: String, children: ChildrenFn) -> impl IntoView {
     let (blatt, name) = (NodeRef::<leptos::html::Dialog>::new(), titel.clone());
     Effect::new(move |_| { let (Some(b), da) = (blatt.get(), auf.get()) else { return }; if da && !b.open() { let _ = b.show_modal(); } else if !da && b.open() { b.close(); } });
     view! { <dialog class="blatt glas pruefungs-fenster" node_ref=blatt aria-label=name on:close=move |_| auf.set(false) on:click=move |ev| if ev.target() == blatt.get_untracked().map(wasm_bindgen::JsCast::unchecked_into) { auf.set(false) }>
@@ -309,6 +309,7 @@ fn Bewertet(b: Bearbeitung, g: Geladen<Bearbeitung>) -> impl IntoView {
                         {(!f.tipp.is_empty()).then(|| view! { <p class="leise">{format!("Tipp: {}", f.tipp)}</p> })}
                         {frei.then(|| view! { <Erwartung a=a.clone() erfuellt=f.erfuellt.clone()/> })}
                         {(!a.loesung.is_empty()).then(|| view! { <div class="box loesung"><strong>{if frei { "Musterlösung" } else { "Darum" }}</strong><p class="abschrift">{a.loesung.clone()}</p></div> })}
+                        <crate::melden::Melden ort=MeldeOrt::Probe { bearbeitung: id, stelle: i }/>
                         <label class="punkte-feld"><span>"Deine Punkte"</span><input type="number" inputmode="decimal" min="0" max=max step="0.5" aria-label=format!("Punkte für Aufgabe {name}") prop:value=punkte.with_untracked(|p| p.get(i).copied().flatten().map(|p| p.to_string()).unwrap_or_default())
                             on:input=move |ev| { geaendert.set(true); punkte.update(|p| if let Some(p) = p.get_mut(i) { *p = event_target_value(&ev).replace(',', ".").parse().ok() }) }/><span class="leise">{format!("von {max}")}</span></label>
                     </div> }

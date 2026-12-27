@@ -81,8 +81,34 @@ impl Durchgang {
 }
 
 impl Uebung {
-    pub fn pruefe(&self, antwort: &str) -> Geprueft { self.aufgabe.pruefe(antwort, self.streng).unwrap_or_default() }
+    /// Selbst Geschriebenes vergleicht die Person mit der Lösung. Die Antwort ist dann je Gedanke „steht da“ oder nicht; ihr Text bleibt auf dem Gerät.
+    pub fn pruefe(&self, antwort: &str) -> Geprueft {
+        if self.aufgabe.form != Form::Frei { return self.aufgabe.pruefe(antwort, self.streng).unwrap_or_default(); }
+        let teile: Vec<bool> = serde_json::from_str(antwort).ok().filter(|l: &Vec<bool>| l.len() == self.gedanken().len()).unwrap_or_default();
+        Geprueft { anteil: teile.iter().filter(|x| **x).count() as f64 / teile.len().max(1) as f64, teile }
+    }
+    /// Was in eine selbst geschriebene Antwort gehört.
+    pub fn gedanken(&self) -> Vec<String> { if self.aufgabe.erwartung.is_empty() { vec![self.aufgabe.loesung.clone()] } else { self.aufgabe.erwartung.clone() } }
 }
+
+/// So viele freie Aufgaben aus dem Vorrat kommen in einem Durchgang zu den Übungen dazu.
+pub const FREIE: usize = 2;
+/// So viele Fragen kommen höchstens zusätzlich „aus dem Kopf“. Sie ersetzen keine andere Aufgabe.
+pub const AUS_DEM_KOPF: usize = 3;
+
+/// Macht aus einer Frage zum Ankreuzen eine zum Selbstantworten: erst aus dem Kopf, dann vergleichen. Das prägt sich besser ein als Wiedererkennen.
+/// None: Ohne die Antworten zur Auswahl ergibt die Frage keinen Sinn.
+pub fn aus_dem_kopf(a: &Aufgabe) -> Option<Aufgabe> {
+    let Form::Auswahl { optionen, richtig, mehrere: false } = &a.form else { return None };
+    let (frage, antwort) = (a.text.to_lowercase(), optionen.get(*richtig.first()?)?);
+    const BRAUCHT_AUSWAHL: [&str; 22] = ["folgend", "aussage", "welche antwort", "welches beispiel", "welcher satz", "welchen satz", "stimmt", "trifft", "richtig", "falsch", "korrekt", "korrekte", "gehört nicht", "gehören nicht", "passt", "was davon", "welche davon", "welches davon", "welcher davon", "am besten", "ausgenommen", "hiervon"];
+    let nein = a.art() == AufgabenArt::Wahr || !frage.trim_end().ends_with('?') || BRAUCHT_AUSWAHL.iter().any(|w| frage.contains(w)) || frage.split(|c: char| !c.is_alphabetic()).any(|w| matches!(w, "nicht" | "kein" | "keine" | "keinen"));
+    if nein || antwort.chars().count() > 160 || normal(antwort).is_empty() { return None; }
+    Some(Aufgabe { form: Form::Frei, loesung: antwort.clone(), erwartung: vec![], ..a.clone() })
+}
+
+/// Dieselbe Frage noch einmal, aber ohne Auswahl.
+fn ohne_auswahl(u: &Uebung) -> Option<Uebung> { u.frage?; Some(Uebung { aufgabe: aus_dem_kopf(&u.aufgabe)?, ..u.clone() }) }
 
 // ── Zusammenstellen ───────────────────────────────────────────────────────
 
@@ -101,8 +127,9 @@ pub fn baue(schritte: &[Schritt], alte: &[FrageRef], stoff: &[Kapitelstoff], stu
         aufgabe.brauchbar().then(|| Uebung { aufgabe, schluessel: format!("f{}-{}", f.zettel, f.frage), frage: Some(*f), alt, streng: k.streng })
     };
     let mut je: Vec<Vec<Uebung>> = vec![];
+    let mut frei: Vec<Option<Uebung>> = vec![];
     for (i, s) in schritte.iter().enumerate() {
-        let Some(k) = von(s.schritt.zettel) else { je.push(vec![]); continue };
+        let Some(k) = von(s.schritt.zettel) else { je.push(vec![]); frei.push(None); continue };
         let letzter = !schritte[i + 1..].iter().any(|x| x.schritt.zettel == k.id);
         let hier: Vec<u32> = schritte.iter().filter(|x| x.schritt.zettel == k.id).map(|x| x.schritt.schritt).collect();
         let mut fragen: Vec<Uebung> = s.fragen.iter().filter_map(|f| frage(f, false, w)).collect();
@@ -113,20 +140,55 @@ pub fn baue(schritte: &[Schritt], alte: &[FrageRef], stoff: &[Kapitelstoff], stu
         for f in fragen.drain(..) { gemischt.push(f); gemischt.extend(dazu.next()); }
         gemischt.extend(dazu);
         je.push(gemischt);
+        frei.push(freie(k, s.schritt.schritt, &hier, letzter, stufe, w));
     }
     // Reihum aus jedem Schritt, damit keiner leer ausgeht.
     let stellen: Vec<Vec<(usize, usize)>> = je.iter().enumerate().map(|(s, l)| (0..l.len()).map(|i| (s, i)).collect()).collect();
     let dabei: BTreeSet<(usize, usize)> = lernpfad::reihum(&stellen.iter().map(|l| &l[..]).collect::<Vec<_>>(), lernpfad::UEBUNGEN).into_iter().collect();
     let neu = |schritt, uebung| Stueck { schritt, uebung, erst: None, geschafft: false };
     let mut aus = vec![];
-    for (s, (schritt, l)) in schritte.iter().zip(je).enumerate() {
+    let mut freie_da = 0;
+    let mut kopf: Vec<(usize, Stueck)> = vec![];
+    for (s, ((schritt, l), frei)) in schritte.iter().zip(je).zip(frei).enumerate() {
         aus.push(neu(Some(schritt.schritt), None));
-        aus.extend(l.into_iter().enumerate().filter(|(i, _)| dabei.contains(&(s, *i))).map(|(_, u)| neu(Some(schritt.schritt), Some(u))));
+        let (mut hier, mut uebrig) = (vec![], vec![]);
+        for (i, u) in l.into_iter().enumerate() { if dabei.contains(&(s, i)) { hier.push(u) } else { uebrig.push(u) } }
+        // Am liebsten eine Frage, die sonst nicht drankäme, sonst eine schon geübte noch einmal ohne Auswahl.
+        if let Some(u) = uebrig.iter().chain(&hier).find_map(ohne_auswahl) { kopf.push((s, neu(Some(schritt.schritt), Some(u)))); }
+        if freie_da < FREIE && let Some(u) = frei { hier.push(u); freie_da += 1; }
+        aus.extend(hier.into_iter().map(|u| neu(Some(schritt.schritt), Some(u))));
     }
     let mut zurueck: Vec<Uebung> = alte.iter().filter_map(|f| frage(f, !schritte.is_empty(), w)).collect();
-    if schritte.is_empty() { w.mische(&mut zurueck); }
+    // Beim Wiederholen kommt auf je drei Fragen eine zusätzlich aus dem Kopf, die frühesten zuerst, damit etwas dazwischenliegt.
+    if schritte.is_empty() {
+        w.mische(&mut zurueck);
+        let noch_einmal: Vec<Uebung> = zurueck.iter().filter_map(ohne_auswahl).take((zurueck.len() / 3).min(AUS_DEM_KOPF)).collect();
+        zurueck.extend(noch_einmal);
+    }
     aus.extend(zurueck.into_iter().map(|u| neu(None, Some(u))));
+    // Ganz am Schluss, auch nach den alten Fragen: Mit etwas Abstand zeigt sich, was hängen geblieben ist.
+    // Was eben erst dran war, wäre nur abgeschrieben.
+    kopf.retain(|(_, k)| !aus.iter().rev().take(2).any(|s: &Stueck| s.uebung.as_ref().map(|u| &u.schluessel) == k.uebung.as_ref().map(|u| &u.schluessel)));
+    w.mische(&mut kopf);
+    kopf.truncate(AUS_DEM_KOPF);
+    kopf.sort_by_key(|k| k.0);
+    aus.extend(kopf.into_iter().map(|k| k.1));
     aus
+}
+
+/// Gehört eine Aufgabe aus dem Vorrat zu diesem Schritt? Passt sie zu keinem genau, dann erst, wenn das ganze Kapitel erklärt ist.
+fn gehoert_zu(i: &Inhalt, a: &Aufgabe, schritt: u32, hier: &[u32], letzter: bool) -> bool {
+    match i.schritt_zu(&a.als_text()) { Some(s) => s == schritt, None => letzter && hier.len() >= i.erklaerschritte.len() }
+}
+
+/// Eine freie Aufgabe aus dem Vorrat, bei der die Person selbst schreibt und dann vergleicht.
+fn freie(k: &Kapitelstoff, schritt: u32, hier: &[u32], letzter: bool, stufe: u8, w: &mut Wuerfel) -> Option<Uebung> {
+    let da: Vec<&(i64, Aufgabe)> = k.vorrat.iter().filter(|(_, a)| a.form == Form::Frei && a.stufe <= stufe && !a.teil && a.brauchbar() && !(a.erwartung.is_empty() && a.loesung.trim().is_empty()) && gehoert_zu(k.inhalt, a, schritt, hier, letzter)).collect();
+    let (id, a) = da.get(w.bis(da.len()))?;
+    let mut aufgabe = a.clone();
+    aufgabe.kapitel = k.id;
+    if aufgabe.punkte == 0 { aufgabe.punkte = aufgabe.uebliche_punkte(); }
+    Some(Uebung { aufgabe, schluessel: format!("v{id}"), frage: None, alt: false, streng: k.streng })
 }
 
 /// Alles außer den Fragen zu einem Schritt: Paare finden, Aufgaben aus dem Vorrat, Lücken.
@@ -140,11 +202,7 @@ fn andere_aufgaben(k: &Kapitelstoff, schritt: u32, hier: &[u32], letzter: bool, 
         if aufgabe.brauchbar() { aus.push(Uebung { aufgabe, schluessel, frage: None, alt: false, streng: k.streng }); }
     };
     if letzter && let Some(a) = paare(i, hier, w) { dazu(a, format!("p{}", k.id), w); }
-    let mut vorrat: Vec<&(i64, Aufgabe)> = k.vorrat.iter().filter(|(_, a)| !matches!(a.art(), AufgabenArt::Frei | AufgabenArt::Auswahl) && a.stufe <= stufe && !a.teil).filter(|(_, a)| match i.schritt_zu(&a.als_text()) {
-        Some(s) => s == schritt,
-        // Passt sie zu keinem Schritt genau, dann erst, wenn das ganze Kapitel erklärt ist.
-        None => letzter && hier.len() >= i.erklaerschritte.len(),
-    }).collect();
+    let mut vorrat: Vec<&(i64, Aufgabe)> = k.vorrat.iter().filter(|(_, a)| !matches!(a.art(), AufgabenArt::Frei | AufgabenArt::Auswahl) && a.stufe <= stufe && !a.teil).filter(|(_, a)| gehoert_zu(i, a, schritt, hier, letzter)).collect();
     w.mische(&mut vorrat);
     for (id, a) in vorrat { dazu(a.clone(), format!("v{id}"), w); }
     if let Some(text) = i.erklaerschritte.get(schritt as usize) && let Some(a) = luecke(text, &i.begriffe, w) { dazu(a, format!("l{}-{schritt}", k.id), w); }
@@ -291,7 +349,7 @@ mod tests {
             Form::Auswahl { richtig, .. } | Form::Zuordnen { richtig, .. } | Form::Ordnen { richtig, .. } => serde_json::to_string(richtig).unwrap(),
             Form::Luecken { loesungen, .. } => serde_json::to_string(&loesungen.iter().map(|l| &l[0]).collect::<Vec<_>>()).unwrap(),
             Form::Rechnen { ergebnis, .. } => ergebnis.clone(),
-            Form::Frei => String::new(),
+            Form::Frei => serde_json::to_string(&vec![true; a.erwartung.len().max(1)]).unwrap(),
         }
     }
 
@@ -304,8 +362,9 @@ mod tests {
             assert!(d.stuecke[0].uebung.is_none() && d.stuecke[1].uebung.is_some(), "nach jedem Konzept gleich eine Aufgabe");
             let zweiter = d.stuecke.iter().rposition(|s| s.uebung.is_none()).unwrap();
             assert!(d.stuecke[..zweiter].iter().all(|s| s.schritt.unwrap().schritt == 0) && d.stuecke[zweiter + 1].uebung.is_some());
-            assert_eq!(d.aufgaben(), lernpfad::UEBUNGEN as u32 + 1, "dazu eine alte Frage");
-            assert!(d.stuecke.last().unwrap().uebung.as_ref().unwrap().alt);
+            assert_eq!(d.aufgaben(), lernpfad::UEBUNGEN as u32 + 2 + 1, "dazu je Konzept eine aus dem Kopf und eine alte Frage");
+            let l: Vec<bool> = d.stuecke[d.stuecke.len() - 3..].iter().map(|s| s.uebung.as_ref().unwrap().alt).collect();
+            assert_eq!(l, [true, false, false], "nach der alten Frage noch zwei aus dem Kopf");
             let arten: BTreeSet<_> = d.stuecke.iter().filter_map(|s| s.uebung.as_ref()).map(|u| u.aufgabe.art()).collect();
             assert!(arten.contains(&AufgabenArt::Zuordnen) && arten.contains(&AufgabenArt::Luecken) && arten.contains(&AufgabenArt::Auswahl), "{arten:?}");
             for u in d.stuecke.iter().filter_map(|s| s.uebung.as_ref()) { assert!(u.aufgabe.brauchbar() && u.pruefe(&loesung(&u.aufgabe)).stimmt(), "{u:?}"); }
@@ -320,26 +379,67 @@ mod tests {
         let p = plan(&i, 2);
         let nur = |s: &[Schritt]| baue(s, &[], &[Kapitelstoff { id: 7, inhalt: &i, streng: false, vorrat: v.clone() }], 3, &mut Wuerfel(3)).iter().filter_map(|s| s.uebung.as_ref()).filter(|u| u.schluessel.starts_with('v')).map(|u| u.schluessel.clone()).collect::<Vec<_>>();
         assert!(nur(&p[..1]).is_empty(), "gehört zum zweiten Schritt");
-        assert_eq!(nur(&p), ["v1"], "freie Aufgaben brauchen die KI und bleiben weg");
+        assert_eq!(nur(&p), ["v1", "v2"], "freie Aufgaben kommen zuletzt");
+    }
+
+    #[test]
+    fn selbst_antworten_kommt_dazu() {
+        let f = |text: &str, antwort: &str| aus_frage(&Frage { frage: text.into(), antwort: antwort.into(), falsch: vec!["B".into(), "C".into(), "D".into()], ..Default::default() });
+        let a = aus_dem_kopf(&f("Wo findet die Fotosynthese statt?", "In den Chloroplasten")).unwrap();
+        assert_eq!((a.art(), a.loesung.as_str()), (AufgabenArt::Frei, "In den Chloroplasten"));
+        for t in ["Welche Aussage ist wahr?", "Was gehört nicht dazu?", "Welches der folgenden Tiere fliegt?", "Ergänze den Satz."] { assert!(aus_dem_kopf(&f(t, "A")).is_none(), "{t}"); }
+        assert!(aus_dem_kopf(&f("Warum?", &"lang ".repeat(40))).is_none());
+
+        let i = inhalt();
+        let alte: Vec<FrageRef> = (0..6).map(|frage| FrageRef { zettel: 7, frage }).collect();
+        let uebungen = |s: &[Stueck]| s.iter().filter_map(|s| s.uebung.clone()).collect::<Vec<_>>();
+        let vorrat = vec![(5, Aufgabe { text: "Ordne: Wie entsteht aus Wasser Glucose und Stärke?".into(), punkte: 1, stufe: 1, form: Form::Ordnen { schritte: vec!["Wasser".into(), "Glucose".into(), "Stärke speichern".into()], richtig: vec![0, 1, 2] }, ..Default::default() })];
+        for w in 0..30 {
+            let d = bau(&i, vorrat.clone(), &alte, w);
+            let (kopf, andere): (Vec<Uebung>, Vec<Uebung>) = uebungen(&d.stuecke).into_iter().partition(|u| u.aufgabe.form == Form::Frei);
+            // Alles Bisherige ist noch da, in voller Zahl und in jeder Art.
+            assert_eq!((kopf.len(), andere.iter().filter(|u| !u.alt).count(), andere.iter().filter(|u| u.alt).count()), (2, lernpfad::UEBUNGEN, 6));
+            let arten: BTreeSet<_> = andere.iter().map(|u| u.aufgabe.art()).collect();
+            assert!([AufgabenArt::Auswahl, AufgabenArt::Zuordnen, AufgabenArt::Luecken, AufgabenArt::Ordnen].iter().all(|a| arten.contains(a)), "{arten:?}");
+            // Erst nach dem Erklären und Üben aller Konzepte, und jede Frage höchstens einmal.
+            let erste = d.stuecke.iter().position(|s| s.uebung.as_ref().is_some_and(|u| u.aufgabe.form == Form::Frei)).unwrap();
+            assert_eq!(erste, d.stuecke.len() - 2);
+            assert!(d.stuecke[erste..].iter().all(|s| s.schritt.is_some()), "gehört weiter zu seinem Konzept");
+            assert_eq!(kopf.iter().map(|u| &u.schluessel).collect::<BTreeSet<_>>().len(), kopf.len());
+        }
+        // Beim Wiederholen genauso: alle Fragen wie immer, dazu zwei auf sechs.
+        let stoff = [Kapitelstoff { id: 7, inhalt: &i, streng: false, vorrat: vec![] }];
+        for (n, dazu) in [(1, 0), (2, 0), (3, 1), (6, 2), (12, 3)] {
+            let fragen: Vec<FrageRef> = (0..n).map(|frage| FrageRef { zettel: 7, frage }).collect();
+            let l = uebungen(&baue(&[], &fragen, &stoff, 3, &mut Wuerfel(4)));
+            let auswahl: BTreeSet<_> = l.iter().filter(|u| u.aufgabe.art() == AufgabenArt::Auswahl).map(|u| u.frage.unwrap().frage).collect();
+            assert_eq!((auswahl.len(), l.len()), (n as usize, (n + dazu) as usize));
+        }
+
+        // Drei Gedanken, zwei stehen da: noch nicht ganz.
+        let u = Uebung { aufgabe: Aufgabe { text: "Erkläre.".into(), erwartung: vec!["a".into(), "b".into(), "c".into()], ..Default::default() }, schluessel: "v1".into(), frage: None, alt: false, streng: false };
+        assert!((u.pruefe("[true,true,false]").anteil - 2.0 / 3.0).abs() < 1e-9 && u.pruefe("[true,true,true]").stimmt());
+        for falsch in ["[true]", "", "[]", "Text", "[true,true,true,true]"] { assert_eq!(u.pruefe(falsch), Geprueft::default(), "{falsch}"); }
     }
 
     #[test]
     fn fehlerrunde_und_belohnung() {
         let i = Inhalt { begriffe: vec![], fragen: inhalt().fragen[..4].to_vec(), ..inhalt() };
         let mut d = bau(&i, vec![], &[], 1);
-        assert_eq!((d.aufgaben(), d.stuecke.len(), d.sterne()), (4, 6, 0));
+        // Zwei Schritte, vier Fragen, dazu eine aus dem Kopf. Die zum zweiten Schritt läge zu dicht hinter derselben Frage.
+        assert_eq!((d.aufgaben(), d.stuecke.len(), d.sterne()), (5, 7, 0));
         // Die ersten beiden falsch, der Rest richtig.
         let mut n = 0;
         while let Some(s) = d.naechstes() {
             let l = d.stuecke[s].uebung.as_ref().map_or(String::new(), |u| { n += 1; if n <= 2 { "[9]".into() } else { loesung(&u.aufgabe) } });
             d.antworte(s, &l).unwrap();
         }
-        assert_eq!((d.fehler().len(), d.punkte(), d.sterne(), d.xp()), (2, 50, 0, 2 * XP_KLEIN + 2 * XP_RICHTIG));
-        assert!(d.gelernt().len() == 2 && d.erledigt() == 6);
+        assert_eq!((d.fehler().len(), d.punkte(), d.sterne(), d.xp()), (2, 60, 0, 2 * XP_KLEIN + 3 * XP_RICHTIG));
+        assert!(d.gelernt().len() == 2 && d.erledigt() == 7);
         let f = d.fehler();
         assert_eq!((d.naechster_fehler(None), d.naechster_fehler(Some(f[0])), d.naechster_fehler(Some(f[1]))), (Some(f[0]), Some(f[1]), Some(f[0])));
         for s in f { let l = loesung(&d.stuecke[s].uebung.as_ref().unwrap().aufgabe); d.antworte(s, "[9]"); d.antworte(s, &l); }
-        assert_eq!((d.fehler().len(), d.punkte(), d.sterne(), d.xp()), (0, 50, 1, 4 * XP_KLEIN + 2 * XP_RICHTIG), "gezählt wird der erste Versuch, geschafft ist es trotzdem");
+        assert_eq!((d.fehler().len(), d.punkte(), d.sterne(), d.xp()), (0, 60, 1, 4 * XP_KLEIN + 3 * XP_RICHTIG), "gezählt wird der erste Versuch, geschafft ist es trotzdem");
         assert!(d.antworte(99, "").is_none());
         // Zwischenstand übersteht das Speichern.
         assert_eq!(serde_json::from_str::<Durchgang>(&serde_json::to_string(&d).unwrap()).unwrap(), d);

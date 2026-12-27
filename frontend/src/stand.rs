@@ -82,6 +82,8 @@ pub fn Fortschritt() -> impl IntoView {
         })}
         {lade::<Vec<PfadKurz>>("/api/pfade").zeige(|l| (!l.is_empty()).then(|| view! { <div class="zettel"><h2>"Lernpfade"</h2>{l.into_iter().map(|p| view! { <a class="zeile" href=format!("#/pfad/{}", p.id)>
             <span class="breit"><strong>{p.titel}</strong><span class="balken"><i style=format!("width:{}%", p.fortschritt)></i></span><span class="leise">{format!("{} % · ", p.fortschritt)}<span class="stern">"★"</span>{format!(" {} von {}", p.sterne, p.sterne_moeglich)}</span></span></a> }).collect_view()}</div> }))}
+        <a class="zettel weiter-karte" href="#/fehler"><Symbol name="kreislauf"/><span><strong>"Fehlerheft"</strong><small>"Übe, was noch nicht gestimmt hat"</small></span><Symbol name="vor"/></a>
+        <crate::heute::Geschrieben/>
         <p class="leise">"Das siehst nur du."</p>
     }
 }

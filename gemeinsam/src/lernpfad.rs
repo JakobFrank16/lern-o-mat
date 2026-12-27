@@ -37,7 +37,11 @@ pub struct Kartenstand {
     pub zuletzt: Option<NaiveDate>,
 }
 
-pub const HOECHSTES_FACH: u8 = 4;
+pub const HOECHSTES_FACH: u8 = 6;
+
+/// So viele Tage vor der Prüfung kommt alles Gelernte noch einmal dran, auch was schon sitzt.
+/// Pfade ohne Termin rechnen immer mit mindestens drei Tagen und haben deshalb keinen Endspurt.
+pub const ENDSPURT: i64 = 2;
 
 impl Kartenstand {
     pub fn nach_antwort(self, richtig: bool, heute: NaiveDate) -> Self {
@@ -52,7 +56,7 @@ impl Kartenstand {
     }
 
     pub fn faellig(self, heute: NaiveDate) -> bool {
-        let pause = [1, 1, 2, 4, 7][self.fach.min(HOECHSTES_FACH) as usize];
+        let pause = [1, 1, 2, 4, 7, 14, 28][self.fach.min(HOECHSTES_FACH) as usize];
         self.zuletzt.is_none_or(|z| z + Days::new(pause) <= heute)
     }
 }
@@ -225,17 +229,20 @@ pub fn tage(offen: usize, heute_geschafft: usize, heute: NaiveDate, pruefung: Op
 // ── Wiederholen ───────────────────────────────────────────────────────────
 
 /// Fragen zu schon Gelerntem, die heute fällig sind: Schwieriges und lange nicht Geübtes zuerst. Am Tag der Prüfung und danach leer.
+/// Was sitzt, kommt in immer größeren Abständen wieder, bis zur Prüfung. In den letzten Tagen davor ist alles noch einmal dran.
 pub fn faellige(stoff: &[Stoff], stand: &Stand, ziel: u8, heute: NaiveDate, pruefung: NaiveDate) -> Vec<FrageRef> {
     let tage = (pruefung - heute).num_days();
     if tage <= 0 { return vec![]; }
     let (_, soll, je_tag) = anspruch(ziel);
+    let endspurt = |k: &Kartenstand| tage <= ENDSPURT && k.zuletzt.is_none_or(|z| z < pruefung - Days::new(ENDSPURT as u64));
     let mut wieder: Vec<_> = schritte(stoff, ziel).into_iter()
         .filter(|s| stand.gelesen.contains(&s.schritt))
         .flat_map(|s| s.fragen)
         .map(|f| (stand.karten.get(&f).copied().unwrap_or_default(), f))
-        .filter(|(k, _)| k.faellig(heute) && k.fach < soll)
+        .filter(|(k, _)| k.faellig(heute) || endspurt(k))
         .collect();
-    wieder.sort_by_key(|(k, f)| (k.fach, k.zuletzt, *f));
+    // Erst, was für die Zielnote noch nicht sicher genug ist.
+    wieder.sort_by_key(|(k, f)| (k.fach >= soll, k.fach, k.zuletzt, *f));
     // Liegt mehr an, als bis zur Prüfung in das Tagesmaß passt, wird das Maß größer.
     let menge = je_tag.max(wieder.len().div_ceil(tage as usize));
     wieder.into_iter().take(menge).map(|x| x.1).collect()
@@ -416,6 +423,23 @@ mod tests {
         assert_eq!(faellige(&stoff(), &s, 2, tag(2), tag(15))[0], alle[3], "Falsches zuerst");
         assert!(faellige(&stoff(), &s, 2, tag(15), tag(15)).is_empty());
         assert!(faellige(&stoff(), &s, 4, tag(2), tag(15)).len() < 6, "bescheidenes Ziel, weniger Fragen");
+    }
+
+    #[test]
+    fn dranbleiben_bis_zur_pruefung() {
+        let mut s = Stand::default();
+        s.gelesen.insert(refs()[0]);
+        let alle = faellige(&stoff(), &s, 2, tag(1), tag(28));
+        // Alles sitzt schon gut und war am 10. zuletzt dran.
+        for f in &alle { s.karten.insert(*f, Kartenstand { fach: 4, zuletzt: Some(tag(10)) }); }
+        let n = |t: u32| faellige(&stoff(), &s, 2, tag(t), tag(28)).len();
+        assert_eq!([n(11), n(16)], [0, 0], "erst nach einer Pause");
+        assert_eq!(n(17), alle.len(), "was sitzt, kommt wieder");
+        for f in &alle { s.karten.insert(*f, Kartenstand { fach: 6, zuletzt: Some(tag(20)) }); }
+        let n = |s: &Stand, t: u32| faellige(&stoff(), s, 2, tag(t), tag(28)).len();
+        assert_eq!([n(&s, 25), n(&s, 26), n(&s, 28)], [0, alle.len(), 0], "zwei Tage vorher noch einmal alles");
+        for f in &alle { s.karten.insert(*f, Kartenstand { fach: 6, zuletzt: Some(tag(26)) }); }
+        assert_eq!(n(&s, 27), 0, "aber nur einmal");
     }
 
     #[test]

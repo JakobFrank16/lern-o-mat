@@ -141,7 +141,8 @@ pub async fn neues(State(m): State<Mitte>, n: Nutzer) -> R<Json<Neues>> {
         Ok(Hinweis { id: r.get(0)?, anfrage: r.get(1)?, text: hinweis_text(EreignisArt::aus(&art), stand.and_then(|s| AnfrageStand::aus(&s)), &titel, n.0.admin.then_some(&name)), am: r.get(6)?, neu: r.get(7)? })
     })?;
     let ungelesen = m.db.zahl(&format!("SELECT count(*) {von} AND n.id > a.{bis}"), params![n.0.id, n.0.admin])? as u32;
-    Ok(Json(Neues { ungelesen, hinweise }))
+    let meldungen = if n.0.admin { crate::meldung::offene(&m)? } else { 0 };
+    Ok(Json(Neues { ungelesen, hinweise, meldungen }))
 }
 
 // ── Schreiben ─────────────────────────────────────────────────────────────

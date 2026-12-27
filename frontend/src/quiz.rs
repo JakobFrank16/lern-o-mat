@@ -160,6 +160,7 @@ fn Aufloesung(l: Lauf, i: usize, f: RundenFrage) -> impl IntoView {
         {if warte_frei { view! { <Selbst l i a=a.clone()/> }.into_any() } else if frei { view! { <Erwartung a=a.clone() erfuellt=r.erfuellt.clone()/> }.into_any() } else { ().into_any() }}
         {(!a.loesung.is_empty()).then(|| view! { <div class="box loesung"><strong>{if frei { "So könnte die Antwort lauten" } else { "Darum" }}</strong><p class="abschrift">{a.loesung.clone()}</p></div> })}
         {f.selbst.then(|| view! { <p class="leise">"Von dir selbst eingeschätzt."</p> })}
+        <crate::melden::Melden ort=MeldeOrt::Quiz { runde: l.id, stelle: i }/>
     </div> }
 }
 
