@@ -9,3 +9,4 @@ Regeln, die man dem Code nicht ansieht:
 - Die Prüfung ändert Text nur bei eindeutigen Fällen und zeigt jede Änderung an.
 - Antworten, Ergebnisse und Fortschritt sieht nur die Person selbst, auch der Admin nicht. Musterlösungen erst nach der Abgabe.
 - Vor dem Fertigmelden: `make test` und `make pruefen`.
+- Es können mehrere Claude-Sitzungen gleichzeitig an diesem Repo arbeiten. Darum vor der ersten Änderung einen eigenen Worktree mit eigenem Branch anlegen, vom lokalen `main` aus: `git worktree add .claude/worktrees/<thema> -b <thema> main`, und nur dort arbeiten. Offene Änderungen im Hauptordner und fremde Worktrees gehören anderen: nicht ändern, committen, stashen oder zurücksetzen. Nicht committete Änderungen fehlen im neuen Worktree; baut die Aufgabe darauf auf, erst nachfragen. Nach `main` nur auf Wunsch zusammenführen, danach den eigenen Worktree und Branch entfernen.
