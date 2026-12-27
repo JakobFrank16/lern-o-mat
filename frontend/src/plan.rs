@@ -387,7 +387,7 @@ async fn erstelle(a: Angaben, mit_pfad: bool) -> E<Option<i64>> {
     let mut letzte = None;
     for fach in wuensche.iter().map(|w| w.1.clone()).collect::<BTreeSet<_>>() {
         let pfad = mit_pfad.then(|| PfadWunsch { titel: a.name(), datum: a.pruefung.with_untracked(|p| match p { Some(Pruefung::Am(d)) => Some(*d), _ => None }), ziel: a.ziel.get_untracked(), anzahl: a.anzahl.get_untracked(), minuten: a.minuten.get_untracked() });
-        let v = NeuesVorhaben { themen: wuensche.iter().filter(|w| w.1 == fach).map(|w| w.0.clone()).collect(), fach, klasse: a.klasse.get_untracked().parse().unwrap_or(10), werk: String::new(), umfang: Umfang::Mittel, automatisch: true, seiten: vec![], internet: true, fotos: false, recherche: true, land: land.clone(), schulart: schulart.clone(), schreiber: Schreiber::Lokal, pfad };
+        let v = NeuesVorhaben { themen: wuensche.iter().filter(|w| w.1 == fach).map(|w| w.0.clone()).collect(), fach, klasse: a.klasse.get_untracked().parse().unwrap_or(10), werk: String::new(), umfang: Umfang::Mittel, automatisch: true, seiten: vec![], internet: true, bilder: true, fotos: false, recherche: true, land: land.clone(), schulart: schulart.clone(), schreiber: Schreiber::Lokal, pfad };
         letzte = Some(sende::<Vorhaben>("POST", "/api/vorhaben", &v).await?.id);
     }
     Ok(letzte)

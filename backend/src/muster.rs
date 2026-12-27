@@ -258,7 +258,8 @@ pub async fn fuelle(m: &Mitte, id: &str, s: &Stoff<'_>, worum: &str, bild: &str)
         if !fehler.is_empty() { sage(id, "Form", &(&fehler, v.to_string())); continue; }
         if id == "ursachenkette" { ohne_wiederholung(&mut v); }
         let d = Darstellung { muster: mu.id.clone(), name: mu.name.clone(), titel: worum.into(), daten: v, ..Default::default() };
-        return geprueft(m, mu, d, s, &text).await;
+        // Belegt sein muss alles im Lernstoff: Aus der Beschreibung des Bildes kommen keine neuen Infos dazu.
+        return geprueft(m, mu, d, s, s.text).await;
     }
     Ok(None)
 }

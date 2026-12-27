@@ -70,6 +70,7 @@ fn Formular(von: Option<Anfrage>) -> impl IntoView {
     let material = von.as_ref().map_or(0, |a| a.material.len());
     let mitnehmen = RwSignal::new(material > 0);
     let internet = RwSignal::new(anfrage.is_some() && material == 0);
+    let bilder = RwSignal::new(true);
     let laufend = lade::<Vec<Vorhaben>>("/api/vorhaben");
     let ki = lade::<KiStatus>("/api/ki");
     let seiten = lade::<Vec<Seite_>>("/api/seiten");
@@ -112,7 +113,7 @@ fn Formular(von: Option<Anfrage>) -> impl IntoView {
                 umfang: umfang_aus(umfang.get_untracked()),
                 themen: themen_aus(&themen.get_untracked()),
                 automatisch: automatisch.get_untracked(), seiten: auswahl.get_untracked().into_iter().collect(),
-                internet: internet.get_untracked(), fotos: true, recherche: recherche.get_untracked(), land, schulart, pfad: None,
+                internet: internet.get_untracked(), bilder: bilder.get_untracked(), fotos: true, recherche: recherche.get_untracked(), land, schulart, pfad: None,
                 schreiber: Schreiber::Lokal,
             };
             let r = match anfrage {
@@ -134,7 +135,9 @@ fn Formular(von: Option<Anfrage>) -> impl IntoView {
                 {(material > 0).then(|| view! { <label class="wahl"><input type="checkbox" bind:checked=mitnehmen/><span>{if material == 1 { "1 Seite Material mitnehmen".to_string() } else { format!("{material} Seiten Material mitnehmen") }}<br/><span class="leise">"Wird abgelesen wie Fotos deiner Aufschriebe."</span></span></label> })}
             </div> })}
             <label class="wahl"><input type="checkbox" class="schalter" role="switch" bind:checked=internet/><span><strong>"Zusätzlich zu meinen Aufschrieben Informationen aus dem Internet nutzen?"</strong></span></label>
-            <p class="leise">{move || if internet.get() { "Ja: Deine Aufschriebe gehen vor. Was fehlt, sucht die App im Bildungsplan und auf geprüften Fachseiten, zur Not bei Wikipedia. Genaue Bilder, zum Beispiel vom Herzen, holt sie fertig aus Wikipedia. Ins Internet gehen nur Suchwörter zum Thema. Du kannst die Fotos auch weglassen, dann kommt alles aus dem Internet." } else { "Nein: Nur was in deinen Aufschrieben steht, kommt in den Lernzettel. Genaue Bilder aus dem Internet gibt es dann nicht." }}</p>
+            <p class="leise">{move || if internet.get() { "Ja: Deine Aufschriebe gehen vor. Was fehlt, sucht die App im Bildungsplan und auf geprüften Fachseiten, zur Not bei Wikipedia. Ins Internet gehen nur Suchwörter zum Thema. Du kannst die Fotos auch weglassen, dann kommt alles aus dem Internet." } else { "Nein: Nur was in deinen Aufschrieben steht, kommt in den Lernzettel." }}</p>
+            <label class="wahl"><input type="checkbox" class="schalter" role="switch" bind:checked=bilder/><span><strong>"Bilder aus dem Internet zur Veranschaulichung zeigen?"</strong></span></label>
+            <p class="leise">{move || if bilder.get() { "Ja: Muss man etwas genau sehen, zum Beispiel das Herz, kommen bis zu 2 fertige Bilder je Thema aus Wikipedia dazu. Am Text ändert das nichts." } else { "Nein: Der Lernzettel bekommt keine Bilder aus dem Internet." }}</p>
             {move || ki.wert.get().and_then(Result::ok).map(|k| {
                 let eigener = k.anbieter.iter().any(|a| a.name == "Eigener KI-Rechner");
                 let claude = k.schreiber != Schreiber::Lokal;

@@ -1385,6 +1385,7 @@ async fn stichpunkte_werden_nachtraeglich_laenger_und_kuerzer() {
     assert_eq!(a.ruf("POST", &format!("/api/vorhaben/{id}/hochgeladen"), &admin, json!(null)).await.0, 204);
     let ruhe = || async { a.m.db.zahl("SELECT count(*) FROM auftraege WHERE status != 'fertig'", []).unwrap() == 0 && a.m.db.zahl("SELECT count(*) FROM zettel WHERE vorhaben = ?", [id]).unwrap() == 1 };
     bis("alles fertig", ruhe).await;
+    assert_eq!(a.m.db.zahl("SELECT count(*) FROM auftraege WHERE art = 'bilder' AND vorhaben = ?", [id]).unwrap(), 1, "Bilder gibt es auch ohne Infos aus dem Internet");
     let (k, z) = a.m.db.eins("SELECT id, ganz FROM zettel WHERE vorhaben = ?", [id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap().unwrap();
     a.ruf("PUT", &format!("/api/zettel/{z}/freigabe"), &admin, json!({"freigegeben": true})).await;
     let zettel = |wer: String| { let a = &a; async move { a.ruf("GET", &format!("/api/zettel/{z}"), &wer, json!(null)).await.1 } };
@@ -2586,7 +2587,9 @@ async fn genaue_bilder_kommen_geprueft_und_mit_urheber() {
     let a = App::mit(anbieter::tests::ki(Some(anbieter::tests::anbieter(anbieter::Art::Connector, &pc)), Some(anbieter::tests::anbieter(anbieter::Art::Cloud("Mistral"), &wolke))), Some(netz));
     let (admin, kind, z, _) = a.klasse().await;
     let k = z + 100;
-    a.m.db.tu("UPDATE zettel SET fach = 'Biologie', thema = 'Herz und Kreislauf', aus_aufschrieben = 0, inhalt = ? WHERE id = ?", rusqlite::params![json!({"ueberblick": "GEHEIMES HEFT: Das Herz pumpt.", "erklaerschritte": ["Zuerst etwas anderes.", "Vorhof, Kammer und Klappe im Herz"]}).to_string(), k]).unwrap();
+    // Der Text kommt nur aus den Aufschrieben, Bilder gibt es trotzdem.
+    let vorhaben = a.m.db.neu("INSERT INTO vorhaben (angaben, phase, erstellt) VALUES ('{\"internet\":false}', 'fertig', 1)", []).unwrap();
+    a.m.db.tu("UPDATE zettel SET fach = 'Biologie', thema = 'Herz und Kreislauf', aus_aufschrieben = 1, vorhaben = ?, inhalt = ? WHERE id = ?", rusqlite::params![vorhaben, json!({"ueberblick": "GEHEIMES HEFT: Das Herz pumpt.", "erklaerschritte": ["Zuerst etwas anderes.", "Vorhof, Kammer und Klappe im Herz"]}).to_string(), k]).unwrap();
     tokio::spawn(ki::arbeite(a.m.clone()));
     ki::beauftrage(&a.m, "bilder", None, k).unwrap();
     let inhalt = || a.m.db.eins("SELECT inhalt FROM zettel WHERE id = ?", [k], |r| Ok(serde_json::from_str::<gemeinsam::Inhalt>(&r.get::<_, String>(0)?).unwrap())).unwrap().unwrap();
@@ -2598,6 +2601,8 @@ async fn genaue_bilder_kommen_geprueft_und_mit_urheber() {
     let raus = gesehen.lock().unwrap().join(" ");
     assert!(raus.contains("titles=Herz") && !raus.contains("GEHEIM") && !raus.contains("geschuetzt"), "{raus}");
     assert!(!fragen.lock().unwrap().iter().find(|f| f.contains("Schulthema")).unwrap().contains("GEHEIM"), "aus dem Zettel selbst werden keine Suchwörter");
+    let belege: Vec<String> = fragen.lock().unwrap().iter().filter(|f| f.contains("Vergleiche streng")).cloned().collect();
+    assert!(!belege.is_empty() && belege.iter().all(|f| f.contains("GEHEIM") && !f.contains("Schnitt durch das Herz")), "belegt wird nur mit dem Lernzettel, das Bild bringt keine neuen Infos: {belege:?}");
     // Wer den Zettel nicht lesen darf, bekommt auch das Bild nicht.
     let pfad = format!("/api/bild/{}", b.id);
     let r = a.roh("GET", &pfad, &admin, Body::empty(), "").await;
@@ -2617,7 +2622,9 @@ async fn genaue_bilder_kommen_geprueft_und_mit_urheber() {
     // Entfernen geht wie bei Grafiken.
     assert_eq!(a.ruf("DELETE", &format!("/api/kapitel/{k}/muster/0"), &admin, json!(null)).await.0, 204);
     assert!(inhalt().muster.is_empty());
-    // Nur aus den Aufschrieben heißt: auch keine Bilder aus dem Internet.
-    a.m.db.tu("UPDATE zettel SET aus_aufschrieben = 1 WHERE id = ?", [k]).unwrap();
+    // Wer die Bilder abwählt, bekommt keine, auch nicht beim Neu-Erstellen und auch nicht mit Infos aus dem Internet.
+    a.m.db.tu("UPDATE vorhaben SET angaben = ? WHERE id = ?", rusqlite::params![r#"{"internet":true,"bilder":false}"#, vorhaben]).unwrap();
     assert!(!bilder::erlaubt(&a.m, k).unwrap());
+    let auftraege = || a.m.db.zahl("SELECT count(*) FROM auftraege WHERE art = 'bilder' AND status IN ('wartet', 'laeuft')", []).unwrap();
+    assert_eq!((a.ruf("POST", &format!("/api/zettel/{z}/grafiken"), &admin, json!(null)).await.0, auftraege()), (204, 0));
 }

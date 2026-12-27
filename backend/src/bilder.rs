@@ -28,9 +28,9 @@ pub fn typ(b: &[u8]) -> Option<&'static str> {
     if b.starts_with(&[0xff, 0xd8, 0xff]) { Some("image/jpeg") } else if b.starts_with(b"\x89PNG\r\n") { Some("image/png") } else { None }
 }
 
-/// Wer seinen Lernzettel nur aus den Aufschrieben wollte, bekommt auch keine Bilder aus dem Internet.
+/// Bilder gibt es, wenn sie beim Erstellen nicht abgewählt wurden. Ob auch der Text Infos aus dem Internet nutzt, ist egal.
 pub fn erlaubt(m: &Mitte, kapitel: i64) -> R<bool> {
-    Ok(m.ki.lokal.is_some() && m.db.zahl("SELECT count(*) FROM zettel z LEFT JOIN vorhaben v ON v.id = z.vorhaben WHERE z.id = ? AND (NOT z.aus_aufschrieben OR json_extract(v.angaben, '$.internet'))", [kapitel])? > 0)
+    Ok(m.ki.lokal.is_some() && m.db.zahl("SELECT count(*) FROM zettel z LEFT JOIN vorhaben v ON v.id = z.vorhaben WHERE z.id = ? AND coalesce(json_extract(v.angaben, '$.bilder'), 1)", [kapitel])? > 0)
 }
 
 pub async fn zeige(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<impl IntoResponse> {

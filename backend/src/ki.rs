@@ -834,7 +834,7 @@ async fn zettel(m: &Mitte, a: &Auftrag) -> K<()> {
     let zettel = m.db.neu("INSERT INTO zettel (vorhaben, ganz, thema, fach, klasse, aus_aufschrieben, inhalt, erstellt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         params![id, ganz, titel, v.fach, v.klasse, hat, als_json(&inhalt), jetzt()])?;
     beauftrage(m, "bebildern", Some(id), zettel)?;
-    if v.internet && m.ki.lokal.is_some() { beauftrage(m, "bilder", Some(id), zettel)?; }
+    if v.bilder && m.ki.lokal.is_some() { beauftrage(m, "bilder", Some(id), zettel)?; }
     beauftrage(m, "hilfen", Some(id), zettel)?;
     beauftrage(m, "quizfragen", Some(id), zettel)?;
     Ok(())

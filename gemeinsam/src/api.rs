@@ -57,6 +57,7 @@ pub const LAENDER: &[&str] = &["Baden-Württemberg", "Bayern", "Berlin", "Brande
 pub const SCHULARTEN: &[&str] = &["Gymnasium", "Realschule", "Gemeinschaftsschule", "Werkreal- oder Hauptschule", "Berufliche Schule"];
 fn land() -> String { LAENDER[0].into() }
 fn schulart() -> String { SCHULARTEN[0].into() }
+fn ja() -> bool { true }
 
 /// Schulischer Hintergrund einer Person, damit die KI passend antwortet. Sieht nur sie selbst.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -274,6 +275,9 @@ pub struct NeuesVorhaben {
     /// Zusätzlich Informationen aus dem Internet nutzen; sonst zählen nur die Aufschriebe.
     #[serde(default)]
     pub internet: bool,
+    /// Fertige Bilder aus dem Internet zur Veranschaulichung, auch wenn der Text nur aus den Aufschrieben kommt.
+    #[serde(default = "ja")]
+    pub bilder: bool,
     /// Auch mit Internet erst auf Fotos der Aufschriebe warten.
     #[serde(default)]
     pub fotos: bool,

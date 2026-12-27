@@ -88,7 +88,8 @@ Eindeutige Fälle werden berichtigt und sichtbar gekennzeichnet, unklare dem Adm
   - Nur freie Lizenzen (CC BY, CC BY-SA, CC0, gemeinfrei). Urheber, Lizenz und Quelle stehen immer am Bild. Die KI zeichnet und erfindet keine Bilder.
   - Ins Internet gehen nur Suchwörter aus Thema, Fach und Klasse. Jedes Bild sieht sich zuerst der eigene KI-Rechner an, nie ein Cloud-Dienst. Ist er aus, wartet der Auftrag, der Zettel ist trotzdem schon zu lesen.
   - Beschriftungen müssen deutsch sein oder Nummern mit deutscher Erklärung. Bilder ohne Schrift gehen auch.
-  - Die App speichert die Bilder selbst. Sehen kann sie nur, wer den Lernzettel lesen darf. Steht der Schalter „Internet“ auf Nein, gibt es keine.
+  - Die App speichert die Bilder selbst. Sehen kann sie nur, wer den Lernzettel lesen darf.
+  - Ein eigener Schalter fragt: **„Bilder aus dem Internet zur Veranschaulichung zeigen?“** (Wunsch vom 27.12.2026). Er steht am Anfang auf Ja und hängt nicht am Schalter für Informationen: Auch ein Lernzettel nur aus Aufschrieben kann Bilder haben. Infos bringt das Bild nicht in den Text, die Erklärung daneben muss im Lernzettel belegt sein. Ältere Zettel bekommen Bilder erst, wenn der Admin die Darstellungen neu erstellen lässt.
 - Der Admin kann einzelne Grafiken, Bilder, Muster und Beispiele entfernen oder alle neu erstellen lassen. Fertige Lernzettel ändern sich nicht von selbst.
 - Je Zettel: Überblick, Erklärschritte, Begriffe, Quizfragen, Probearbeiten mit Musterlösung.
 - Zettel sind privat, bis der Admin sie freigibt, und lassen sich als HTML-Datei weitergeben.
