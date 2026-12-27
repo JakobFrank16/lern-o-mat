@@ -69,8 +69,11 @@ impl<T: DeserializeOwned + Clone + Send + Sync + 'static> Geladen<T> {
     }
 }
 
+/// Wie `lade`, holt aber erst etwas, wenn jemand `neu` aufruft.
+pub fn spaeter<T: Send + Sync + 'static>(pfad: impl Into<String>) -> Geladen<T> { Geladen { wert: RwSignal::new(None), pfad: StoredValue::new(pfad.into()) } }
+
 pub fn lade<T: DeserializeOwned + Clone + Send + Sync + 'static>(pfad: impl Into<String>) -> Geladen<T> {
-    let g = Geladen { wert: RwSignal::new(None), pfad: StoredValue::new(pfad.into()) };
+    let g = spaeter(pfad);
     g.neu();
     g
 }

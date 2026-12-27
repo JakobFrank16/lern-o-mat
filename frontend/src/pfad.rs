@@ -15,22 +15,23 @@ pub fn noch(tage: i64) -> String {
     match tage { 0 => "Die Arbeit ist heute. Viel Erfolg!".into(), 1 => "Morgen ist die Arbeit".into(), t if t > 1 => format!("Noch {t} Tage"), _ => "Die Arbeit ist vorbei".into() }
 }
 
-/// Symbol, Name, Beschreibung und was nach dem Schaffen da steht.
-struct Art { symbol: &'static str, name: &'static str, text: &'static str, geschafft: &'static str }
+/// Symbol, Beschreibung und was nach dem Schaffen da steht.
+struct Art { symbol: &'static str, text: &'static str, geschafft: &'static str }
 fn art(a: StationsArt) -> Art {
-    let (symbol, name, text, geschafft) = match a {
-        StationsArt::Heute => ("kreislauf", "Heute wiederholen", "Ein paar Fragen zu dem, was du schon gelernt hast. So bleibt es im Kopf. Danach geht es mit Neuem weiter.", "Aufgefrischt!"),
-        StationsArt::Lernen => ("lernen", "Lernen", "Du bekommst alles Schritt für Schritt erklärt und übst es gleich. Was nicht klappt, kommt am Ende noch einmal.", "Einheit geschafft!"),
-        StationsArt::Pruefen => ("pruefen", "Lernstand prüfen", "Fragen quer durch alles, was du bisher gelernt hast. So siehst du, ob es sitzt.", "Du bist bereit!"),
-        StationsArt::Aufgaben => ("pokal", "Probearbeit", "Löse Aufgaben wie in der echten Arbeit, mit leichten und schweren. Danach siehst du die Lösungen und eine Note.", "Abgegeben!"),
+    let (symbol, text, geschafft) = match a {
+        StationsArt::Heute => ("kreislauf", "Ein paar Fragen zu dem, was du schon gelernt hast. So bleibt es im Kopf. Danach geht es mit Neuem weiter.", "Aufgefrischt!"),
+        StationsArt::Lernen => ("lernen", "Du bekommst alles Schritt für Schritt erklärt und übst es gleich. Was nicht klappt, kommt am Ende noch einmal.", "Einheit geschafft!"),
+        StationsArt::Pruefen => ("pruefen", "Fragen quer durch alles, was du bisher gelernt hast. So siehst du, ob es sitzt.", "Du bist bereit!"),
+        StationsArt::Aufgaben => ("pokal", "Löse Aufgaben wie in der echten Arbeit, mit leichten und schweren. Danach siehst du die Lösungen und eine Note.", "Abgegeben!"),
     };
-    Art { symbol, name, text, geschafft }
+    Art { symbol, text, geschafft }
 }
 
 /// Eine Station, eindeutig im Pfad.
 type Ort = (u32, StationsArt);
-/// In einer Einheit ohne neuen Stoff heißt das Prüfen „Wiederholen“.
-fn name(s: &Station) -> &'static str { if s.art == StationsArt::Pruefen && s.einheit != 0 { "Wiederholen" } else { art(s.art).name } }
+fn name(s: &Station) -> &'static str { s.name() }
+/// Was als Nächstes kommt: beim Lernen das Thema, sonst die Station.
+fn worum(e: &PfadEinheit, s: &Station) -> String { if s.art == StationsArt::Lernen { e.titel.clone() } else { name(s).into() } }
 /// Angefangen, aber noch nicht fertig: wie viel schon dran war, in Prozent.
 fn begonnen(s: &Station) -> Option<u32> { (s.teile > 0 && s.stand != StationsStand::Geschafft).then(|| 100 * s.erledigt / s.teile.max(1)) }
 fn ort(s: &Station) -> Ort { (s.einheit, s.art) }
@@ -50,7 +51,8 @@ enum Ansicht {
 
 /// Was die Ansichten miteinander teilen.
 #[derive(Clone, Copy)]
-pub struct Lauf { pub id: i64, g: Geladen<Pfad>, pub inhalte: RwSignal<HashMap<i64, Zettel>>, ansicht: RwSignal<Ansicht>, pub fehler: RwSignal<String>, frisch: RwSignal<Option<Ort>> }
+pub struct Lauf { pub id: i64, g: Geladen<Pfad>, pub inhalte: RwSignal<HashMap<i64, Zettel>>, ansicht: RwSignal<Ansicht>, pub fehler: RwSignal<String>, frisch: RwSignal<Option<Ort>>, /// Der Weg steht auf der Seite eines Fachs, die den Kopf schon zeigt.
+    im_fach: bool }
 
 impl Lauf {
     fn zeige(self, a: Ansicht) { self.fehler.set(String::new()); self.ansicht.set(a); window().scroll_to_with_x_and_y(0.0, 0.0); }
@@ -80,6 +82,7 @@ impl Lauf {
             let (beute, neu) = match r { Ok(x) => x, Err(e) => { self.zeige(Ansicht::Weg); fehler.set(e); return } };
             let Some(Some(Ok(alt))) = g.wert.try_get_untracked() else { return };
             let _ = g.wert.try_set(Some(Ok(neu.clone())));
+            crate::faecher::auffrischen();
             let einheit = neu.kurz.einheiten_fertig > alt.kurz.einheiten_fertig;
             let meilenstein = lernpfad::meilensteine(neu.kurz.einheiten).into_iter().rev().find(|m| m.0 > alt.kurz.einheiten_fertig && m.0 <= neu.kurz.einheiten_fertig).map(|m| m.1);
             let wo = (ort.einheit, ort.art);
@@ -90,9 +93,9 @@ impl Lauf {
 }
 
 #[component]
-pub fn Seite(id: i64) -> impl IntoView {
+pub fn Seite(id: i64, #[prop(optional)] im_fach: bool) -> impl IntoView {
     let g = lade::<Pfad>(format!("/api/pfade/{id}"));
-    let l = Lauf { id, g, inhalte: RwSignal::new(HashMap::new()), ansicht: RwSignal::new(Ansicht::Weg), fehler: RwSignal::new(String::new()), frisch: RwSignal::new(None) };
+    let l = Lauf { id, g, inhalte: RwSignal::new(HashMap::new()), ansicht: RwSignal::new(Ansicht::Weg), fehler: RwSignal::new(String::new()), frisch: RwSignal::new(None), im_fach };
     let auf = RwSignal::new(None::<Ort>);
     bei_zurueck(move |_| if l.ansicht.with_untracked(|a| *a != Ansicht::Weg) { l.zeige(Ansicht::Weg); g.neu(); });
     Effect::new(move |_| {
@@ -203,24 +206,27 @@ fn halt_id(o: Ort) -> String { format!("halt-{}-{}", o.0, o.1.kuerzel()) }
 #[component]
 fn Weg(l: Lauf, auf: RwSignal<Option<Ort>>) -> impl IntoView {
     let frisch = l.frisch.get_untracked();
+    let alles = RwSignal::new(false);
     // Zur aktuellen Station rollen, sobald sie gezeichnet ist. Am Anfang des Wegs bleibt der Kopf zu sehen.
     set_timeout(move || {
         l.frisch.set(None);
-        if let Some(Some(Ok(p))) = l.g.wert.try_get_untracked() && let Some((_, _, s)) = dran(&p) && p.kurz.fortschritt > 0 { hin(ort(&s)); }
+        if let Some(Some(Ok(p))) = l.g.wert.try_get_untracked() && let Some((_, _, s)) = dran(&p) && p.kurz.fortschritt > 0 && !l.im_fach { hin(ort(&s)); }
     }, std::time::Duration::from_millis(350));
     move || {
         let Some(Ok(p)) = l.g.wert.get() else { return ().into_any() };
         let k = p.kurz.clone();
         if p.einheiten.is_empty() { return view! { <div class="lernraum pfadseite"><div class="schritt"><Spricht pose="ruht"><h1>{k.titel.clone()}</h1><p>"Die Lernzettel zu diesem Lernpfad sind gerade nicht freigegeben. Dein Lernstand bleibt gespeichert."</p></Spricht><Loeschen l/></div></div> }.into_any(); }
         let jetzt = dran(&p);
-        let ziel = match &jetzt { Some((_, e, s)) if k.heute_offen > 0 || s.art == StationsArt::Heute => format!("Als Nächstes: {}", if s.art == StationsArt::Lernen { &e.titel } else { name(s) }), Some((_, e, _)) if e.nr != 0 => format!("Für heute fertig ✓ Weiter geht es {}", e.tag.map_or("morgen".into(), |t| tag_name(if t > heute() { t } else { heute() }).to_lowercase())), Some((_, _, s)) => format!("Als Nächstes: {}", name(s)), None => "Alles geschafft!".into() };
+        let ziel = match &jetzt { Some((_, e, s)) if k.heute_offen > 0 || s.art == StationsArt::Heute => format!("Als Nächstes: {}", worum(e, s)), Some((_, e, _)) if e.nr != 0 => format!("Für heute fertig ✓ Weiter geht es {}", e.tag.map_or("morgen".into(), |t| tag_name(if t > heute() { t } else { heute() }).to_lowercase())), Some((_, _, s)) => format!("Als Nächstes: {}", name(s)), None => "Alles geschafft!".into() };
 
         // Punkte des Bands und Lage der Stationen in einem Durchgang.
-        let (mut y, mut nr) = (0, 0);
+        // Im Fach beginnt der Weg eine Einheit vor der aktuellen, damit sie gleich zu sehen ist.
+        let ab = if l.im_fach && !alles.get() { jetzt.as_ref().map_or(0, |j| j.0.saturating_sub(1)) } else { 0 };
+        let (mut y, mut nr) = (0, p.einheiten.iter().take(ab).map(|e| e.stationen.len()).sum::<usize>());
         let mut punkte = vec![(50, 0)];
         let mut bis = 0;
         let mut teile = vec![];
-        for (i, e) in p.einheiten.iter().enumerate() {
+        for (i, e) in p.einheiten.iter().enumerate().skip(ab) {
             punkte.push((50, y + SCHILD / 2));
             teile.push(schild(i, e).into_any());
             y += SCHILD;
@@ -237,21 +243,29 @@ fn Weg(l: Lauf, auf: RwSignal<Option<Ort>>) -> impl IntoView {
         let band = kurve(&punkte);
         let gegangen = kurve(&punkte[..bis.max(1)]);
         let r = 2.0 * std::f64::consts::PI * 20.0;
-        view! { <div class="lernraum pfadseite">
-            <header class="pfad-kopf"><h1>{k.titel.clone()}</h1><p>{if k.termin { format!("{} · {} · Ziel: Note {}", noch(k.tage), tag_text(k.datum), k.ziel) } else { format!("Ohne festes Datum · Ziel: Note {}", k.ziel) }}</p></header>
+        let wann = if k.termin { format!("{} · {} · Ziel: Note {}", noch(k.tage), tag_text(k.datum), k.ziel) } else { format!("Ohne festes Datum · Ziel: Note {}", k.ziel) };
+        let (oben, unterzeile) = if l.im_fach { (k.titel.clone(), wann.clone()) } else { (format!("{} von {} Einheiten geschafft", k.einheiten_fertig, k.einheiten), ziel) };
+        // Startet gleich, was dran ist: am PC oben, am Handy in einer Leiste unten.
+        let los = move |s: &Station, text: String| { let o = ort(s); view! { <button type="button" class="haupt" disabled=move || o.1 != StationsArt::Aufgaben && !l.bereit() on:click=move |_| l.starte(o)>{text}</button> } };
+        view! { <div class="lernraum pfadseite" class:im-fach=l.im_fach>
+            {(!l.im_fach).then(|| view! { <header class="pfad-kopf"><h1>{k.titel.clone()}</h1><p>{wann}</p></header> })}
             <div class="pfad-stand glas">
                 <svg class="ring" viewBox="0 0 48 48" role="img" aria-label=format!("{} Prozent geschafft", k.fortschritt)><circle cx="24" cy="24" r="20"/><circle class="voll" cx="24" cy="24" r="20" style=format!("stroke-dasharray:{r:.1};stroke-dashoffset:{:.1}", r * (1.0 - f64::from(k.fortschritt) / 100.0))/><text x="24" y="28.5">{format!("{}%", k.fortschritt)}</text></svg>
-                <div><strong>{format!("{} von {} Einheiten geschafft", k.einheiten_fertig, k.einheiten)}</strong><span>{ziel}</span></div>
-                {jetzt.as_ref().map(|(_, _, s)| { let o = ort(s); view! { <button type="button" class="rund" aria-label="Zur aktuellen Station" on:click=move |_| hin(o)><Symbol name="vor"/></button> } })}
+                <div><strong>{oben}</strong><span>{unterzeile}</span></div>
+                {jetzt.as_ref().filter(|_| l.im_fach).map(|(_, _, s)| los(s, "Weiter".into()))}
+                {jetzt.as_ref().filter(|_| !l.im_fach).map(|(_, _, s)| { let o = ort(s); view! { <button type="button" class="rund" aria-label="Zur aktuellen Station" on:click=move |_| hin(o)><Symbol name="vor"/></button> } })}
             </div>
             <p class="fehler" role="alert">{l.fehler}</p>
             <Neues l p=p.clone()/>
-            <Raete rat=p.rat.clone() titel="Das wiederholst du am besten" im_pfad=true/>
+            {(!l.im_fach).then(|| view! { <Raete rat=p.rat.clone() titel="Das wiederholst du am besten" im_pfad=true/> })}
+            {(ab > 0).then(|| view! { <button type="button" class="alt klein frueher" on:click=move |_| alles.set(true)>{if ab == 1 { "Eine frühere Einheit zeigen".to_string() } else { format!("{ab} frühere Einheiten zeigen") }}</button> })}
             <ol class="strecke" style=format!("height:{}px", y + 30)>
                 <svg class="band" aria-hidden="true" viewBox=format!("0 0 100 {}", y + 30) preserveAspectRatio="none"><path class="rand" d=band.clone() vector-effect="non-scaling-stroke"/><path d=band vector-effect="non-scaling-stroke"/><path class="spur" d=gegangen vector-effect="non-scaling-stroke"/></svg>
                 {teile}
             </ol>
             <Medaillen k=k.clone()/>
+            {l.im_fach.then(|| view! { <Raete rat=p.rat.clone() titel="Das wiederholst du am besten" im_pfad=true/> })}
+            {jetzt.as_ref().filter(|_| l.im_fach).map(|(_, e, s)| view! { <div class="fussleiste glas">{los(s, format!("Weiter: {}", worum(e, s)))}</div> })}
             <Plan l p/>
         </div> }.into_any()
     }
@@ -331,10 +345,10 @@ fn Blatt(l: Lauf, auf: RwSignal<Option<Ort>>) -> impl IntoView {
             let davor = dran(&p);
             view! { <div class="sperre"><Symbol name="schloss"/><p>{match &davor {
                 _ if wartet => "Die Probearbeit wird noch geschrieben. Schau später noch einmal vorbei.".to_string(),
-                Some((i, e, d)) => format!("Noch gesperrt. Schaffe zuerst „{}“ in {}.{}", name(d), if e.nr == 0 { "„Auf ins Ziel“".into() } else { einheit_name(*i, e) }, if s.art == StationsArt::Aufgaben && p.kurz.termin { " Spätestens am Tag vor der Arbeit öffnet sie sich von selbst." } else { "" }),
+                Some((i, e, d)) => format!("Noch gesperrt. Schaffe zuerst „{}“ in {}.", name(d), if e.nr == 0 { "„Auf ins Ziel“".into() } else { einheit_name(*i, e) }),
                 None => "Noch gesperrt.".into(),
             }}</p></div>
-            {davor.map(|(_, _, d)| { let ziel = ort(&d); view! { <button type="button" class="haupt" on:click=move |_| { auf.set(None); hin(ziel) }>"Dorthin"</button> } })} }.into_any()
+            {davor.filter(|_| !wartet).map(|(_, _, d)| { let ziel = ort(&d); view! { <button type="button" class="haupt" on:click=move |_| { auf.set(None); hin(ziel) }>"Dorthin"</button> } })} }.into_any()
         } else {
             let text = match (s.stand, s.art) { (StationsStand::Geschafft, StationsArt::Heute) => return Some(view! { <Kopf i e=e.clone() s=s.clone()/><p>"Für heute erledigt ✓ Morgen kommt neue Wiederholung dazu, wenn etwas fällig ist."</p><button type="button" class="alt" on:click=move |_| auf.set(None)>"Schließen"</button> }.into_any()), (StationsStand::Geschafft, _) => "Noch einmal machen", _ if begonnen(&s).is_some() => "Weitermachen", _ => "Jetzt starten" };
             view! { <button type="button" class="dg-knopf" disabled=move || o.1 != StationsArt::Aufgaben && !l.bereit() on:click=move |_| { auf.set(None); l.starte(o) }>{text}</button> }.into_any()

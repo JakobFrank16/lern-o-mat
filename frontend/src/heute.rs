@@ -7,7 +7,7 @@ use leptos::task::spawn_local;
 
 const MONATE: [&str; 12] = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 
-fn in_tagen(t: i64) -> String { match t { 0 => "heute".into(), 1 => "morgen".into(), 2 => "übermorgen".into(), t if t > 0 => format!("in {t} Tagen"), -1 => "gestern".into(), t => format!("vor {} Tagen", -t) } }
+pub fn in_tagen(t: i64) -> String { match t { 0 => "heute".into(), 1 => "morgen".into(), 2 => "übermorgen".into(), t if t > 0 => format!("in {t} Tagen"), -1 => "gestern".into(), t => format!("vor {} Tagen", -t) } }
 
 fn kalenderblatt(d: chrono::NaiveDate) -> impl IntoView { view! { <span class="kalenderblatt" aria-hidden="true"><small>{MONATE[d.month0() as usize]}</small><b>{d.day()}</b></span> } }
 
@@ -47,7 +47,7 @@ pub fn Seite() -> impl IntoView {
                 <div class="zettel"><h2>"Deine Arbeiten"</h2>
                     {h.termine.is_empty().then(|| view! { <p class="leise">"Trag ein, wann du was schreibst. Dann siehst du hier, was zuerst dran ist."</p> })}
                     {h.termine.into_iter().map(|t| view! { <Zeile t danach/> }).collect_view()}
-                    {move || if neu.get() { view! { <Formular t=None fertig=danach/> }.into_any() } else { view! { <button type="button" class="alt" on:click=move |_| neu.set(true)>"Arbeit eintragen"</button> }.into_any() }}
+                    {eintragen(neu, danach)}
                 </div>
             }
         })}
@@ -55,14 +55,43 @@ pub fn Seite() -> impl IntoView {
     }
 }
 
+fn eintragen(neu: RwSignal<bool>, danach: Callback<()>) -> impl IntoView {
+    move || if neu.get() { view! { <Formular t=None fertig=danach/> }.into_any() } else { view! { <button type="button" class="alt" on:click=move |_| neu.set(true)>"Arbeit eintragen"</button> }.into_any() }
+}
+
+/// Seite „Arbeiten“ neben den Fächern: was noch kommt, was schon war und die Probearbeiten zum Üben.
 #[component]
-fn Zeile(t: Termin, danach: Callback<()>) -> impl IntoView {
+pub fn Arbeiten() -> impl IntoView {
+    let g = lade::<Heute>("/api/heute");
+    let (neu, auf) = (RwSignal::new(false), RwSignal::new(None::<i64>));
+    let danach = Callback::new(move |()| { neu.set(false); auf.set(None); g.neu(); crate::faecher::auffrischen() });
+    view! { <h1>"Arbeiten"</h1>
+        {g.zeige(move |h| view! {
+            {h.vorbei.iter().filter(|t| offen(t)).cloned().map(|t| view! { <div class="zettel"><h2>{format!("Wie lief es in {}?", t.fach)}</h2><p class="leise">{format!("{}, {}", t.titel, in_tagen((t.datum - heute()).num_days()))}</p><Danach t fertig=danach/></div> }).collect_view()}
+            <div class="zettel"><h2>"Kommen noch"</h2>
+                {h.termine.is_empty().then(|| view! { <p class="leise">"Trag ein, wann du was schreibst. Dann steht dieses Fach bei dir ganz oben."</p> })}
+                {h.termine.into_iter().map(|t| view! { <Zeile t danach planen=true/> }).collect_view()}
+                {eintragen(neu, danach)}
+            </div>
+            <a class="zettel weiter-karte" href="#/arbeiten"><Symbol name="aufgaben"/><span><strong>"Probearbeiten"</strong><small>"Üben wie in der Schule, jederzeit"</small></span><Symbol name="vor"/></a>
+            {(!h.vorbei.is_empty()).then(|| view! { <div class="zettel"><h2>"Geschrieben"</h2>{geschrieben(h.vorbei, auf, danach)}</div> })}
+        })}
+        <p class="leise">"Das siehst nur du."</p>
+    }
+}
+
+#[component]
+fn Zeile(t: Termin, danach: Callback<()>, /// Ohne Lernpfad führt die Zeile zum Planen, ändern lässt sie sich mit dem Stift.
+    #[prop(optional)] planen: bool) -> impl IntoView {
     let auf = RwSignal::new(false);
     let tage = (t.datum - heute()).num_days();
     let innen = view! { {kalenderblatt(t.datum)}<span class="breit"><strong>{format!("{}: {}", t.fach, t.titel)}</strong><br/><span class="leise">{format!("{} · {}", tag_text(t.datum), in_tagen(tage))}</span>
         {t.fortschritt.map(|p| view! { <span class="balken" role="img" aria-label=format!("{p} Prozent gelernt")><i style=format!("width:{p}%")></i></span> })}</span> };
     match t.pfad {
         Some(p) => view! { <a class="zeile termin" href=format!("#/pfad/{p}")>{innen}<Symbol name="vor"/></a> }.into_any(),
+        None if planen => { let t = StoredValue::new(t); view! { <div class="zeile termin">{innen}<a class="knopf klein" href=t.with_value(|t| crate::faecher::adresse(&t.fach, "pfad", 0))>"Planen"</a>
+                <button type="button" class="rund" aria-label="Arbeit ändern" aria-expanded=move || auf.get().to_string() on:click=move |_| auf.update(|a| *a = !*a)><Symbol name="stift"/></button></div>
+            {move || auf.get().then(|| view! { <Formular t=Some(t.get_value()) fertig=danach/> })} }.into_any() }
         None => { let t = StoredValue::new(t); view! { <button type="button" class="zeile termin" aria-expanded=move || auf.get().to_string() on:click=move |_| auf.update(|a| *a = !*a)>{innen}<Symbol name="stift"/></button>
             {move || auf.get().then(|| view! { <Formular t=Some(t.get_value()) fertig=danach/> })} }.into_any() }
     }
@@ -119,30 +148,39 @@ pub fn Geschrieben() -> impl IntoView {
     let g = lade::<Heute>("/api/heute");
     let auf = RwSignal::new(None::<i64>);
     let danach = Callback::new(move |()| { auf.set(None); g.neu() });
-    move || g.wert.get().and_then(Result::ok).map(|h| h.vorbei).filter(|v| !v.is_empty()).map(|v| view! { <div class="zettel"><h2>"Arbeiten in der Schule"</h2>
-        {v.into_iter().map(|t| { let (id, t2) = (t.id, StoredValue::new(t.clone())); view! {
+    move || g.wert.get().and_then(Result::ok).map(|h| h.vorbei).filter(|v| !v.is_empty()).map(|v| view! { <div class="zettel"><h2>"Arbeiten in der Schule"</h2>{geschrieben(v, auf, danach)}</div> })
+}
+
+/// Geschriebene Arbeiten zum Aufklappen. `auf`: welche gerade offen ist.
+fn geschrieben(v: Vec<Termin>, auf: RwSignal<Option<i64>>, danach: Callback<()>) -> impl IntoView {
+    v.into_iter().map(|t| { let (id, t2) = (t.id, StoredValue::new(t.clone())); view! {
             <button type="button" class="zeile termin" aria-expanded=move || (auf.get() == Some(id)).to_string() on:click=move |_| auf.update(|a| *a = if *a == Some(id) { None } else { Some(id) })>
                 {kalenderblatt(t.datum)}<span class="breit"><strong>{format!("{}: {}", t.fach, t.titel)}</strong>{(!t.dran.is_empty()).then(|| view! { <br/><span class="leise">{t.dran.clone()}</span> })}</span>
                 <span class="rechts">{if t.note.is_empty() { view! { <span class="schild">"Note eintragen"</span> }.into_any() } else { view! { <span class="schild gut">{format!("Note {}", t.note)}</span> }.into_any() }}{t.probe.clone().map(|p| view! { <small class="leise">{format!("Probearbeit {p}")}</small> })}</span></button>
-            {move || (auf.get() == Some(id)).then(|| view! { <Danach t=t2.get_value() fertig=danach/> })} } }).collect_view()}</div> })
+            {move || (auf.get() == Some(id)).then(|| view! { <Danach t=t2.get_value() fertig=danach/> })} } }).collect_view()
 }
 
 // ── Fehlerheft ────────────────────────────────────────────────────────────
 
 #[component]
-pub fn Fehlerheft() -> impl IntoView {
+pub fn Fehlerheft(/// Nur dieses Fach, leer für alle.
+    #[prop(into)] fach: String) -> impl IntoView {
     let fehler = RwSignal::new(String::new());
     let ueben = move |zettel: Option<i64>| spawn_local(async move { match sende::<Runde>("POST", "/api/fehlerheft", &zettel).await { Ok(r) => gehe(&format!("/quizrunde/{}", r.id)), Err(e) => { let _ = fehler.try_set(e); } } });
-    view! { <h1>"Fehlerheft"</h1>
+    let nur = StoredValue::new(fach);
+    view! { <h1>{nur.with_value(|f| if f.is_empty() { "Fehlerheft".to_string() } else { format!("Fehlerheft: {f}") })}</h1>
         <p class="leise">"Hier sammeln sich Aufgaben, die noch nicht gestimmt haben. Stimmt eine an zwei verschiedenen Tagen, ist sie wieder weg."</p>
         <p class="fehler" role="alert">{fehler}</p>
         {lade::<Vec<HeftEintrag>>("/api/fehlerheft").zeige(move |mut l| {
+            nur.with_value(|f| if !f.is_empty() { l.retain(|e| e.fach == *f) });
             if l.is_empty() { return view! { <div class="zettel"><h2>"Kein offener Fehler ✓"</h2><p>"Stimmt im Quiz, im Lernpfad oder in einer Probearbeit etwas nicht, findest du es hier wieder."</p><a class="knopf" href="#/quiz">"Quiz starten"</a></div> }.into_any(); }
             let offen = l.iter().filter(|e| !e.heute).count();
             l.sort_by(|a, b| (&a.fach, a.zettel).cmp(&(&b.fach, b.zettel)));
             let mehrere = l.first().map(|e| e.zettel) != l.last().map(|e| e.zettel);
+            // Der Server mischt entweder alle Lernzettel oder nimmt genau einen.
+            let (alle, einer) = (nur.with_value(String::is_empty) || !mehrere, (!mehrere).then(|| l[0].zettel));
             view! {
-                {if offen > 0 { view! { <button type="button" class="haupt" on:click=move |_| ueben(None)>{if offen == 1 { "1 Aufgabe jetzt üben".to_string() } else { format!("{} Aufgaben jetzt üben", offen.min(FEHLER_JE_RUNDE)) }}</button> }.into_any() } else { view! { <p class="box">"Für heute hast du alle geübt. Morgen zählt es wieder."</p> }.into_any() }}
+                {if offen > 0 && !alle { ().into_any() } else if offen > 0 { view! { <button type="button" class="haupt" on:click=move |_| ueben(einer)>{if offen == 1 { "1 Aufgabe jetzt üben".to_string() } else { format!("{} Aufgaben jetzt üben", offen.min(FEHLER_JE_RUNDE)) }}</button> }.into_any() } else { view! { <p class="box">"Für heute hast du alle geübt. Morgen zählt es wieder."</p> }.into_any() }}
                 {l.chunk_by(|a, b| a.zettel == b.zettel).map(|z| { let id = z[0].zettel; view! { <div class="zettel"><h2>{z[0].titel.clone()}</h2><p class="leise">{z[0].fach.clone()}</p>
                     {z.iter().cloned().map(|e| { let (a, punkt) = (e.aufgabe, if e.gut == 0 { "lage-punkt ueben" } else { "lage-punkt unterwegs" }); view! { <details class="antwort-zeile"><summary><span class=punkt></span><span>{a.text.clone()}<br/><small class="leise">{format!("{} · {}{}", e.thema, if e.mal == 1 { "1-mal falsch".to_string() } else { format!("{}-mal falsch", e.mal) }, if e.gut > 0 { ", einmal schon richtig" } else { "" })}</small></span></summary>
                         {(!a.material.is_empty()).then(|| view! { <p class="material abschrift">{a.material.clone()}</p> })}

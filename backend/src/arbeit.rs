@@ -37,16 +37,16 @@ fn erreicht(punkte: &[Option<f64>], aufgaben: &[Aufgabe]) -> Option<f64> {
 fn liste(m: &Mitte, n: &Nutzer, wo: &str, zettel: i64) -> R<Vec<ProbearbeitKurz>> {
     let s = schluessel(m, n)?;
     let mut aus = vec![];
-    for (id, titel, gesamt, aufgaben, schwer, eigen, stufe, minuten) in m.db.alle(&format!("SELECT p.id, p.titel, p.gesamt, p.aufgaben, p.schwer, p.nutzer IS NOT NULL, p.stufe, p.minuten FROM probearbeiten p JOIN lernzettel z ON z.id = p.zettel
+    for (id, titel, gesamt, aufgaben, schwer, eigen, stufe, minuten, fach) in m.db.alle(&format!("SELECT p.id, p.titel, p.gesamt, p.aufgaben, p.schwer, p.nutzer IS NOT NULL, p.stufe, p.minuten, z.fach FROM probearbeiten p JOIN lernzettel z ON z.id = p.zettel
             WHERE p.pfad IS NULL AND (?2 = 0 OR {wo}) AND (p.nutzer = ?1 OR {}) AND {} ORDER BY p.gesamt DESC, p.nutzer IS NULL, p.schwer, p.id DESC", probe_sichtbar("p"), arbeit_sichtbar()), [n.0.id, zettel],
-        |r| Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get::<_, bool>(2)?, r.get::<_, String>(3)?, r.get::<_, bool>(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))? {
+        |r| Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get::<_, bool>(2)?, r.get::<_, String>(3)?, r.get::<_, bool>(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)))? {
         let aufgaben: Vec<Aufgabe> = aus_json(&aufgaben);
         let bearbeitungen = m.db.alle("SELECT id, abgegeben, punkte, am FROM bearbeitungen WHERE probearbeit = ? AND nutzer = ? ORDER BY id DESC", [id, n.0.id], |r| {
             let hat = erreicht(&aus_json::<Vec<Option<f64>>>(&r.get::<_, String>(2)?), &aufgaben);
             Ok(BearbeitungKurz { id: r.get(0)?, abgegeben: r.get(1)?, note: hat.and_then(|h| s.note(h, moeglich(&aufgaben))), prozent: hat.map(|h| prozent(h, moeglich(&aufgaben))), am: r.get(3)? })
         })?;
         // Arbeiten der alten Art nur noch für die, die sie schon angefangen haben.
-        if gesamt || !bearbeitungen.is_empty() { aus.push(ProbearbeitKurz { id, titel, alt: !gesamt, schwer, eigen, stufe, minuten, punkte: aufgaben.iter().map(|a| a.punkte).sum(), aufgaben: gruppen(&aufgaben).len() as u32, bearbeitungen }); }
+        if gesamt || !bearbeitungen.is_empty() { aus.push(ProbearbeitKurz { id, titel, fach, alt: !gesamt, schwer, eigen, stufe, minuten, punkte: aufgaben.iter().map(|a| a.punkte).sum(), aufgaben: gruppen(&aufgaben).len() as u32, bearbeitungen }); }
     }
     Ok(aus)
 }
@@ -55,10 +55,10 @@ fn liste(m: &Mitte, n: &Nutzer, wo: &str, zettel: i64) -> R<Vec<ProbearbeitKurz>
 pub fn zum_zettel(m: &Mitte, n: &Nutzer, zettel: i64) -> R<Vec<ProbearbeitKurz>> { liste(m, n, "CASE WHEN p.nutzer IS NULL THEN p.zettel = ?2 ELSE ?2 IN (SELECT value FROM json_each(p.mit)) END", zettel) }
 
 pub async fn alle(State(m): State<Mitte>, n: Nutzer) -> R<Json<Arbeiten>> {
-    let in_arbeit = m.db.alle("SELECT w.id, w.titel, a.status, a.fortschritt, coalesce(a.fehler, '') FROM arbeitswuensche w LEFT JOIN auftraege a ON a.art = 'eigenarbeit' AND a.ziel = w.id WHERE w.nutzer = ? GROUP BY w.id HAVING a.id IS NULL OR a.id = max(a.id) ORDER BY w.id", [n.0.id], |r| {
+    let in_arbeit = m.db.alle("SELECT w.id, w.titel, a.status, a.fortschritt, coalesce(a.fehler, ''), coalesce((SELECT z.fach FROM lernzettel z WHERE z.id = json_extract(w.zettel, '$[0]')), '') FROM arbeitswuensche w LEFT JOIN auftraege a ON a.art = 'eigenarbeit' AND a.ziel = w.id WHERE w.nutzer = ? GROUP BY w.id HAVING a.id IS NULL OR a.id = max(a.id) ORDER BY w.id", [n.0.id], |r| {
         let status: Option<String> = r.get(2)?;
         let fehler: String = r.get(4)?;
-        Ok(ArbeitInArbeit { id: r.get(0)?, titel: r.get(1)?, meldung: r.get::<_, Option<String>>(3)?.unwrap_or_default(), fehler: if matches!(status.as_deref(), Some("wartet" | "laeuft")) { String::new() } else if fehler.is_empty() { "Das hat nicht geklappt.".into() } else { fehler } })
+        Ok(ArbeitInArbeit { id: r.get(0)?, titel: r.get(1)?, fach: r.get(5)?, meldung: r.get::<_, Option<String>>(3)?.unwrap_or_default(), fehler: if matches!(status.as_deref(), Some("wartet" | "laeuft")) { String::new() } else if fehler.is_empty() { "Das hat nicht geklappt.".into() } else { fehler } })
     })?;
     Ok(Json(Arbeiten { da: liste(&m, &n, "1", 0)?, in_arbeit }))
 }

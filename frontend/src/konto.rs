@@ -325,12 +325,13 @@ pub fn Verwaltung(admin: bool) -> impl IntoView {
         <div class="zettel">
             <h1>"Profil"</h1>
             <p>"Angemeldet als " <strong>{move || wer.get().map(|i| i.name)}</strong></p>
+            {move || crate::gestaltung::nach_faechern().then(|| view! { <a class="knopf alt" href="#/fortschritt">"Dein Fortschritt"</a> })}
             <button class="alt" on:click=move |_| stil.blatt.set(true)>"Aussehen und Schriftgröße"</button>
             <button class="alt" disabled=gesperrt on:click=abmelden>"Abmelden"</button>
             {gesperrt.then(|| view! { <p class="leise">"In der Vorschau ausgeschaltet."</p> })}
         </div>
         {admin.then(|| view! { <div class="zettel"><h2>"Verwaltung"</h2><p>"Anfragen, Gruppen, Freigaben, Links und KI."</p><a class="knopf" href="#/admin">"Verwaltung öffnen"</a><a class="knopf alt" href="#/admin/wuensche">"Lernzettel-Anfragen"</a></div> })}
-        {admin.then(|| view! { <ZweiterSchritt/> })}
+        {admin.then(|| view! { <crate::gestaltung::AnsichtWahl/> <ZweiterSchritt/> })}
         {(!admin).then(|| view! { <crate::anfragen::Einstieg/> })}
         <MeineSchule/>
     }

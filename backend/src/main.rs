@@ -250,6 +250,7 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/pfade/{id}/antwort", post(durchgang::antworte))
         .route("/api/pfade/{id}/station", post(durchgang::schliesse))
         .route("/api/heute", get(termine::uebersicht))
+        .route("/api/faecher", get(termine::faecher))
         .route("/api/termine", post(termine::neu))
         .route("/api/termine/{id}", put(termine::aendern).delete(termine::weg))
         .route("/api/fehlerheft", get(fehlerheft::liste).post(fehlerheft::ueben))

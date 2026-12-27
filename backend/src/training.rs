@@ -34,9 +34,13 @@ fn zeige(l: Liste, s: &Staende) -> VokabelListe {
 }
 
 /// Wie viele Vokabeln heute in allen Listen dran sind. Unberührte Listen drängen niemanden.
-pub fn faellig(m: &Mitte, nutzer: i64) -> R<u32> {
-    let s = staende(m, nutzer)?;
-    Ok(listen(m, nutzer)?.iter().map(|l| karten(l, &s).iter().filter(|k| !k.neu).count() as u32).sum())
+pub fn faellig(m: &Mitte, nutzer: i64) -> R<u32> { Ok(faellig_je_fach(m, nutzer)?.values().sum()) }
+
+/// Dasselbe je Sprache, in der es Listen gibt.
+pub fn faellig_je_fach(m: &Mitte, nutzer: i64) -> R<BTreeMap<String, u32>> {
+    let (s, mut aus) = (staende(m, nutzer)?, BTreeMap::new());
+    for l in listen(m, nutzer)? { *aus.entry(l.fach.clone()).or_default() += karten(&l, &s).iter().filter(|k| !k.neu).count() as u32; }
+    Ok(aus)
 }
 
 pub async fn alle(State(m): State<Mitte>, n: Nutzer) -> R<Json<Vec<VokabelListe>>> { let s = staende(&m, n.0.id)?; Ok(Json(listen(&m, n.0.id)?.into_iter().map(|l| zeige(l, &s)).collect())) }

@@ -12,8 +12,8 @@
 
 /* ── Einstieg ── */
 .wege{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-bottom:24px}
-.weg-kachel{display:grid;align-content:start;gap:4px;padding:18px;border-radius:28px;color:var(--ink);text-decoration:none;background:linear-gradient(150deg,color-mix(in srgb,var(--f) 34%,var(--karte)),var(--karte) 75%);transition:scale .35s var(--feder);-webkit-tap-highlight-color:transparent}.weg-kachel:active{scale:.97}
-.weg-kachel strong{font-size:1.2rem;margin-top:12px;letter-spacing:-.02em;hyphens:auto}.weg-kachel small{color:var(--leise);line-height:1.3;font-size:.9rem}.weg-kachel .kachel-bild{background:color-mix(in srgb,var(--f) 28%,transparent);color:color-mix(in srgb,var(--f) var(--los),#000)}
+.weg-kachel{display:grid;align-content:start;gap:4px;padding:18px;border-radius:28px;color:var(--ink);text-decoration:none;background:linear-gradient(150deg,color-mix(in srgb,var(--fs) 34%,var(--karte)),var(--karte) 75%);transition:scale .35s var(--feder);-webkit-tap-highlight-color:transparent}.weg-kachel:active{scale:.97}
+.weg-kachel strong{font-size:1.2rem;margin-top:12px;letter-spacing:-.02em;hyphens:auto}.weg-kachel small{color:var(--leise);line-height:1.3;font-size:.9rem}.weg-kachel .kachel-bild{background:color-mix(in srgb,var(--fs) 28%,transparent);color:color-mix(in srgb,var(--fs) var(--los),#000)}
 .abschnitt-titel{margin:0 0 .3em}h3.fach{margin:.8em 0 .5em;color:var(--leise)}
 a.weiter-karte{display:flex;align-items:center;gap:14px}.weiter-karte span{flex:1;min-width:0}.weiter-karte small{display:block;color:var(--leise)}
 .stufe-wahl span{max-width:60%;text-align:right;line-height:1.25}

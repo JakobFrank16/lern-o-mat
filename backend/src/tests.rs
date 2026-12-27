@@ -266,7 +266,7 @@ async fn lernpfad_station_fuer_station() {
     assert_eq!(a.ruf("GET", &w, &admin, json!(null)).await.0, 404);
     let lade = || async { a.ruf("GET", &w, &kind, json!(null)).await.1 };
     let p = lade().await;
-    assert_eq!(weg(&p), ["1 lernen dran", "2 lernen gesperrt", "0 pruefen gesperrt", "0 aufgaben gesperrt"]);
+    assert_eq!(weg(&p), ["1 lernen dran", "2 lernen gesperrt", "0 pruefen gesperrt", "0 aufgaben offen"], "die Probearbeit ist immer offen");
     assert_eq!((&p["kurz"]["einheiten"], &p["kurz"]["einheiten_fertig"], &p["kurz"]["heute_offen"], &p["kurz"]["fortschritt"]), (&json!(2), &json!(0), &json!(1), &json!(0)));
     let tag = |t: i64| json!((db::heute() + chrono::Duration::days(t)).to_string());
     assert_eq!((&p["einheiten"][0]["tag"], &p["einheiten"][1]["tag"]), (&tag(0), &tag(1)));
@@ -274,7 +274,9 @@ async fn lernpfad_station_fuer_station() {
 
     // Gesperrtes bleibt zu, auch wenn man es direkt anfragt.
     for (e, i) in [(1, 0), (2, 0)] { assert_eq!(mache_station(&a, &kind, &w, &s(e, i), 0).await.0, 409, "{e} {i}"); }
-    assert_eq!(a.ruf("POST", &format!("{w}/probe"), &kind, json!(null)).await.0, 409, "auch direkt gesperrt");
+    // Nur die Probearbeit geht schon jetzt, ohne dass sich am Weg etwas ändert.
+    assert_eq!(a.ruf("POST", &format!("{w}/probe"), &kind, json!(null)).await.0, 200, "auch bei unfertigem Lernpfad");
+    assert_eq!(weg(&lade().await), weg(&p));
     let erste = s(0, 0);
     for x in ["durchgang", "station"] { assert_eq!(a.ruf("POST", &format!("{w}/{x}"), &admin, ort(&erste)).await.0, 404, "fremder Pfad"); }
     assert_eq!(antworte(&a, &admin, &w, &erste, 0, "").await, 404, "fremder Pfad");
@@ -307,10 +309,10 @@ async fn lernpfad_station_fuer_station() {
     let s = dran(&lade().await);
     assert_eq!(mache_station(&a, &kind, &w, &s, 0).await.1, json!(3), "{s}");
     let p5 = lade().await;
-    assert_eq!(weg(&p5)[3..], ["0 pruefen dran", "0 aufgaben gesperrt"]);
+    assert_eq!(weg(&p5)[3..], ["0 pruefen dran", "0 aufgaben offen"]);
     assert_eq!(mache_station(&a, &kind, &w, &dran(&p5), 0).await.1, json!(3));
     let p6 = lade().await;
-    assert_eq!((&p6["probe"], dran(&p6)["art"].clone()), (&json!({"bereit": true, "geschrieben": false, "frei": true, "note": null}), json!("aufgaben")));
+    assert_eq!((&p6["probe"], dran(&p6)["art"].clone()), (&json!({"bereit": true, "geschrieben": false, "note": null}), json!("aufgaben")));
     assert_eq!((&p6["kurz"]["sterne"], &p6["kurz"]["sterne_moeglich"]), (&json!(9), &json!(9)));
     let (_, b) = a.ruf("POST", &format!("{w}/probe"), &kind, json!(null)).await;
     assert_eq!(b["thema"], json!("Buch"));
@@ -2467,6 +2469,37 @@ async fn termine_folgen_dem_lernpfad() {
     assert_eq!(heute().await["termine"][0]["titel"], "Klassenarbeit");
     assert_eq!(a.ruf("DELETE", &format!("/api/termine/{t}"), &kind, json!(null)).await.0, 204);
     assert_eq!(heute().await["termine"], json!([]));
+}
+
+#[tokio::test]
+async fn faecher_zeigen_nur_eigenes_und_das_dringende_zuerst() {
+    let a = App::neu();
+    let (admin, kind, z, _) = a.klasse().await;
+    let in_tagen = |n: i64| (db::heute() + chrono::Duration::days(n)).to_string();
+    let faecher = async |wer: &str| a.ruf("GET", "/api/faecher", wer, json!(null)).await;
+    assert_eq!(faecher("").await.0, 401);
+    assert_eq!(faecher(&kind).await, (200, json!([])), "ohne Freigabe gibt es kein Fach");
+    a.ruf("PUT", &format!("/api/zettel/{z}/freigabe"), &admin, json!({"freigegeben": true})).await;
+    let f = faecher(&kind).await.1;
+    assert_eq!((&f[0]["name"], &f[0]["prozent"], &f[0]["zettel"], &f[0]["pfade"], &f[0]["arbeit"]), (&json!("Deutsch"), &json!(null), &json!(1), &json!([]), &json!(null)));
+
+    // Eine Vokabelliste und eine Arbeit machen auch ohne Lernzettel ein Fach.
+    a.ruf("POST", "/api/vokabeln", &kind, json!({"titel": "Unit 1", "fach": "Englisch", "text": "house = Haus"})).await;
+    a.ruf("POST", "/api/termine", &kind, json!({"fach": "Sport", "titel": "", "datum": in_tagen(3)})).await;
+    a.ruf("POST", "/api/termine", &kind, json!({"fach": "Deutsch", "titel": "Selbst eingetragen", "datum": in_tagen(2)})).await;
+    let (_, id) = a.ruf("POST", "/api/pfade", &kind, json!({"titel": "Buch", "zettel": [z], "datum": in_tagen(2), "ziel": 2})).await;
+    let f = faecher(&kind).await.1;
+    assert_eq!(f.as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Deutsch", "Sport", "Englisch"], "die nächste Arbeit zuerst");
+    let p = &f[0]["pfade"][0];
+    assert_eq!((&p["kurz"]["id"], &p["zettel"], &p["weiter"]["heute"], &f[0]["prozent"]), (&id, &json!([z]), &json!(true), &json!(0)), "{f}");
+    let pfad = a.ruf("GET", &format!("/api/pfade/{id}"), &kind, json!(null)).await.1;
+    assert_eq!(p["weiter"]["titel"], pfad["einheiten"][0]["titel"]);
+    // Dieselbe Arbeit aus dem Lernpfad und von Hand steht nur einmal da. Geht der Lernpfad, ist die eigene wieder zu sehen.
+    let termine = async || a.ruf("GET", "/api/heute", &kind, json!(null)).await.1["termine"].as_array().unwrap().iter().map(|t| t["titel"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(termine().await, ["Buch", "Klassenarbeit"]);
+    assert!(faecher(&admin).await.1.as_array().unwrap().iter().all(|f| f["pfade"] == json!([]) && f["arbeit"].is_null()), "fremder Stand geht niemanden etwas an");
+    a.ruf("DELETE", &format!("/api/pfade/{id}"), &kind, json!(null)).await;
+    assert_eq!(termine().await, ["Selbst eingetragen", "Klassenarbeit"]);
 }
 
 #[tokio::test]

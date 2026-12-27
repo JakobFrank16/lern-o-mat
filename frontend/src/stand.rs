@@ -1,5 +1,5 @@
 //! Was sitzt und was noch fehlt: der Fortschritt über Lernpfad, Quiz und Probearbeiten.
-use crate::{gestaltung::wort, glas::Symbol, netz::*};
+use crate::{gestaltung::{nach_faechern, wort}, glas::Symbol, netz::*};
 use gemeinsam::*;
 use leptos::prelude::*;
 
@@ -20,7 +20,7 @@ pub fn lage_klasse(l: Lage) -> &'static str { match l { Lage::Ueben => "ueben", 
 pub fn themen_zeile(t: &Themenstand) -> impl IntoView + use<> {
     let k = t.koennen.unwrap_or(0);
     let besser = t.frueher.zip(t.koennen).map(|(f, k)| i32::from(k) - i32::from(f)).filter(|d| d.abs() >= 5);
-    view! { <div class=format!("themen-zeile {}", lage_klasse(t.lage))><div><span>{t.thema.clone()}</span><small>{t.lage.name()}</small></div>
+    view! { <div class=format!("themen-zeile {}", lage_klasse(t.lage))><div><span>{t.thema.clone()}</span><small>{if nach_faechern() && t.koennen.is_some() { format!("{k} %") } else { t.lage.name().to_string() }}</small></div>
         <span class="balken" role="img" aria-label=format!("{k} Prozent")><i style=format!("width:{k}%")></i></span>
         {besser.map(|d| view! { <p class="leise">{if d > 0 { format!("↑ {d} Prozentpunkte besser als zuvor") } else { format!("↓ {} Prozentpunkte schwächer als zuvor", -d) }}</p> })}</div> }
 }
@@ -67,7 +67,7 @@ pub fn Fortschritt() -> impl IntoView {
             let schwach: Vec<String> = s.arten.iter().filter(|a| a.koennen < 70).take(3).map(|a| format!("{} ({} %)", a.art.name(), a.koennen)).collect();
             let themen = StoredValue::new(s.themen.clone());
             view! {
-                <div class="lage-zahlen">{[(Lage::Sitzt, "haken"), (Lage::Unterwegs, "kurve"), (Lage::Ueben, "kreislauf")].map(|(l, n)| view! { <div class=lage_klasse(l)><Symbol name=n/><b>{zahl(l)}</b><small>{match l { Lage::Sitzt => "Themen sitzen", Lage::Unterwegs => "sind fast da", _ => "noch üben" }}</small></div> })}</div>
+                {if nach_faechern() { view! { <crate::faecher::Stand/> }.into_any() } else { view! { <div class="lage-zahlen">{[(Lage::Sitzt, "haken"), (Lage::Unterwegs, "kurve"), (Lage::Ueben, "kreislauf")].map(|(l, n)| view! { <div class=lage_klasse(l)><Symbol name=n/><b>{zahl(l)}</b><small>{match l { Lage::Sitzt => "Themen sitzen", Lage::Unterwegs => "sind fast da", _ => "noch üben" }}</small></div> })}</div> }.into_any() }}
                 <Raete rat=s.rat.clone() titel="Das hilft dir jetzt"/>
                 {(!s.verlauf.is_empty()).then(|| verlauf(&s.verlauf))}
                 <div class="zettel"><h2>"Deine Themen"</h2>{move || zettel.wert.get().and_then(Result::ok).map(|z| z.into_iter().filter_map(|z| {

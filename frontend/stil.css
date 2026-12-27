@@ -8,7 +8,7 @@
 :root[data-groesse=klein]{--taste:44px}:root[data-groesse=gross]{--taste:54px}
 :root[data-abstand=eng]{--innen:14px;--luecke:12px}:root[data-abstand=weit]{--innen:26px;--luecke:26px}
 :root[data-ecken=wenig]{--r:12px;--r2:14px;--r-knopf:12px}:root[data-ecken=mittel]{--r:20px;--r2:28px;--r-knopf:18px}
-:root[data-hinter=zart] body::after{opacity:.4}:root[data-hinter=ruhig] body::after{display:none}
+:root[data-hinter=zart] body::after{opacity:.16}:root[data-hinter=ruhig] body::after{display:none}
 :root[data-gross=ja]{--taste:60px}
 @media(prefers-reduced-transparency:reduce){:root,:root[data-glas]{--glas-deck:.95;--glas-blur:30px}}
 @media(prefers-contrast:more){:root,:root[data-glas]{--glas-deck:.96;--glas-rand:currentColor;--line:currentColor;--leise:var(--ink)}}
@@ -125,7 +125,7 @@ button.rund,a.rund{display:grid;place-items:center;flex:none;width:var(--taste);
 /* Inhalt läuft unter die Leisten und verblasst am Rand. */
 body::before{content:"";position:fixed;z-index:4;top:0;left:0;right:0;height:calc(84px + env(safe-area-inset-top));pointer-events:none;-webkit-backdrop-filter:blur(7px);backdrop-filter:blur(7px);background:color-mix(in srgb,var(--grund) 35%,transparent);-webkit-mask:linear-gradient(#000 35%,transparent);mask:linear-gradient(#000 35%,transparent)}
 /* Weiche, ruhende Farbe hinter den Karten: Ohne sie hätte das Glas nichts zu brechen. */
-body::after{content:"";position:fixed;z-index:-1;inset:0;pointer-events:none;background:radial-gradient(60vmax 45vmax at 0% 0%,var(--f1),transparent 70%),radial-gradient(55vmax 50vmax at 100% 30%,var(--f2),transparent 70%),radial-gradient(60vmax 45vmax at 0% 75%,var(--f3),transparent 70%),radial-gradient(50vmax 40vmax at 100% 100%,var(--f4),transparent 70%)}
+body::after{content:"";position:fixed;z-index:-1;inset:0;pointer-events:none;opacity:.36;background:radial-gradient(60vmax 45vmax at 0% 0%,var(--f1),transparent 70%),radial-gradient(55vmax 50vmax at 100% 30%,var(--f2),transparent 70%),radial-gradient(60vmax 45vmax at 0% 75%,var(--f3),transparent 70%),radial-gradient(50vmax 40vmax at 100% 100%,var(--f4),transparent 70%)}
 @media(prefers-contrast:more){body::after{display:none}}
 .tabs,.werkzeug{position:fixed;z-index:6;left:0;right:0;bottom:calc(12px + env(safe-area-inset-bottom));margin:auto;width:min(calc(100% - 2*var(--rand)),27rem)}
 .tabs{display:grid;grid-template-columns:repeat(var(--n),1fr);padding:4px;border-radius:999px;animation:werden .45s var(--ruhig);touch-action:none;-webkit-user-select:none;user-select:none;transition:translate .45s var(--ruhig),opacity .3s,scale .4s var(--feder)}
@@ -149,8 +149,7 @@ body:has(.werkzeug) .tabs{translate:0 130%;opacity:0;pointer-events:none}
 @media(min-width:60rem) and (min-height:34rem){.tabs{bottom:auto;top:calc(8px + env(safe-area-inset-top))}.tabs a{flex-direction:row;gap:6px;min-height:calc(var(--taste) - 6px);font-size:.85rem}.tabs{width:36rem}.tabs .symbol{width:1.25rem;height:1.25rem}body:has(.werkzeug) .tabs{translate:0 -130%}}
 /* Stetige Ecken, wo der Browser sie kann; Kapseln bleiben rund. */
 @supports(corner-shape:squircle){.zettel,.box,figure,.warnung,.blatt,textarea,select,.inhalt,input:not([type=checkbox],[type=range],[type=search]){corner-shape:squircle}.zettel,.vorn,.hinten{--r:var(--r2,42px)}}
-BE.abschnitt{text-align:center;margin:0;padding:8px 14px;border-radius:16px;background:var(--blau-bg)}
-.sterne i{font-style:normal;color:var(--line)}.sterne i.voll,.stern{color:var(--stern)}.gross{font-size:3.2rem;line-height:1.1;text-align:center}UNG
+/* BEWEGUNG */
 @keyframes werden{from{opacity:0;scale:.92;-webkit-backdrop-filter:blur(0);backdrop-filter:blur(0)}}@keyframes hoch{from{translate:0 60%;opacity:0}}@keyframes ein{from{opacity:0}}
 @media(prefers-reduced-motion:reduce){*,::before,::after,::backdrop{transition:none!important;animation:none!important}.konfetti{display:none}}
 @media print{body::after{display:none}.oben,.tabs,.werkzeug,button,.knopf{display:none!important}body::before{display:none}.zettel{border:0;padding:0}}

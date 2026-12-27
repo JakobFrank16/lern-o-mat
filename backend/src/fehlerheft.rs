@@ -70,6 +70,13 @@ fn heft(m: &Mitte, n: &Nutzer) -> R<Vec<HeftEintrag>> {
     Ok(aus)
 }
 
+/// Offene Fehler je Fach.
+pub fn je_fach(m: &Mitte, n: &Nutzer) -> R<BTreeMap<String, u32>> {
+    let mut aus = BTreeMap::new();
+    for e in heft(m, n)? { *aus.entry(e.fach).or_default() += 1; }
+    Ok(aus)
+}
+
 /// Heute noch zu üben und insgesamt offen.
 pub fn zahlen(m: &Mitte, n: &Nutzer) -> R<(u32, u32)> { let h = heft(m, n)?; Ok((h.iter().filter(|e| !e.heute).count() as u32, h.len() as u32)) }
 

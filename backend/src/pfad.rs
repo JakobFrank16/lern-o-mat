@@ -231,7 +231,6 @@ pub fn pfad_ganz(m: &Mitte, n: &Nutzer, p: PfadRoh) -> R<Pfad> {
     let tage_bis = (p.datum - tag).num_days();
     let alle_gelernt = anzahl > 0 && geschafft == anzahl;
     let geprueft = l.fertig.contains_key(&(0, StationsArt::Pruefen));
-    let frei = geprueft || geschrieben || (p.termin && tage_bis <= 1) || (alle_gelernt && da.is_empty());
     if anzahl > 0 {
         let mut stationen = vec![];
         if !da.is_empty() {
@@ -260,12 +259,12 @@ pub fn pfad_ganz(m: &Mitte, n: &Nutzer, p: PfadRoh) -> R<Pfad> {
             + usize::from(!alle_gelernt && p.termin && tage_bis <= 1 && bereit && !geschrieben),
     };
 
-    // Erst wiederholen, dann die erste offene Station. Nur die Probearbeit darf man vorziehen.
+    // Erst wiederholen, dann die erste offene Station. Nur die Probearbeit ist immer offen, auch wenn der Rest noch nicht geschafft ist.
     let wo = einheiten.iter().position(|e| !e.fertig && offen_in(e) > 0);
     let mut dran_vergeben = !offene.is_empty();
     for s in einheiten.iter_mut().flat_map(|e| &mut e.stationen).filter(|s| s.stand != StationsStand::Geschafft) {
         if s.art == StationsArt::Aufgaben {
-            if bereit && frei { s.stand = if dran_vergeben { StationsStand::Offen } else { StationsStand::Dran }; dran_vergeben = true; }
+            if bereit { s.stand = if dran_vergeben { StationsStand::Offen } else { StationsStand::Dran }; dran_vergeben = true; }
         } else if !dran_vergeben { s.stand = StationsStand::Dran; dran_vergeben = true; }
     }
     if !heutige.is_empty() && let Some(e) = wo.or(einheiten.len().checked_sub(1)).and_then(|i| einheiten.get_mut(i)) {
@@ -277,7 +276,7 @@ pub fn pfad_ganz(m: &Mitte, n: &Nutzer, p: PfadRoh) -> R<Pfad> {
     let neue_themen = if p.wuensche.is_empty() || p.auto.is_some() { vec![] } else {
         themen_da(m, n)?.into_iter().filter(|t| !p.zettel.contains(&t.id) && p.wuensche.iter().any(|w| lernpfad::meint(w, &t.thema))).collect()
     };
-    let probe = PfadProbe { bereit, geschrieben, frei, note: letzte.and_then(|b| bearbeitung(m, n, b).ok()).and_then(|b| b.note) };
+    let probe = PfadProbe { bereit, geschrieben, note: letzte.and_then(|b| bearbeitung(m, n, b).ok()).and_then(|b| b.note) };
     let kurz = PfadKurz { id: p.id, titel: p.titel, datum: p.datum, ziel: p.ziel, tage: tage_bis, fortschritt, heute_offen: heute_offen as u32, sterne, sterne_moeglich, einheiten: anzahl, einheiten_fertig: geschafft,
         auto: p.auto, termin: p.termin, bleibt: ((p.benutzt + BEHALTEN_TAGE * lernen::TAG - jetzt()) / lernen::TAG).max(if p.termin { tage_bis } else { 0 }).max(0) };
     let rat = crate::stand::rat_im_pfad(m, n, p.id, &l.material.kapitel.iter().map(|(z, k)| (*z, k.id, k.thema.clone())).collect::<Vec<_>>())?;
@@ -441,7 +440,6 @@ fn neueste_arbeit(m: &Mitte, n: &Nutzer, zettel: i64) -> R<Option<i64>> {
 pub async fn pfad_probe(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<Json<Bearbeitung>> {
     let p = pfad_ganz(&m, &n, pfad_roh(&m, &n, id)?)?;
     if !p.probe.bereit { return Err(Fehler(StatusCode::CONFLICT, "Die Probearbeit wird noch geschrieben.".into())); }
-    if !p.probe.frei { return Err(Fehler(StatusCode::CONFLICT, "Die Probearbeit ist noch gesperrt.".into())); }
     let mut quellen = vec![];
     for z in &p.zettel { quellen.extend(neueste_arbeit(&m, &n, z.id)?); }
     if let [eine] = quellen[..] { return oeffne(&m, &n, eine); }

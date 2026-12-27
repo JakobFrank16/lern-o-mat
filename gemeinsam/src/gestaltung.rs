@@ -8,11 +8,13 @@ pub const FARBEN: &[(&str, &str, &str)] = &[
     ("Blau", "#0066d6", "#4da3ff"), ("Grün", "#147a3d", "#5fd48a"), ("Türkis", "#00707a", "#4fd0dc"), ("Violett", "#7a3fd1", "#b794ff"),
     ("Rosa", "#b81f66", "#ff8fbe"), ("Rot", "#b92b2b", "#ff8f87"), ("Orange", "#9c4c00", "#ffab5c"), ("Grau", "#4a5568", "#a9b8cf"),
 ];
-pub const HINTERGRUND: &[&str] = &["Bunt", "Zart", "Ruhig"];
+pub const HINTERGRUND: &[&str] = &["Farbig", "Zart", "Ruhig"];
 pub const ABSTAND: &[&str] = &["Eng", "Normal", "Weit"];
 pub const ECKEN: &[&str] = &["Wenig", "Mittel", "Rund"];
 pub const GROESSE: &[&str] = &["Klein", "Normal", "Groß"];
 pub const LISTE: &[&str] = &["Liste", "Karten"];
+/// Aufbau der App. Bei „Früher“ gelten Menü, Übersicht und Lernseite von vor den Fächern.
+pub const ANSICHT: &[&str] = &["Fächer", "Früher"];
 
 pub const WILLKOMMEN_LAENGE: usize = 200;
 pub const TAB_LAENGE: usize = 12;
@@ -76,6 +78,8 @@ impl LernTeil {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Gestaltung {
+    /// Stelle in `ANSICHT`. Gilt als Einziges auch für den Admin.
+    pub ansicht: usize,
     /// Stellen in den Listen oben.
     pub farbe: usize,
     pub hintergrund: usize,
@@ -95,7 +99,7 @@ pub struct Gestaltung {
 
 impl Default for Gestaltung {
     fn default() -> Self {
-        Self { farbe: 0, hintergrund: 0, abstand: 1, ecken: 2, groesse: 1, liste: 0, tabs: Tab::ALLE.map(|tab| TabWahl { tab, name: tab.name().into(), da: true }).to_vec(),
+        Self { ansicht: 0, farbe: 0, hintergrund: 0, abstand: 1, ecken: 2, groesse: 1, liste: 0, tabs: Tab::ALLE.map(|tab| TabWahl { tab, name: tab.name().into(), da: true }).to_vec(),
             zettelseite: ZettelTeil::ALLE.to_vec(), lernseite: LernTeil::ALLE.to_vec(), willkommen: String::new(), texte: BTreeMap::new() }
     }
 }
@@ -114,6 +118,7 @@ impl Gestaltung {
     pub fn geprueft(mut self) -> Self {
         let s = Self::default();
         let stelle = |x: usize, l: usize, sonst: usize| if x < l { x } else { sonst };
+        self.ansicht = stelle(self.ansicht, ANSICHT.len(), s.ansicht);
         self.farbe = stelle(self.farbe, FARBEN.len(), s.farbe);
         self.hintergrund = stelle(self.hintergrund, HINTERGRUND.len(), s.hintergrund);
         self.abstand = stelle(self.abstand, ABSTAND.len(), s.abstand);
@@ -142,6 +147,8 @@ impl Gestaltung {
         let l: Vec<_> = self.tabs.iter().filter(|t| t.da || t.tab.pflicht()).cloned().collect();
         if l.is_empty() { Self::default().tabs } else { l }
     }
+    /// Die Ansicht nach Fächern gilt.
+    pub fn nach_faechern(&self) -> bool { self.ansicht == 0 }
     pub fn start(&self) -> Tab { self.sichtbare_tabs()[0].tab }
 }
 
@@ -173,10 +180,10 @@ mod tests {
 
     #[test]
     fn unsinn_macht_die_app_nicht_unbenutzbar() {
-        let g: Gestaltung = serde_json::from_str(r#"{"farbe": 99, "groesse": 7, "tabs": [{"tab": "chat", "name": "  ", "da": false}, {"tab": "fortschritt", "name": "Mein   Stand und noch mehr", "da": false}, {"tab": "chat"}],
+        let g: Gestaltung = serde_json::from_str(r#"{"ansicht": 5, "farbe": 99, "groesse": 7, "tabs": [{"tab": "chat", "name": "  ", "da": false}, {"tab": "fortschritt", "name": "Mein   Stand und noch mehr", "da": false}, {"tab": "chat"}],
             "lernseite": ["proben", "proben"], "texte": {"quiz": "Los", "gibtesnicht": "x", "pfad": "  "}}"#).unwrap();
         let g = g.geprueft();
-        assert_eq!((g.farbe, g.groesse), (0, 1));
+        assert_eq!((g.ansicht, g.farbe, g.groesse), (0, 0, 1));
         assert_eq!(g.tabs.iter().map(|t| (t.tab, t.name.as_str(), t.da)).collect::<Vec<_>>(),
             [(Tab::Chat, "Chat", true), (Tab::Fortschritt, "Mein Stand u", false), (Tab::Zettel, "Zettel", true), (Tab::Lernen, "Lernen", true), (Tab::Profil, "Profil", true)]);
         assert_eq!((g.start(), g.sichtbare_tabs().len()), (Tab::Chat, 4));

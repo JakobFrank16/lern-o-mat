@@ -39,13 +39,14 @@ pub fn Vokabeln() -> impl IntoView {
 }
 
 #[component]
-pub fn VokabelNeu() -> impl IntoView { view! { <h1>"Neue Vokabelliste"</h1><div class="zettel"><VokabelForm da=None fertig=Callback::new(|id: i64| ersetze(&format!("/vokabeln/{id}")))/></div> } }
+pub fn VokabelNeu(fach: String) -> impl IntoView { view! { <h1>"Neue Vokabelliste"</h1><div class="zettel"><VokabelForm da=None sprache=fach fertig=Callback::new(|id: i64| ersetze(&format!("/vokabeln/{id}")))/></div> } }
 
 /// Titel, Sprache und die Vokabeln als Text. Aus einem Lernzettel lassen sich die Begriffe holen und dann verbessern.
 #[component]
-fn VokabelForm(da: Option<VokabelListe>, fertig: Callback<i64>) -> impl IntoView {
+fn VokabelForm(da: Option<VokabelListe>, /// Was bei einer neuen Liste schon gewählt ist.
+    #[prop(optional)] sprache: String, fertig: Callback<i64>) -> impl IntoView {
     let id = da.as_ref().map(|d| d.id);
-    let (titel, fach) = (RwSignal::new(da.as_ref().map(|d| d.titel.clone()).unwrap_or_default()), RwSignal::new(da.as_ref().map_or(SPRACHEN[0].to_string(), |d| d.fach.clone())));
+    let (titel, fach) = (RwSignal::new(da.as_ref().map(|d| d.titel.clone()).unwrap_or_default()), RwSignal::new(da.as_ref().map(|d| d.fach.clone()).or(SPRACHEN.contains(&sprache.as_str()).then_some(sprache)).unwrap_or(SPRACHEN[0].into())));
     let (text, fehler) = (RwSignal::new(da.as_ref().map(|d| vokabeln::als_text(&d.vokabeln)).unwrap_or_default()), RwSignal::new(String::new()));
     let zettel = lade::<Vec<ZettelKurz>>("/api/zettel");
     let hole_begriffe = move |z: i64| spawn_local(async move { match hole::<Zettel>(&format!("/api/zettel/{z}")).await {

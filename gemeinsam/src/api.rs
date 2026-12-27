@@ -423,7 +423,7 @@ pub struct QuizErgebnis { pub richtig: u32, pub gesamt: u32, pub am: i64 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 /// `alt`: aus der Zeit, als Arbeiten nur ein Thema und eine Schwierigkeit hatten.
 /// `eigen`: selbst zusammengestellt, sieht nur diese Person. `stufe` 0: von leicht bis schwer.
-pub struct ProbearbeitKurz { pub id: i64, pub titel: String, pub alt: bool, pub schwer: bool, pub eigen: bool, pub stufe: u8, pub minuten: u32, pub punkte: u32, pub aufgaben: u32, pub bearbeitungen: Vec<BearbeitungKurz> }
+pub struct ProbearbeitKurz { pub id: i64, pub titel: String, #[serde(default)] pub fach: String, pub alt: bool, pub schwer: bool, pub eigen: bool, pub stufe: u8, pub minuten: u32, pub punkte: u32, pub aufgaben: u32, pub bearbeitungen: Vec<BearbeitungKurz> }
 
 /// Eine neue Probearbeit bestellen. `teilen`: für alle, die den Lernzettel haben (nur Admin, nur ein Lernzettel).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -433,7 +433,7 @@ pub const ARBEIT_MINUTEN: [u32; 3] = [45, 60, 90];
 
 /// Eine bestellte Arbeit, an der die KI noch schreibt oder bei der es nicht geklappt hat.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ArbeitInArbeit { pub id: i64, pub titel: String, pub meldung: String, pub fehler: String }
+pub struct ArbeitInArbeit { pub id: i64, pub titel: String, #[serde(default)] pub fach: String, pub meldung: String, pub fehler: String }
 
 /// Alle Probearbeiten, die die Person schreiben kann.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -773,6 +773,13 @@ pub struct Station {
     pub stand: StationsStand,
 }
 
+impl Station {
+    /// In einer Einheit ohne neuen Stoff heißt das Prüfen „Wiederholen“.
+    pub fn name(&self) -> &'static str {
+        match self.art { StationsArt::Heute => "Heute wiederholen", StationsArt::Lernen => "Lernen", StationsArt::Pruefen if self.einheit != 0 => "Wiederholen", StationsArt::Pruefen => "Lernstand prüfen", StationsArt::Aufgaben => "Probearbeit" }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PfadEinheit {
     pub nr: u32,
@@ -785,9 +792,9 @@ pub struct PfadEinheit {
     pub stationen: Vec<Station>,
 }
 
-/// Eine Arbeit über alle Lernzettel des Pfads. `bereit`: Die KI ist mit den Aufgaben fertig.
+/// Eine Arbeit über alle Lernzettel des Pfads. `bereit`: Die KI ist mit den Aufgaben fertig. Dann ist sie offen, egal wie weit man im Pfad ist.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PfadProbe { pub bereit: bool, pub geschrieben: bool, pub frei: bool, pub note: Option<String> }
+pub struct PfadProbe { pub bereit: bool, pub geschrieben: bool, pub note: Option<String> }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pfad {

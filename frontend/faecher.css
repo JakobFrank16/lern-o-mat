@@ -1,0 +1,51 @@
+/* ── Ansicht nach Fächern ── */
+.avatar{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:linear-gradient(140deg,#2f6fdc,#7a4fd6);color:#fff;font-weight:700;font-size:1rem}
+.oben a.rund{text-decoration:none}.tabs.ohne-wahl>i{opacity:0}
+.fach-bild{--g:46px;flex:none;display:grid;place-items:center;width:var(--g);height:var(--g);border-radius:calc(var(--g)*.32);background:color-mix(in srgb,var(--fs,#5b9dff) 26%,var(--karte));color:color-mix(in srgb,var(--fs,#5b9dff) 45%,var(--ink));letter-spacing:-.03em}.fach-bild b{font-size:calc(var(--g)*.36);line-height:1}.fach-bild .symbol{width:calc(var(--g)*.54);height:calc(var(--g)*.54)}.fach-bild.klein{--g:40px}
+.prozent{--g:46px;flex:none;position:relative;display:grid;place-items:center;width:var(--g);height:var(--g);border-radius:50%;background:conic-gradient(var(--rf) calc(var(--p)*1%),var(--line) 0);font-size:calc(var(--g)*.255);color:var(--ink);--rf:#2f7de1}.prozent::before{content:"";position:absolute;inset:calc(var(--g)*.11);border-radius:50%;background:var(--karte)}.prozent b{position:relative;letter-spacing:-.03em}.prozent.mittel{--rf:#e0a100}.prozent.viel{--rf:#2fb457}.prozent.leer{color:var(--leise)}
+.weiter-held,.fachkachel{background:linear-gradient(150deg,color-mix(in srgb,var(--fs) 38%,var(--karte)),var(--karte) 78%)}
+.weiter-held>div{display:flex;align-items:center;gap:14px;line-height:1.3}.weiter-held>div>span:last-child{min-width:0}.weiter-held strong{display:block;font-size:1.12rem;overflow-wrap:anywhere}.weiter-held small{color:var(--leise);font-size:.93rem}.weiter-held .fach-bild,.fachkachel .fach-bild{background:color-mix(in srgb,var(--karte) 60%,transparent)}
+.fachraster{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,10rem),1fr));gap:12px;margin-bottom:var(--luecke,18px)}
+.fachkachel{display:flex;flex-direction:column;min-height:138px;padding:15px;border-radius:min(26px,var(--r));color:inherit;text-decoration:none;line-height:1.3;transition:scale .35s var(--feder);-webkit-tap-highlight-color:transparent}.fachkachel:active{scale:.97}.fachkachel-kopf{display:flex;justify-content:space-between;align-items:flex-start}.fachkachel strong{font-size:1.08rem;margin-top:12px;hyphens:auto;overflow-wrap:anywhere}.fachkachel small{color:var(--leise);font-size:.9rem}
+/* Seite eines Fachs. Auf kleinen Bildschirmen ist immer nur ein Reiter zu sehen. */
+.fachkopf{display:flex;align-items:center;gap:14px;margin-bottom:16px;line-height:1.25}.fachkopf .breit{min-width:0}.fachkopf h1{margin:0;font-size:1.7rem;hyphens:auto}.fachkopf>.prozent{--g:54px}
+.reiterleiste{position:sticky;z-index:5;top:calc(68px + env(safe-area-inset-top));display:grid;grid-template-columns:repeat(var(--n),1fr);padding:4px;margin-bottom:16px;border-radius:99px;background:var(--karte);box-shadow:0 0 0 .5px var(--line),0 6px 18px rgb(20 30 60/.08)}.reiterleiste button{min-width:0;min-height:44px;margin:0;padding:6px 2px;background:none;color:var(--leise);font-size:min(.98rem,3.9vw)}.reiterleiste button[aria-selected=true]{background:var(--knopf);color:#fff}
+.chipreihe{display:flex;gap:8px;margin:0 calc(-1*var(--rand)) 14px;padding:0 var(--rand);overflow-x:auto;scrollbar-width:none}.chipreihe .thema{flex:none;max-width:16rem;white-space:nowrap}
+.fachseite:not([data-an=pfad]) .fach-mitte,.fachseite[data-an=pfad] .fach-rand,.fachseite:not([data-an=zettel]) [data-teil=zettel],.fachseite:not([data-an=vokabeln]) [data-teil=vokabeln],.fachseite:not([data-an=extra]) [data-teil=extra]{display:none}
+.planen{padding:14px 0 30px;text-align:center}.planen .spricht{text-align:left}.planen .zettel{text-align:left}
+.fach-rand .zettel>.zeile:first-of-type{border-top:0}.fach-rand .zeile>.zahl{position:static}
+.fach-rand .zeile>.fach-bild+.breit{min-width:0}
+/* Der Weg im Fach */
+.pfadseite.im-fach .pfad-stand{display:none}.im-fach .frueher{display:block;margin:0 auto 14px;background:var(--karte)}.im-fach .strecke{margin-bottom:22px;clip-path:inset(0 -50vw -60px)}
+.fussleiste{position:fixed;z-index:6;left:var(--rand);right:var(--rand);bottom:calc(12px + env(safe-area-inset-bottom));max-width:27rem;margin:auto;padding:6px;border-radius:calc(var(--taste)/2 + 6px);--glas-blur:18px;animation:werden .45s var(--ruhig)}.fussleiste :is(button.haupt,.knopf){margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+body:has(.fachseite[data-an=pfad] .fussleiste,.leseleiste) .tabs{translate:0 130%;opacity:0;pointer-events:none}
+.leseleiste .reihe{display:flex;align-items:center;gap:4px}.leseleiste .knopf{flex:1;min-width:0;padding-inline:14px}.leseleiste .ausklapp{width:auto}.leseleiste .ausklapp.auf{grid-template-rows:1fr;opacity:1}.leseleiste button.rund{flex:none}
+.ringe{display:grid;grid-template-columns:repeat(auto-fill,minmax(5.6rem,1fr));gap:14px 6px}.ringe a{display:grid;justify-items:center;gap:6px;font-size:.86rem;font-weight:600;color:inherit;text-decoration:none;text-align:center;min-width:0;overflow-wrap:anywhere}.ringe .prozent{--g:62px}
+.zeile.termin .knopf.klein{flex:none;margin:0}
+.seitenleiste{display:none}
+/* Eine Einheit bekommt den ganzen Platz. */
+:is(.fachseite,.leseseite):has(.assistent){display:block!important}.fachseite:has(.assistent)>:not(.fach-mitte),.fach-mitte:has(.assistent)>.chipreihe,.leseseite:has(.assistent)>.lese-mitte{display:none!important}
+@media(min-width:64rem){
+[data-ansicht=faecher] .tabs{display:none}
+.seitenleiste{position:fixed;z-index:6;inset:0 auto 0 0;width:16.5rem;padding:22px 14px 16px;display:flex;flex-direction:column;gap:2px;overflow-y:auto;background:color-mix(in srgb,var(--karte) 66%,transparent);border-right:1px solid var(--line)}
+.seitenleiste a{flex:none;display:flex;align-items:center;gap:11px;min-height:46px;padding:7px 12px;border-radius:14px;font-weight:600;line-height:1.25;color:var(--ink);text-decoration:none}.seitenleiste a>span:not(.fach-bild,.prozent,.avatar){flex:1;min-width:0;overflow-wrap:anywhere}.seitenleiste a:hover{background:var(--paper)}.seitenleiste a[aria-current]{background:var(--blau-bg);color:var(--blue)}.seitenleiste a>.symbol{width:21px;height:21px;margin:0 5px}
+.seitenleiste .fach-bild{--g:31px}.seitenleiste .prozent{--g:35px}.seitenleiste .avatar{width:31px;height:31px;font-size:.9rem}.seitenleiste small{display:block;color:var(--leise);font-weight:500;font-size:.82rem}.seitenleiste hr{width:calc(100% - 24px);margin:10px 12px;border:0;border-top:1px solid var(--line)}.seitenleiste .unten{margin-top:auto}.seitenleiste .zahl{position:static}
+.seitenleiste .seiten-marke{font-size:1.25rem;letter-spacing:-.02em;font-weight:700;background:none}
+body:has(.seitenleiste):not(:has(.assistent)){padding-left:16.5rem}body:has(.assistent) .seitenleiste{display:none}
+body:has(.seitenleiste) .oben{left:16.5rem;width:auto}body:has(.seitenleiste) .oben :is(.marke,.gruppe),body:has(.seitenleiste):has(.fachseite) .oben{display:none}
+body:has(.seitenleiste):is(:has(.oben .marke),:has(.fachseite)) main:not(:has(.assistent)){padding-top:28px;padding-bottom:40px}body:has(.seitenleiste):is(:has(.oben .marke),:has(.fachseite)) :is(.suche,.reiterleiste){top:14px}
+body:has(.seitenleiste):is(:has(.oben .marke),:has(.fachseite))::before{display:none}
+body:has(.seitenleiste) main:has(.fachraster){max-width:62rem}.fachraster{grid-template-columns:repeat(auto-fill,minmax(12.5rem,1fr));gap:16px}
+.weiter-held{display:flex;align-items:center;justify-content:space-between;gap:20px}.weiter-held>.knopf{flex:none;width:auto;margin:0;padding-inline:34px}.fach-rand .weiter-held{display:block}.fach-rand .weiter-held>.knopf{width:100%;margin-top:12px}
+.pfadseite.im-fach .pfad-stand{display:flex;top:14px}.pfadseite.im-fach .fussleiste{display:none}.im-fach .pfad-stand button.haupt{width:auto;margin:0;padding-inline:26px}
+body:has(.seitenleiste) .fussleiste{left:calc(16.5rem + var(--rand))}
+}
+@media(min-width:80rem){
+main:has(.fachseite):not(:has(.assistent)),main:has(.leseseite.mit-pfad):not(:has(.assistent)){max-width:76rem}
+.fachseite{display:grid;grid-template-columns:minmax(0,1fr) 22rem;column-gap:32px;align-items:start}.fachkopf{grid-column:1/-1}.reiterleiste{display:none}
+.fachseite .fach-mitte,.fachseite[data-an] .fach-rand,.fachseite[data-an] .fach-rand>[data-teil]{display:block}.chipreihe{margin-inline:0;padding-inline:0;flex-wrap:wrap}
+.leseseite.mit-pfad{display:grid;grid-template-columns:minmax(0,1fr) 23rem;column-gap:32px;align-items:start}
+.lese-rand{position:sticky;top:20px;max-height:calc(100dvh - 40px);overflow-y:auto;overscroll-behavior:contain;padding:4px 6px 20px;scrollbar-width:thin}body:has(.lese-rand) .fussleiste{right:calc(27rem)}.mit-pfad .leseleiste .knopf{display:none}.mit-pfad .leseleiste{width:fit-content;min-width:9rem}.mit-pfad .leseleiste .reihe{justify-content:center}.lese-rand:has(.assistent){position:static;max-height:none;overflow:visible;padding:0}
+}
+@media(max-width:22rem){.fachraster{gap:9px}.fachkachel{padding:12px}.fach-bild{--g:40px}.prozent{--g:42px}}
+@media print{.seitenleiste,.fussleiste,.reiterleiste,.lese-rand{display:none!important}body{padding:0!important}}

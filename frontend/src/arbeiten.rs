@@ -25,25 +25,34 @@ pub fn Karte(p: ProbearbeitKurz, #[prop(into)] name: String, fehler: RwSignal<St
 
 #[component]
 pub fn Liste() -> impl IntoView {
+    view! { <div class="lernraum">
+        <h1>"Probearbeiten"</h1>
+        <p class="leise">"Wie in der Schule: ganze Arbeiten mit Teilaufgaben, Zeit und Note. Die Lösungen siehst du erst nach der Abgabe."</p>
+        <a class="knopf haupt" href="#/neue-arbeit">"Neue Probearbeit zusammenstellen"</a>
+        <Arbeitsliste/>
+    </div> }
+}
+
+/// Bestellte und fertige Arbeiten. `fach`: nur diese, leer für alle.
+#[component]
+pub fn Arbeitsliste(#[prop(optional, into)] fach: String) -> impl IntoView {
+    let fach = StoredValue::new(fach);
     let g = lade::<Arbeiten>("/api/arbeiten");
     let fehler = RwSignal::new(String::new());
     let loesche = move |pfad: String| spawn_local(async move { match sende::<()>("DELETE", &pfad, &()).await { Ok(()) => g.neu(), Err(e) => fehler.set(e) } });
     let weg = Callback::new(move |id: i64| loesche(format!("/api/arbeiten/{id}")));
     // Solange die KI schreibt, ab und zu nachsehen.
     Effect::new(move |_| if g.wert.with(|w| matches!(w, Some(Ok(a)) if a.in_arbeit.iter().any(|x| x.fehler.is_empty()))) { set_timeout(move || g.neu(), std::time::Duration::from_secs(5)); });
-    view! { <div class="lernraum">
-        <h1>"Probearbeiten"</h1>
-        <p class="leise">"Wie in der Schule: ganze Arbeiten mit Teilaufgaben, Zeit und Note. Die Lösungen siehst du erst nach der Abgabe."</p>
-        <a class="knopf haupt" href="#/neue-arbeit">"Neue Probearbeit zusammenstellen"</a>
+    view! {
         <p class="fehler" role="alert">{fehler}</p>
-        {g.zeige(move |a| view! {
+        {g.zeige(move |mut a| { fach.with_value(|f| if !f.is_empty() { a.da.retain(|p| p.fach == *f); a.in_arbeit.retain(|p| p.fach == *f) }); view! {
             {a.in_arbeit.into_iter().map(|x| { let id = x.id; let kaputt = !x.fehler.is_empty(); view! { <div class="zettel in-arbeit" class:kaputt=kaputt role="status">
                 <strong>{x.titel}</strong><p class="leise">{if kaputt { x.fehler } else if x.meldung.is_empty() { "Deine Arbeit ist bestellt und wird gleich geschrieben. Du kannst die App solange schließen.".into() } else if x.meldung.contains("Rechner ist aus") { "Der KI-Rechner ist gerade aus. Sobald er wieder an ist, wird deine Arbeit geschrieben. Du kannst die App solange schließen.".into() } else { format!("{} Das dauert ein paar Minuten. Du kannst die App solange schließen.", if x.meldung.ends_with(['.', '!']) { x.meldung } else { format!("{}.", x.meldung) }) }}</p>
                 {(!kaputt).then(|| view! { <span class="laeuft-balken" aria-hidden="true"><i></i></span> })}
                 <button type="button" class="alt klein weg" on:click=move |_| loesche(format!("/api/arbeitswuensche/{id}"))>{if kaputt { "Entfernen" } else { "Abbrechen" }}</button></div> } }).collect_view()}
-            {if a.da.is_empty() { view! { <div class="zettel"><p>"Noch gibt es keine Probearbeit. Stell dir oben eine aus deinen Lernzetteln zusammen."</p></div> }.into_any() } else { view! { <div class="arbeiten">{a.da.into_iter().map(|p| { let name = p.titel.clone(); view! { <Karte p name fehler weg/> } }).collect_view()}</div> }.into_any() }}
-        })}
-    </div> }
+            {if a.da.is_empty() { view! { {fach.with_value(String::is_empty).then(|| view! { <div class="zettel"><p>"Noch gibt es keine Probearbeit. Stell dir oben eine aus deinen Lernzetteln zusammen."</p></div> })} }.into_any() } else { view! { <div class="arbeiten">{a.da.into_iter().map(|p| { let name = p.titel.clone(); view! { <Karte p name fehler weg/> } }).collect_view()}</div> }.into_any() }}
+        } })}
+    }
 }
 
 #[component]

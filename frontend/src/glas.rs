@@ -1,5 +1,5 @@
 //! Steuerungsebene: Symbole, Tab-Leiste, Lesewerkzeug und Einstellungen. Nur hier gibt es Liquid Glass.
-use crate::{gestaltung::gestalt, netz::*};
+use crate::{gestaltung::{gestalt, nach_faechern}, netz::*};
 use gemeinsam::{Gestaltung, Tab};
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, prelude::wasm_bindgen};
@@ -135,7 +135,7 @@ impl Stil {
 
 /// A−, Schieber und A+ für den Lesetext.
 #[component]
-fn SchriftRegler() -> impl IntoView {
+pub fn SchriftRegler() -> impl IntoView {
     let s = expect_context::<Stil>();
     view! { <div class="schrift">
         <button type="button" class="rund" aria-label="Lesetext kleiner" disabled={move || s.lese.get() <= KLEINSTE} on:click=move |_| s.groesser(-0.1)><span class="a-klein">"A−"</span></button>
@@ -198,18 +198,27 @@ fn tab_info(t: Tab) -> (&'static str, &'static [&'static str]) {
     }
 }
 
-/// Der erste Tab ist die Startseite. Reihenfolge und Namen kommen aus der Gestaltung.
+/// Das Menü in der Ansicht nach Fächern: Ziel, Symbol, Name und die Seiten, die dazu gehören. Profil und Verwaltung stehen oben rechts.
+const FAECHER_TABS: [(&str, &str, &str, &[&str]); 3] = [
+    ("#/", "stapel", "Fächer", &["faecher", "fach", "zettel", "lernen", "karten", "pfad", "neuer-pfad", "heute", "fehler", "vokabeln", "rechnen", "schreiben", "diagramme", "quiz"]),
+    ("#/termine", "kalender", "Arbeiten", &["termine", "arbeiten", "neue-arbeit"]),
+    ("#/chat", "chat", "Chat", &["chat"]),
+];
+
+/// Der erste Tab ist die Startseite. In der früheren Ansicht kommen Reihenfolge und Namen aus der Gestaltung.
 #[component]
 pub fn TabLeiste(pfad: RwSignal<Vec<String>>) -> impl IntoView {
     let tabs = Memo::new(move |_| gestalt().with(Gestaltung::sichtbare_tabs));
     let hier = Memo::new(move |_| pfad.with(|p| tabs.with(|l| {
-        let Some(t) = p.first() else { return 0 };
+        let Some(t) = p.first() else { return Some(0) };
+        if nach_faechern() { return FAECHER_TABS.iter().position(|x| x.3.contains(&t.as_str())); }
         // Gehört die Seite zu einem ausgeblendeten Tab, gilt der Zettel.
-        l.iter().position(|x| tab_info(x.tab).1.contains(&t.as_str())).or_else(|| l.iter().position(|x| x.tab == Tab::Zettel)).unwrap_or(0)
+        l.iter().position(|x| tab_info(x.tab).1.contains(&t.as_str())).or_else(|| l.iter().position(|x| x.tab == Tab::Zettel)).or(Some(0))
     })));
-    view! { <nav class="tabs glas" aria-label="Hauptmenü" style=("--n", move || tabs.with(Vec::len).to_string()) style=("--i", move || hier.get().to_string())>
+    view! { <nav class="tabs glas" aria-label="Hauptmenü" class:ohne-wahl=move || hier.get().is_none() style=("--n", move || if nach_faechern() { FAECHER_TABS.len() } else { tabs.with(Vec::len) }.to_string()) style=("--i", move || hier.get().unwrap_or(0).to_string())>
         <i class="tropfen" aria-hidden="true"></i>
-        {move || tabs.get().into_iter().enumerate().map(|(i, t)| view! { <a href=if i == 0 { "#/".to_string() } else { format!("#/{}", t.tab.weg()) } draggable="false" aria-current=move || (hier.get() == i).then_some("page")><Symbol name=tab_info(t.tab).0/><span>{t.name}</span></a> }).collect_view()}
+        {move || nach_faechern().then(|| FAECHER_TABS.iter().enumerate().map(|(i, (ziel, bild, name, _))| view! { <a href=*ziel draggable="false" aria-current=move || (hier.get() == Some(i)).then_some("page")><Symbol name=bild/><span>{*name}</span></a> }).collect_view())}
+        {move || (!nach_faechern()).then(|| tabs.get().into_iter().enumerate().map(|(i, t)| view! { <a href=if i == 0 { "#/".to_string() } else { format!("#/{}", t.tab.weg()) } draggable="false" aria-current=move || (hier.get() == Some(i)).then_some("page")><Symbol name=tab_info(t.tab).0/><span>{t.name}</span></a> }).collect_view())}
     </nav> }
 }
 

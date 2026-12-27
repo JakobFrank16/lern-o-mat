@@ -8,7 +8,7 @@ use leptos::task::spawn_local;
 use std::collections::BTreeSet;
 
 /// Zeichen für die Kachel eines Fachs: bei Sprachen ein Wort, sonst ein Symbol.
-fn fach_zeichen(f: &str) -> (&'static str, &'static str) {
+pub fn fach_zeichen(f: &str) -> (&'static str, &'static str) {
     match f {
         "Deutsch" => ("", "Äh"), "Englisch" => ("", "Hi"), "Französisch" => ("", "Ça"), "Latein" => ("", "Ave"), "Spanisch" => ("", "¡Sí!"), "Mathematik" => ("", "√x"),
         "Biologie" => ("blatt", ""), "Chemie" => ("kolben", ""), "Physik" => ("atom", ""), "NwT" => ("zahnrad", ""), "Informatik" => ("klammern", ""), "Geographie" => ("globus", ""),

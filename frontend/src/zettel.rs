@@ -1,9 +1,28 @@
 //! Liste der Lernzettel und die Ansicht eines Zettels.
-use crate::{Wer, freigabe::{FreigabeBlatt, LangDruck}, gestaltung::{gestalt, wort}, glas::Symbol, konto::Sicher, netz::*};
+use crate::{Wer, freigabe::{FreigabeBlatt, LangDruck}, gestaltung::{gestalt, nach_faechern, wort}, glas::{SchriftRegler, Symbol}, konto::Sicher, netz::*};
 use gemeinsam::zettel::stichwort;
 use gemeinsam::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+
+/// Ein Lernzettel in einer Liste. Der Admin hält ihn länger gedrückt, um ihn freizugeben oder zu löschen.
+fn zeile(z: &ZettelKurz, lang: LangDruck, mit_fach: bool) -> impl IntoView + use<> {
+    let (id, stand) = (z.id, z.freigabe); let an = stand.is_some(); view! {
+                <a class="zeile" class:druck=an class:gedrueckt=move || lang.gedrueckt(id) class:gehoben=move || lang.gehoben(id) draggable="false" href=format!("#/zettel/{id}") aria-haspopup=an.then_some("dialog")
+                    on:pointerdown=move |ev| if an { lang.runter(&ev, id) } on:pointermove=move |ev| lang.bewegt(&ev) on:pointerup=move |_| lang.weg() on:pointercancel=move |_| lang.weg() on:pointerleave=move |_| lang.weg()
+                    on:contextmenu=move |ev| if an { lang.menue(&ev, id) } on:click=move |ev| lang.klick(&ev)>
+                    <span><strong>{z.titel.clone()}</strong><br/><span class="leise">{mit_fach.then(|| format!("{} · ", z.fach))}{format!("Klasse {} · {} · {}", z.klasse, if z.kapitel.len() == 1 { "1 Thema".into() } else { format!("{} Themen", z.kapitel.len()) }, if !z.quiz { "ohne Quiz".into() } else if z.fragen == 1 { "1 Frage".into() } else { format!("{} Fragen", z.fragen) })}</span>{stand.map(|s| view! { <br/><span class="schild" class:gut=s.frei()>{s.text()}</span> })}</span>
+                </a>
+}
+}
+
+/// Lernzettel als Zeilen. `neu`: Eine Freigabe hat sich geändert oder ein Zettel ist gelöscht.
+#[component]
+pub fn Zeilen(l: Vec<ZettelKurz>, #[prop(optional)] mit_fach: bool, neu: Callback<()>) -> impl IntoView {
+    let lang = LangDruck::neu();
+    view! { {l.iter().map(|z| zeile(z, lang, mit_fach)).collect_view()}
+        {move || lang.offen.get().map(|(id, von)| view! { <FreigabeBlatt id von loeschen=true zu=move |geaendert: bool| { lang.zu(); if geaendert { neu.run(()) } }/> })} }
+}
 
 #[component]
 pub fn Liste() -> impl IntoView {
@@ -30,13 +49,7 @@ pub fn Liste() -> impl IntoView {
             }).collect_view()}</div> }).collect_view().into_any();
         }
         faecher.into_iter().map(|f| {
-            let zeilen = alle.iter().filter(|z| z.fach == f).map(|z| { let (id, stand) = (z.id, z.freigabe); let an = stand.is_some(); view! {
-                <a class="zeile" class:druck=an class:gedrueckt=move || lang.gedrueckt(id) class:gehoben=move || lang.gehoben(id) draggable="false" href=format!("#/zettel/{id}") aria-haspopup=an.then_some("dialog")
-                    on:pointerdown=move |ev| if an { lang.runter(&ev, id) } on:pointermove=move |ev| lang.bewegt(&ev) on:pointerup=move |_| lang.weg() on:pointercancel=move |_| lang.weg() on:pointerleave=move |_| lang.weg()
-                    on:contextmenu=move |ev| if an { lang.menue(&ev, id) } on:click=move |ev| lang.klick(&ev)>
-                    <span><strong>{z.titel.clone()}</strong><br/><span class="leise">{format!("Klasse {} · {} · {}", z.klasse, if z.kapitel.len() == 1 { "1 Thema".into() } else { format!("{} Themen", z.kapitel.len()) }, if !z.quiz { "ohne Quiz".into() } else if z.fragen == 1 { "1 Frage".into() } else { format!("{} Fragen", z.fragen) })}</span>{stand.map(|s| view! { <br/><span class="schild" class:gut=s.frei()>{s.text()}</span> })}</span>
-                </a>
-            } }).collect_view();
+            let zeilen = alle.iter().filter(|z| z.fach == f).map(|z| zeile(z, lang, false)).collect_view();
             view! { <div class="zettel"><h2>{f}</h2>{zeilen}</div> }
         }).collect_view().into_any()
     })}
@@ -187,7 +200,9 @@ pub fn Eins(id: i64) -> impl IntoView {
     let tu = move |art: &'static str, pfad: String, daten: serde_json::Value| spawn_local(async move {
         match sende::<()>(art, &pfad, &daten).await { Ok(()) => { fehler.set(String::new()); g.neu() } Err(e) => fehler.set(e) }
     });
-    view! { {move || freigabe.get().then(|| view! { <FreigabeBlatt id zu=move |neu: bool| { freigabe.set(false); if neu { g.neu() } }/> })}
+    // Am PC steht der Lernpfad neben dem Lernzettel. Beides liegt in einem Rahmen, damit eine Einheit den ganzen Platz bekommt.
+    let daneben = Memo::new(move |_| if crate::faecher::breit() { crate::faecher::pfad_zu(id).map(|p| p.1) } else { None });
+    view! { <div class="leseseite" class:mit-pfad=move || daneben.get().is_some()><div class="lese-mitte">{move || freigabe.get().then(|| view! { <FreigabeBlatt id zu=move |neu: bool| { freigabe.set(false); if neu { g.neu() } }/> })}
     {g.zeige(move |z| {
         let admin = wer.with_untracked(|w| w.as_ref().is_some_and(|i| i.admin));
         let k = z.kurz.clone();
@@ -209,7 +224,7 @@ pub fn Eins(id: i64) -> impl IntoView {
                 {(z.in_arbeit > 0).then(|| view! { <p class="leise" role="status">"Die KI arbeitet noch an Grafiken, Tipps oder Probearbeiten …"</p> })}
                 <p class="leise">"Von einer KI erstellt. Vergleiche Wichtiges mit deinem Heft."</p>
             </article>
-            <a class="knopf" href=format!("#/lernen/{id}")>{move || wort("damit-lernen")}</a>
+            {if nach_faechern() { view! { <Leseleiste id planbar=k.lesen && k.quiz lesbar=k.lesen fehler/> }.into_any() } else { view! { <a class="knopf" href=format!("#/lernen/{id}")>{move || wort("damit-lernen")}</a> }.into_any() }}
             {k.lesen.then(|| view! {
                 <a class="knopf alt" href=format!("#/lesen/{id}")>{move || wort("seitenweise")}</a>
                 <a class="knopf alt" href=adresse(&format!("/api/zettel/{id}/export")) download="">"Als HTML-Datei speichern"</a>
@@ -232,5 +247,25 @@ pub fn Eins(id: i64) -> impl IntoView {
                 })/>
             </details> })}
         }
-    })} }
+    })}</div>
+    {move || daneben.get().map(|p| view! { <aside class="lese-rand"><crate::pfad::Seite id=p im_fach=true/></aside> })}</div> }
+}
+
+/// Unten beim Lesen: weiter im Lernpfad, eine Frage stellen, Schrift ändern.
+#[component]
+fn Leseleiste(id: i64, planbar: bool, lesbar: bool, fehler: RwSignal<String>) -> impl IntoView {
+    let auf = RwSignal::new(false);
+    let ziel = Memo::new(move |_| crate::faecher::pfad_zu(id));
+    view! { <div class="fussleiste leseleiste glas" role="toolbar" aria-label="Lesen">
+        <div class="ausklapp" class:auf=auf inert=move || !auf.get()><div><SchriftRegler/></div></div>
+        <div class="reihe">
+            {move || match ziel.get() {
+                Some((fach, p)) => view! { <a class="knopf" href=crate::faecher::adresse(&fach, "pfad", p)>"Weiter im Lernpfad"</a> }.into_any(),
+                None if planbar => view! { <a class="knopf" href=format!("#/neuer-pfad/{id}")>"Lernpfad planen"</a> }.into_any(),
+                None => view! { <span class="breit"></span> }.into_any(),
+            }}
+            {lesbar.then(|| view! { <button type="button" class="rund" aria-label="Frag die KI dazu" on:click=move |_| crate::chat::beginne(Some(id), None, fehler)><Symbol name="chat"/></button> })}
+            <button type="button" class="rund" class:an=auf aria-label="Schriftgröße" aria-expanded=move || auf.get().to_string() on:click=move |_| auf.update(|a| *a = !*a)><span class="a-gross">"Aa"</span></button>
+        </div>
+    </div> }
 }
