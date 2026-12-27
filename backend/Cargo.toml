@@ -30,5 +30,9 @@ ttf-parser = "0.25.1"
 hmac = "0.12"
 sha1 = "0.10"
 qrcodegen = "1"
+ring = "0.17"
+tokio-util = { version = "0.7", features = ["io"] }
+# Durchsichtige Bilder auf Weiß legen, sonst sieht die KI schwarze Schrift nicht.
+png = "0.17"
 
 [dev-dependencies]

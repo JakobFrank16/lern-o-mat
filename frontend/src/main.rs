@@ -1,4 +1,5 @@
 //! Lern-O-Mat im Browser.
+mod abend;
 mod abfrage;
 mod admin;
 mod anfragen;
@@ -6,9 +7,11 @@ mod arbeiten;
 mod aufgabe;
 mod bearbeiten;
 mod bild;
+mod bilder;
 mod chat;
 mod diagramme;
 mod durchgang;
+mod erinnern;
 mod erstellen;
 mod faecher;
 mod figur;
@@ -122,6 +125,7 @@ fn App() -> impl IntoView {
             ("lernen" | "karten", _) if id > 0 => view! { <lernen::Eins id/> }.into_any(),
             // Geplant wird immer von einem Lernzettel aus.
             ("lernen" | "karten" | "neuer-pfad", _) => view! { <lernen::Uebersicht/> }.into_any(),
+            ("abend", _) if id > 0 => view! { <abend::Seite id/> }.into_any(),
             ("lesen", _) => view! { <lesen::Seite id/> }.into_any(),
             ("heute", _) => view! { <heute::Seite/> }.into_any(),
             ("fehler", _) => view! { <heute::Fehlerheft fach=js_sys::decode_uri_component(&t(1)).map_or_else(|_| t(1), String::from)/> }.into_any(),

@@ -43,6 +43,33 @@ pub struct KiVerbinden { pub code: String, #[serde(default)] pub name: String }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KiZugang { pub token: String, pub id: String }
 
+/// Tägliche Sicherung auf dem PC des Admins. `letzte`: wann zuletzt eine vollständig ankam, `groesse` in Byte.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SicherungStand { pub eingerichtet: bool, pub verbunden: bool, pub letzte: Option<i64>, pub groesse: i64, pub seit: i64 }
+/// `code` verbindet den PC, `wiederherstellen` öffnet die Sicherungen und kommt nur ein einziges Mal. Leer: Der alte gilt weiter.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SicherungNeu { pub code: String, pub minuten: u32, pub wiederherstellen: String }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SicherungZugang { pub token: String }
+/// Nach so vielen Tagen ohne Sicherung warnt die App.
+pub const SICHERUNG_WARNEN: i64 = 3;
+
+/// Bilder eines Lernzettels, für den Admin: gemalte, die auf sein Ja warten, und was aus „Anderes Bild“ geworden ist.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BilderStand { pub vorschlaege: Vec<Bildvorschlag>, pub suche: Vec<Bildsuche> }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Bildvorschlag { pub id: i64, pub kapitel: i64, pub darstellung: crate::zettel::Darstellung }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Bildsuche { pub bild: i64, pub laeuft: bool, pub text: String }
+
+/// `schluessel` braucht der Browser zum Einschalten. `minute` des Tages, None: Auf diesem Gerät ist die Erinnerung aus.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ErinnerungStand { pub schluessel: String, pub minute: Option<u32> }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ErinnerungNeu { pub adresse: String, pub minute: u32 }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Erinnerungstext { pub text: String }
+
 /// Neues Konto (Einladung, erste Einrichtung) oder neues Passwort (Zurücksetzen).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MitLink {
@@ -238,6 +265,9 @@ pub struct KiStatus {
     pub schreiber: Schreiber,
     /// Lernzettel mit Claude in den letzten 24 Stunden und wie viele es höchstens sind.
     pub claude_heute: (u32, u32),
+    /// Darf im Notfall eine KI ein Bild malen? `None`: Es gibt keinen Dienst dafür.
+    #[serde(default)]
+    pub malen: Option<bool>,
     pub verbrauch: Vec<KiVerbrauch>,
 }
 
@@ -720,8 +750,10 @@ pub struct PfadKurz {
     pub bleibt: i64,
 }
 
-/// So lange bleiben Lernpfad, Karten und Quiz, ohne dass jemand damit lernt.
-pub const BEHALTEN_TAGE: i64 = 10;
+/// So lange bleiben Lernpfad, Karten und Quiz, ohne dass jemand damit lernt. Lange genug für alle Ferien.
+pub const BEHALTEN_TAGE: i64 = 90;
+/// So viele Tage plant ein Lernpfad ohne Termin.
+pub const OHNE_TERMIN_TAGE: i64 = 10;
 
 /// Alles zum Lernen zu einem Lernzettel.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -5,7 +5,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
 
-const BEREICHE: [(&str, &str); 8] = [("anfragen", "Anfragen"), ("wuensche", "Lernzettel-Anfragen"), ("meldungen", "Meldungen"), ("gruppen", "Personengruppen"), ("freigaben", "Freigaben"), ("links", "Links"), ("ki", "KI"), ("vorschau", "Nutzeransicht testen")];
+const BEREICHE: [(&str, &str); 9] = [("anfragen", "Anfragen"), ("wuensche", "Lernzettel-Anfragen"), ("meldungen", "Meldungen"), ("gruppen", "Personengruppen"), ("freigaben", "Freigaben"), ("links", "Links"), ("ki", "KI"), ("sicherung", "Sicherung"), ("vorschau", "Nutzeransicht testen")];
 
 /// Schickt eine Änderung und lädt danach neu.
 fn tu<D: Serialize + 'static>(art: &'static str, pfad: String, daten: D, fehler: RwSignal<String>, danach: impl Fn() + 'static) {
@@ -20,7 +20,8 @@ pub fn Seite(bereich: String) -> impl IntoView {
     view! {
         <h1>"Verwaltung"</h1>
         <nav class="chips bereiche" aria-label="Bereiche der Verwaltung">{BEREICHE.map(|(b, t)| view! { <a class="knopf klein" class:alt=b != hier href=format!("#/admin/{b}") aria-current=(b == hier).then_some("page")>{t}{(b == "meldungen").then(|| view! { {move || crate::anfragen::zahl(post.da.with(|n| n.meldungen))} })}</a> }).collect_view()}</nav>
-        {match hier { "wuensche" => view! { <crate::anfragen::Alle/> }.into_any(), "meldungen" => view! { <crate::melden::Meldungen/> }.into_any(), "gruppen" => view! { <Gruppen/> }.into_any(), "freigaben" => view! { <Freigaben/> }.into_any(), "links" => view! { <Links/> }.into_any(), "ki" => view! { <KiSeite/> }.into_any(), "vorschau" => view! { <crate::vorschau::Auswahl/> }.into_any(), _ => view! { <Personen/> }.into_any() }}
+        {(hier != "sicherung").then(|| view! { <SicherungFehlt/> })}
+        {match hier { "wuensche" => view! { <crate::anfragen::Alle/> }.into_any(), "meldungen" => view! { <crate::melden::Meldungen/> }.into_any(), "gruppen" => view! { <Gruppen/> }.into_any(), "freigaben" => view! { <Freigaben/> }.into_any(), "links" => view! { <Links/> }.into_any(), "ki" => view! { <KiSeite/> }.into_any(), "sicherung" => view! { <Sicherung/> }.into_any(), "vorschau" => view! { <crate::vorschau::Auswahl/> }.into_any(), _ => view! { <Personen/> }.into_any() }}
     }
 }
 
@@ -252,7 +253,7 @@ fn Links() -> impl IntoView {
 // ── KI ────────────────────────────────────────────────────────────────────
 
 fn zweck_text(z: &str) -> &str {
-    match z { "lesen" => "Fotos ablesen", "themenliste" => "Themenliste lesen", "zuordnen" => "Themen zuordnen", "recherche" => "Recherche", "zettel" => "Lernzettel schreiben", "bebildern" => "Darstellungen und Beispiele", "bilder" => "Genaue Bilder", "ausfuehrlicher" | "kuerzer" => "Länge der Stichpunkte", "hilfen" => "Tipps zum Quiz", "probearbeit" => "Probearbeiten schreiben", "korrektur" => "Arbeiten bewerten", "chat" => "Chat", z => z }
+    match z { "lesen" => "Fotos ablesen", "themenliste" => "Themenliste lesen", "zuordnen" => "Themen zuordnen", "recherche" => "Recherche", "zettel" => "Lernzettel schreiben", "bebildern" => "Darstellungen und Beispiele", "bilder" => "Genaue Bilder", "anderesbild" => "Anderes Bild suchen", "malen" => "Notfall-Bilder malen", "ausfuehrlicher" | "kuerzer" => "Länge der Stichpunkte", "hilfen" => "Tipps zum Quiz", "probearbeit" => "Probearbeiten schreiben", "korrektur" => "Arbeiten bewerten", "chat" => "Chat", z => z }
 }
 
 /// Die PCs mit KI. Ein neuer verbindet sich mit einem Code, der einmal gilt.
@@ -284,7 +285,7 @@ fn KiPcs() -> impl IntoView {
 
 #[component]
 fn KiSeite() -> impl IntoView {
-    view! { <WerSchreibt/> <KiPcs/> <KiZahlen/> }
+    view! { <WerSchreibt/> <Malen/> <KiPcs/> <KiZahlen/> }
 }
 
 /// Feste Wahl für alle neuen Lernzettel. Gilt sofort.
@@ -308,7 +309,7 @@ fn WerSchreibt() -> impl IntoView {
             <h2>"Wer schreibt neue Lernzettel?"</h2>
             <crate::erstellen::Regler stellung stufen=&["Lokale KI", "Claude Sonnet", "Claude Opus"] name="Welche KI neue Lernzettel schreibt"/>
             {move || match Schreiber::ALLE[stellung.get()] {
-                Schreiber::Lokal => view! { <p class="leise">{if cloudflare { "Kostenlos auf dem eigenen KI-Rechner. Ist er aus, übernimmt Cloudflare Themen ohne Aufschriebe, solange die freie Menge reicht." } else { "Kostenlos auf dem eigenen KI-Rechner." }}</p> }.into_any(),
+                Schreiber::Lokal => view! { <p class="leise">{if cloudflare { "Kostenlos auf dem eigenen KI-Rechner. Ist er aus, wartet der Lernzettel. Cloudflare ist nur für Chat und Korrekturen da." } else { "Kostenlos auf dem eigenen KI-Rechner." }}</p> }.into_any(),
                 s => view! {
                     <p class="leise">{if s == Schreiber::Opus { "Opus ist gründlicher, braucht aber mehr von deinem Claude-Limit als Sonnet. " } else { "Sonnet ist schnell und reicht meistens. " }}"Claude läuft über dein Claude-Abo auf dem KI-Rechner. Der muss dafür an sein."</p>
                     <p class="leise">"An Anthropic gehen Themen, Klasse, Texte aus dem Internet und der abgelesene Text deiner Aufschriebe. Fotos, Material von Mitschülern, weitere Quizfragen und Probearbeiten bleiben bei der lokalen KI."</p>
@@ -319,6 +320,63 @@ fn WerSchreibt() -> impl IntoView {
             <p class="fehler" role="alert">{fehler}</p>
         </div> }
     })
+}
+
+/// Bilder malen ist der Notfall und bleibt aus, bis der Admin es erlaubt.
+#[component]
+fn Malen() -> impl IntoView {
+    let fehler = RwSignal::new(String::new());
+    lade::<KiStatus>("/api/ki").zeige(move |k| k.malen.map(|an| {
+        let an = RwSignal::new(an);
+        let um = move |ev| { let neu = event_target_checked(&ev); fehler.set(String::new()); spawn_local(async move { let r = sende::<()>("PUT", "/api/ki/malen", &neu).await; let _ = an.try_set(neu == r.is_ok()); if let Err(e) = r { let _ = fehler.try_set(e); } }) };
+        view! { <div class="zettel"><h2>"Notfall-Bilder"</h2>
+            <label class="wahl"><input type="checkbox" class="schalter" role="switch" prop:checked=an on:change=um/><span>"Gibt es kein fertiges Bild, darf die KI eins malen"</span></label>
+            <p class="leise">"Zuerst sucht die App immer ein echtes. Ein gemaltes prüft dein KI-Rechner fünfmal, beim kleinsten Zweifel wirft er es weg. Danach entscheidest du. Vorher sieht es niemand."</p>
+            <p class="leise">"Nur du als Admin kannst das einschalten und Bilder annehmen. Cloudflare malt höchstens 6 am Tag aus der kostenlosen Menge. Dorthin geht nur, was zu malen ist, zum Beispiel „human eye“."</p>
+            <p class="fehler" role="alert">{fehler}</p></div> }
+    }))
+}
+
+// ── Sicherung ─────────────────────────────────────────────────────────────
+
+/// Wie alt die letzte Sicherung ist, in Tagen. Ohne Sicherung zählt das Einrichten.
+fn sicherung_alt(s: &SicherungStand) -> i64 { ((js_sys::Date::now() / 1000.0) as i64 - s.letzte.unwrap_or(s.seit)) / 86400 }
+
+/// Hinweis auf den anderen Seiten der Verwaltung, sonst merkt es niemand.
+#[component]
+fn SicherungFehlt() -> impl IntoView {
+    let g = lade::<SicherungStand>("/api/sicherung");
+    move || g.wert.get().and_then(Result::ok).filter(|s| s.eingerichtet && sicherung_alt(s) >= SICHERUNG_WARNEN).map(|s| view! { <p class="warnung">{format!("Seit {} Tagen gab es keine Sicherung. ", sicherung_alt(&s))}<a href="#/admin/sicherung">"Ansehen"</a></p> })
+}
+
+#[component]
+fn Sicherung() -> impl IntoView {
+    let g = lade::<SicherungStand>("/api/sicherung");
+    let (neu, fehler) = (RwSignal::new(None::<(SicherungNeu, i64)>), RwSignal::new(String::new()));
+    // Solange der Code dasteht, zeigt die Seite von selbst, wenn der PC da ist.
+    if let Ok(t) = set_interval_with_handle(move || if neu.with_untracked(Option::is_some) { g.neu() }, std::time::Duration::from_secs(5)) { on_cleanup(move || t.clear()); }
+    let hole_code = move |wieder: bool| { fehler.set(String::new()); spawn_local(async move { match sende("POST", "/api/sicherung", &wieder).await { Ok(c) => { let _ = neu.try_set(Some((c, (js_sys::Date::now() / 1000.0) as i64))); g.neu() } Err(e) => { let _ = fehler.try_set(e); } } }); };
+    view! { <div class="zettel"><h2>"Sicherung auf deinem PC"</h2>
+        <p>"Einmal am Tag holt sich dein PC eine verschlüsselte Kopie von allem: Lernzettel, Bilder, Konten und Fortschritt. Geht auf dem Server etwas kaputt, ist nichts verloren."</p>
+        {g.zeige(move |s| { let alt = sicherung_alt(&s); view! {
+            {s.eingerichtet.then(|| match s.letzte {
+                Some(l) => view! { <p><strong>{if alt < SICHERUNG_WARNEN { "✓ " } else { "" }}"Letzte Sicherung: "</strong>{format!("{}, {} MB", datum(l), format!("{:.1}", (s.groesse as f64 / 1e6).max(0.1)).replace('.', ","))}</p> }.into_any(),
+                None => view! { <p><strong>"Noch keine Sicherung."</strong></p> }.into_any(),
+            })}
+            {(s.eingerichtet && alt >= SICHERUNG_WARNEN).then(|| view! { <p class="warnung">{format!("Seit {alt} Tagen kam nichts an. War dein PC aus? Sonst starte auf dem PC: make sicherung-jetzt")}</p> })}
+            {(!s.eingerichtet || !s.verbunden).then(|| view! { <button on:click=move |_| hole_code(false)>"PC verbinden"</button> })}
+            {s.verbunden.then(|| view! { <p class="leise">"✓ Ein PC ist verbunden."</p><button class="alt" on:click=move |_| hole_code(false)>"Anderen PC verbinden"</button>
+                <Sicher text="Keine Sicherungen mehr" frage="Wirklich? Dein PC bekommt dann nichts mehr." klasse="alt weg" tu=move |()| tu("DELETE", "/api/sicherung".into(), (), fehler, move || { neu.set(None); g.neu() })/> })}
+            {s.eingerichtet.then(|| view! { <Sicher text="Code zum Öffnen verloren" frage="Neuen machen? Alte Sicherungen gehen weiter nur mit dem alten Code auf." klasse="alt" tu=move |()| hole_code(true)/> })}
+        } })}
+        <p class="fehler" role="alert">{fehler}</p>
+        {move || neu.get().map(|(n, seit)| { let da = g.wert.with(|w| matches!(w, Some(Ok(s)) if s.letzte.is_some_and(|l| l >= seit))); view! {
+            {(!n.wiederherstellen.is_empty()).then(|| view! { <div style="margin-top:16px" class="warnung"><p>"Schreib diesen Code auf Papier und leg ihn gut weg. Nur mit ihm lässt sich eine Sicherung öffnen. Er steht nur jetzt hier."</p><p class="pccode lang">{n.wiederherstellen.clone()}</p></div> })}
+            {if da { view! { <p role="status"><strong>"✓ Dein PC ist verbunden, und die erste Sicherung ist da."</strong></p> }.into_any() } else { view! { <p>"Starte auf deinem PC im Ordner vom Lern-O-Mat " <code>"make sicherung-einrichten"</code> " und gib dort diesen Code ein:"</p>
+            <p class="pccode">{n.code}</p><p class="leise">{format!("Gilt {} Minuten und nur einmal.", n.minuten)}</p> }.into_any() }}
+        } })}
+        <p class="leise">"Wer die Datei und den Code auf dem Papier hat, kann alles lesen, auch den Fortschritt deiner Mitschüler. Bewahre beides getrennt auf."</p>
+    </div> }
 }
 
 #[component]

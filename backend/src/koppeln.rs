@@ -17,6 +17,19 @@ const GILT: i64 = 600;
 /// Der eine offene Code, nur als Prüfsumme und nur im Speicher. Knapp 40 Bit in 10 Minuten lassen sich nicht erraten.
 #[derive(Default)]
 pub struct Koppler(Mutex<Option<(String, i64)>>);
+impl Koppler {
+    /// Ein neuer Code, der einen früheren ablöst, und wie viele Minuten er gilt.
+    pub fn gib(&self) -> (String, u32) {
+        let code = abtippbar(2, 4);
+        *self.0.lock().unwrap() = Some((fingerabdruck(&glatt(&code)), jetzt() + GILT));
+        (code, (GILT / 60) as u32)
+    }
+    /// Stimmt der Code noch? Danach ist er verbraucht.
+    pub fn nimm(&self, code: &str) -> bool {
+        let hash = fingerabdruck(&glatt(code));
+        self.0.lock().unwrap().take_if(|(h, bis)| *h == hash || *bis < jetzt()).is_some_and(|(h, bis)| h == hash && bis >= jetzt())
+    }
+}
 #[cfg(test)]
 impl Koppler { pub fn laeuft_ab(&self) { if let Some(k) = self.0.lock().unwrap().as_mut() { k.1 = 0; } } }
 
@@ -39,9 +52,8 @@ pub async fn liste(State(m): State<Mitte>, _: Admin) -> R<Json<Vec<KiPc>>> {
 
 pub async fn neuer_code(State(m): State<Mitte>, _: Admin) -> R<Json<KiCode>> {
     if m.ki.lokal.as_ref().is_none_or(|l| l.geraet.is_empty()) { return Err(Fehler::eingabe("Es ist kein KI-Server eingerichtet.")); }
-    let (code, bis) = (abtippbar(2, 4), jetzt() + GILT);
-    *m.koppler.0.lock().unwrap() = Some((fingerabdruck(&glatt(&code)), bis));
-    Ok(Json(KiCode { code, minuten: (GILT / 60) as u32 }))
+    let (code, minuten) = m.koppler.gib();
+    Ok(Json(KiCode { code, minuten }))
 }
 
 /// Ruft das Skript auf dem PC auf, ohne Anmeldung: Der Code ist der Ausweis. Er gilt einmal.

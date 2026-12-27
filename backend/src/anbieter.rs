@@ -47,7 +47,7 @@ pub async fn bevorzugt<T>(eigen: bool, f: impl Future<Output = T>) -> T { LAGE.s
 pub async fn mit_claude<T>(modell: Option<&'static str>, f: impl Future<Output = T>) -> T { LAGE.scope(Lage { claude: modell, ..lage() }, f).await }
 
 /// Diese Aufträge brauchen viele Anfragen. Sie schreibt nur der eigene KI-Rechner, nie ein Cloud-Dienst. Ist er aus, warten sie.
-pub const NUR_EIGENER: [&str; 4] = ["quizfragen", "eigenarbeit", "probearbeit", "bilder"];
+pub const NUR_EIGENER: [&str; 5] = ["quizfragen", "eigenarbeit", "probearbeit", "bilder", "anderesbild"];
 
 fn nur_eigener() -> bool { NUR_EIGENER.contains(&lage().zweck) }
 
@@ -76,16 +76,17 @@ pub fn claude_modell(s: Schreiber) -> Option<&'static str> {
     match s { Schreiber::Lokal => None, Schreiber::Sonnet => Some("claude-code/sonnet"), Schreiber::Opus => Some("claude-code/opus") }
 }
 
-/// Kostenlos bis zu einer Tagesmenge, danach lehnt der Dienst bis Mitternacht (UTC) ab. Deshalb zuerst für das, worauf jemand wartet;
-/// lange Aufträge gehen nur hin, wenn der eigene KI-Rechner aus ist, und nie an den Rest der Menge.
+/// Kostenlos bis zu einer Tagesmenge, danach lehnt der Dienst bis Mitternacht (UTC) ab. Deshalb nur für das, worauf jemand wartet (`FUER_CLOUDFLARE`),
+/// und für Notfall-Bilder (`male`). Alles andere schreibt der eigene KI-Rechner und wartet, wenn er aus ist.
 const CLOUDFLARE: Art = Art::Cloud("Cloudflare");
 /// So viele „Neurons“ verbraucht die App am Tag höchstens. Frei sind 10.000: Mit dem Abstand kostet es auch dann nichts, wenn jemand das Konto auf einen bezahlten Tarif umstellt.
 const NEURONS_HOECHSTENS: i64 = 9_000;
-/// Bis dahin dürfen lange Aufträge gehen, der Rest bleibt für Chat und Korrektur.
-const NEURONS_LANG: i64 = 4_000;
+const FUER_CLOUDFLARE: [&str; 2] = ["chat", "korrektur"];
 /// Neurons je Million Token, für Eingabe und Ausgabe des eingestellten Modells.
 const NEURONS_JE_MIO: (i64, i64) = (9_091, 27_273);
-const RESERVE: &str = "Der KI-Rechner ist aus, und der Rest der kostenlosen Menge ist heute für den Chat. Es geht weiter, sobald der PC an ist, spätestens morgen.";
+/// Malt im Notfall Bilder. Laut Preisliste 4,8 Neurons je Kachel (512 × 512) und 9,6 je Schritt, also rund 60 je Bild; hier großzügig gerechnet.
+const MALER: &str = "@cf/black-forest-labs/flux-1-schnell";
+const NEURONS_JE_BILD: i64 = 100;
 const GUTHABEN_LEER: &str = "Das Guthaben beim KI-Dienst ist aufgebraucht.";
 const MENGE_LEER: &str = "Die kostenlosen KI-Antworten für heute sind aufgebraucht. Morgen geht es weiter.";
 
@@ -208,8 +209,9 @@ impl Ki {
     fn waehle(&self, nachrichten: &Value) -> K<&Anbieter> {
         if nur_eigener() { return self.lokal.as_ref().ok_or_else(|| Unbrauchbar("Das macht nur der eigene KI-Rechner, und der ist nicht eingerichtet.".into())); }
         let heft = lage().heft || hat_bild(nachrichten);
-        // Lange Aufträge würden die kostenlose Menge sofort aufbrauchen.
-        let cloud = self.cloud_frei().filter(|c| c.art != CLOUDFLARE || self.lokal.is_none() || (!lage().eigen && matches!(lage().zweck, "chat" | "korrektur")));
+        let wartend = FUER_CLOUDFLARE.contains(&lage().zweck);
+        if self.lokal.is_none() && !wartend && self.cloud.as_ref().is_some_and(|c| c.art == CLOUDFLARE) { return Err(Unbrauchbar("Das macht nur der eigene KI-Rechner, und der ist nicht eingerichtet.".into())); }
+        let cloud = self.cloud_frei().filter(|c| c.art != CLOUDFLARE || (wartend && (self.lokal.is_none() || !lage().eigen)));
         match (cloud, &self.lokal) {
             (Some(c), _) if !heft || self.hefte_in_cloud => Ok(c),
             (_, Some(l)) => Ok(l),
@@ -218,9 +220,9 @@ impl Ki {
         }
     }
 
-    /// Wer einen langen Auftrag übernimmt, wenn der eigene KI-Rechner aus ist. Heftseiten und Bilder warten auf ihn.
+    /// Wer Chat und Korrektur übernimmt, wenn der eigene KI-Rechner aus ist. Alles andere wartet auf ihn.
     fn ersatz(&self, nachrichten: &Value) -> Option<&Anbieter> {
-        self.cloud.as_ref().filter(|c| c.art == CLOUDFLARE && !nur_eigener() && (self.hefte_in_cloud || !(lage().heft || hat_bild(nachrichten))))
+        self.cloud.as_ref().filter(|c| c.art == CLOUDFLARE && FUER_CLOUDFLARE.contains(&lage().zweck) && (self.hefte_in_cloud || !(lage().heft || hat_bild(nachrichten))))
     }
 
     /// Der Admin besitzt den KI-Rechner: Seine Fragen gehen dorthin, solange er an ist. So bleibt die kostenlose Menge den anderen.
@@ -242,6 +244,23 @@ impl Ki {
     fn protokolliere(&self, a: &Anbieter, start: Instant, (eingabe, ausgabe): (i64, i64), ergebnis: &str) {
         let _ = self.db.tu("INSERT INTO ki_protokoll (am, zweck, anbieter, modell, dauer, eingabe, ausgabe, ergebnis) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             rusqlite::params![jetzt(), lage().zweck, a.name(), a.modell, start.elapsed().as_millis() as i64, eingabe, ausgabe, ergebnis]);
+    }
+
+    /// Malen kann nur Cloudflare, der eigene KI-Rechner nicht.
+    pub fn kann_malen(&self) -> bool { self.cloud.as_ref().is_some_and(|c| c.art == CLOUDFLARE) }
+
+    /// Malt ein Bild, ohne neuen Versuch: Es ist nur ein Notbehelf, darauf wartet niemand.
+    pub async fn male(&self, beschreibung: &str) -> K<Vec<u8>> {
+        use base64::Engine;
+        let geht_nicht = |g: &str| Unbrauchbar(format!("Malen geht gerade nicht: {g}"));
+        let a = self.cloud.as_ref().filter(|c| c.art == CLOUDFLARE && !self.menge_leer()).ok_or_else(|| geht_nicht("kein Dienst oder Tagesmenge leer"))?;
+        let start = Instant::now();
+        let r = self.client.post(format!("{}/run/{MALER}", a.url)).bearer_auth(&a.token).timeout(Duration::from_secs(90)).json(&json!({"prompt": beschreibung, "steps": 4, "seed": rand::random::<u32>() >> 1})).send().await;
+        let v: Value = match r { Ok(r) => { let gut = r.status().is_success(); let v = r.json().await.unwrap_or(Value::Null); if gut { v } else { Value::Null } } Err(_) => Value::Null };
+        let bild = v["result"]["image"].as_str().or(v["image"].as_str()).and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok());
+        // Die Kosten stehen als Token da, damit sie in der Tagesmenge mitzählen.
+        let _ = self.db.tu("INSERT INTO ki_protokoll (am, zweck, anbieter, modell, dauer, eingabe, ausgabe, ergebnis) VALUES (?, 'malen', ?, ?, ?, 0, ?, ?)", rusqlite::params![jetzt(), a.name(), MALER, start.elapsed().as_millis() as i64, NEURONS_JE_BILD * 1_000_000 / NEURONS_JE_MIO.1, if bild.is_some() { "gut" } else { "fehler" }]);
+        bild.ok_or_else(|| geht_nicht("keine brauchbare Antwort"))
     }
 
     /// Schickt die Anfrage. Bei der Cloud mit neuem Versuch, wenn der Fehler vorübergeht.
@@ -314,8 +333,7 @@ impl Ki {
             }
         };
         match (&r, self.ersatz(&nachrichten)) {
-            (Err(NichtDa(_)), Some(c)) if self.neurons_heute() < NEURONS_LANG => self.bei(c, nachrichten, laenge).await,
-            (Err(NichtDa(_)), Some(_)) => Err(NichtDa(if self.menge_leer() { MENGE_LEER } else { RESERVE }.into())),
+            (Err(NichtDa(_)), Some(c)) => self.bei(c, nachrichten, laenge).await,
             _ => r,
         }
     }
@@ -394,7 +412,7 @@ impl Ki {
         if v[liste].as_array().is_some_and(|d| d.iter().any(|m| m[feld] == a.modell.as_str())) {
             return if a.art.cloud() && self.menge_leer() { Err(if a.art == CLOUDFLARE { MENGE_LEER } else { GUTHABEN_LEER }.into()) } else { Ok(()) };
         }
-        Err(if a.art == Art::Claude { "Der KI-Rechner ist aus. Mit Claude geht es weiter, sobald er läuft.".into() } else if a.art == Art::Connector { if self.cloud.is_some() { "Der KI-Rechner ist aus. Heftfotos warten, bis er läuft.".into() } else { "Der KI-Rechner ist aus. Aufträge warten, bis er läuft.".into() } } else { format!("Das Modell {} gibt es dort nicht.", a.modell) })
+        Err(if a.art == Art::Claude { "Der KI-Rechner ist aus. Mit Claude geht es weiter, sobald er läuft.".into() } else if a.art == Art::Connector { if self.cloud.is_some() { "Der KI-Rechner ist aus. Neue Lernzettel und Übungen warten, bis er läuft.".into() } else { "Der KI-Rechner ist aus. Aufträge warten, bis er läuft.".into() } } else { format!("Das Modell {} gibt es dort nicht.", a.modell) })
     }
 
     /// Fragt bis zu dreimal, bis `lies` die Antwort annimmt.
@@ -504,15 +522,16 @@ pub mod tests {
     }
 
     #[tokio::test]
-    async fn ist_der_rechner_aus_uebernimmt_die_cloud_ohne_hefte() {
+    async fn ist_der_rechner_aus_uebernimmt_die_cloud_nur_chat_und_korrektur() {
         let aus = server(axum::Router::new().route("/v1/chat/completions", axum::routing::post(|| async { (axum::http::StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({"error": {"code": "no_worker"}}))) }))).await;
         let c = server(antwortet("cloud")).await;
         let mut k = ki(Some(anbieter(Art::Connector, &aus)), Some(anbieter(CLOUDFLARE, &c)));
         let bild = json!([{"type": "image_url", "image_url": {"url": "data:"}}]);
         let ist_aus = |r: K<String>| matches!(r, Err(NichtDa(g)) if g == "Der KI-Rechner ist aus.");
-        assert_eq!(mit("zettel", false, k.frage(json!("x"), 5)).await.unwrap(), "cloud");
-        assert!(ist_aus(mit("zettel", true, k.frage(json!("x"), 5)).await), "Heftseiten warten auf den PC");
-        assert!(ist_aus(mit("zettel", false, k.frage(bild, 5)).await), "Bilder auch");
+        for z in ["chat", "korrektur"] { assert_eq!(mit(z, false, bevorzugt(true, k.frage(json!("x"), 5))).await.unwrap(), "cloud", "{z}"); }
+        for z in ["zettel", "recherche", "bebildern", "hilfen", "themenliste", "kuerzer", "ausfuehrlicher", "sonstiges"] { assert!(ist_aus(mit(z, false, k.frage(json!("x"), 5)).await), "{z} wartet auf den PC"); }
+        assert!(ist_aus(mit("chat", true, k.frage(json!("x"), 5)).await), "Heftseiten warten auf den PC");
+        assert!(ist_aus(mit("chat", false, k.frage(bild, 5)).await), "Bilder auch");
         assert!(ist_aus(k.frage(json!("x"), 5).await), "ohne Angabe gilt es als Heft");
         // Quizfragen und Probearbeiten kosten nie etwas von der Cloud, egal welcher Dienst und ob der PC an ist.
         for dienst in [CLOUDFLARE, Art::Cloud("Mistral")] {
@@ -522,15 +541,14 @@ pub mod tests {
         k.cloud = Some(anbieter(CLOUDFLARE, &c));
         let pc = k.lokal.take();
         for z in NUR_EIGENER { assert!(matches!(mit(z, false, k.frage(json!("x"), 5)).await, Err(Unbrauchbar(_))), "{z} geht ohne PC gar nicht"); }
+        assert!(matches!(mit("zettel", false, k.frage(json!("x"), 5)).await, Err(Unbrauchbar(_))), "auch ohne eingerichteten PC nicht zu Cloudflare");
         k.lokal = pc;
-        assert_eq!(k.db.zahl("SELECT count(*) FROM ki_protokoll WHERE zweck IN ('quizfragen', 'eigenarbeit', 'probearbeit', 'bilder') AND anbieter IN ('Cloudflare', 'Mistral')", []).unwrap(), 0);
-        // Der Rest der Tagesmenge gehört dem Chat. Was gestern war, zählt nicht mehr.
-        let verbraucht = |k: &Ki, am: i64, ein: i64, aus: i64| k.db.tu("INSERT INTO ki_protokoll (am, zweck, anbieter, modell, dauer, eingabe, ausgabe, ergebnis) VALUES (?, 'zettel', 'Cloudflare', 'test', 1, ?, ?, 'gut')", [am, ein, aus]).unwrap();
+        assert_eq!(k.db.zahl("SELECT count(*) FROM ki_protokoll WHERE zweck NOT IN ('chat', 'korrektur') AND anbieter IN ('Cloudflare', 'Mistral')", []).unwrap(), 0);
+        // Was gestern war, zählt nicht mehr.
+        let verbraucht = |k: &Ki, am: i64, ein: i64, aus: i64| k.db.tu("INSERT INTO ki_protokoll (am, zweck, anbieter, modell, dauer, eingabe, ausgabe, ergebnis) VALUES (?, 'chat', 'Cloudflare', 'test', 1, ?, ?, 'gut')", [am, ein, aus]).unwrap();
         verbraucht(&k, jetzt() / TAG * TAG - 1, 900_000, 0);
         k.tagesgrenze = 10_000_000;
-        assert_eq!(mit("zettel", false, k.frage(json!("x"), 5)).await.unwrap(), "cloud");
         verbraucht(&k, jetzt(), 500_000, 100_000);
-        assert!(matches!(mit("zettel", false, k.frage(json!("x"), 5)).await, Err(NichtDa(g)) if g == RESERVE));
         assert_eq!(mit("chat", false, k.frage(json!("x"), 5)).await.unwrap(), "cloud", "der Chat geht weiter");
         // Die eigene Grenze liegt unter der kostenlosen Menge: Danach geht gar nichts mehr hin.
         assert_eq!(k.heute_zu().await, None);

@@ -1,5 +1,5 @@
 //! Der Bereich „Lernen“: Zu jedem Lernzettel gibt es Quiz und Probearbeiten. Einen Lernpfad plant jede Person selbst.
-//! Wer zehn Tage nicht damit lernt, bei dem räumt die App Lernpfad und Kartenstand weg.
+//! Wer `BEHALTEN_TAGE` lang nicht damit lernt, bei dem räumt die App Lernpfad und Kartenstand weg.
 use crate::api;
 use crate::pfad::{pfad_ganz, pfad_roh};
 use crate::auth::Nutzer;
@@ -12,7 +12,7 @@ use rusqlite::params;
 
 pub const TAG: i64 = 86400;
 
-/// Die Person lernt gerade mit diesen Lernzetteln: Ihre zehn Tage beginnen von vorn.
+/// Die Person lernt gerade mit diesen Lernzetteln: Ihre Frist beginnt von vorn.
 pub fn benutzt(m: &Mitte, nutzer: i64, zettel: &[i64]) -> R<()> {
     for z in zettel { m.db.tu("INSERT INTO lernstoff (nutzer, zettel, benutzt) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET benutzt = excluded.benutzt, weg = 0", [nutzer, *z, jetzt()])?; }
     Ok(())
@@ -38,7 +38,7 @@ pub fn auto_pfad(m: &Mitte, nutzer: i64, zettel: i64, titel: &str) -> R<i64> {
 }
 
 /// Ohne Termin plant ein Pfad zehn Tage.
-pub fn ohne_termin() -> chrono::NaiveDate { heute() + chrono::Duration::days(BEHALTEN_TAGE) }
+pub fn ohne_termin() -> chrono::NaiveDate { heute() + chrono::Duration::days(OHNE_TERMIN_TAGE) }
 
 /// Trägt Termin und Zielnote ein, ohne Datum fällt der Termin weg. Was heute zu wiederholen ist, wird neu berechnet.
 pub fn setze_termin(m: &Mitte, pfad: i64, titel: &str, datum: Option<chrono::NaiveDate>, ziel: u8) -> R<()> {
@@ -89,7 +89,7 @@ pub fn von_vorn(c: &rusqlite::Connection, nutzer: i64, zettel: i64) -> rusqlite:
     Ok(fotos)
 }
 
-/// Räumt weg, womit zehn Tage niemand gelernt hat. Vor einem eingetragenen Termin bleibt alles stehen.
+/// Räumt weg, womit `BEHALTEN_TAGE` lang niemand gelernt hat. Vor einem eingetragenen Termin bleibt alles stehen.
 pub fn aufraeumen(m: &Mitte) -> R<()> {
     let (alt, tag) = (jetzt() - BEHALTEN_TAGE * TAG, heute().to_string());
     let faellig = m.db.alle("SELECT l.nutzer, l.zettel FROM lernstoff l WHERE NOT l.weg AND l.benutzt < ? AND NOT EXISTS

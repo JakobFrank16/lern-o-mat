@@ -190,7 +190,7 @@ pub fn Einstellungen() -> impl IntoView {
 /// Symbol eines Tabs und die Seiten, die dazugehören.
 fn tab_info(t: Tab) -> (&'static str, &'static [&'static str]) {
     match t {
-        Tab::Zettel => ("lernen", &["zettel", "lesen", "neu", "vorhaben", "aufschriebe", "bearbeiten", "probe-bearbeiten"]),
+        Tab::Zettel => ("lernen", &["zettel", "lesen", "abend", "neu", "vorhaben", "aufschriebe", "bearbeiten", "probe-bearbeiten"]),
         Tab::Lernen => ("karten", &["lernen", "karten", "pfad", "neuer-pfad", "quiz", "quizrunde", "arbeiten", "neue-arbeit", "heute", "fehler", "vokabeln", "rechnen", "schreiben", "diagramme"]),
         Tab::Chat => ("chat", &["chat"]),
         Tab::Fortschritt => ("fortschritt", &["fortschritt", "probe"]),
@@ -200,7 +200,7 @@ fn tab_info(t: Tab) -> (&'static str, &'static [&'static str]) {
 
 /// Das Menü in der Ansicht nach Fächern: Ziel, Symbol, Name und die Seiten, die dazu gehören. Profil und Verwaltung stehen oben rechts.
 const FAECHER_TABS: [(&str, &str, &str, &[&str]); 3] = [
-    ("#/", "stapel", "Fächer", &["faecher", "fach", "zettel", "lernen", "karten", "pfad", "neuer-pfad", "heute", "fehler", "vokabeln", "rechnen", "schreiben", "diagramme", "quiz"]),
+    ("#/", "stapel", "Fächer", &["faecher", "fach", "zettel", "abend", "lernen", "karten", "pfad", "neuer-pfad", "heute", "fehler", "vokabeln", "rechnen", "schreiben", "diagramme", "quiz"]),
     ("#/termine", "kalender", "Arbeiten", &["termine", "arbeiten", "neue-arbeit"]),
     ("#/chat", "chat", "Chat", &["chat"]),
 ];

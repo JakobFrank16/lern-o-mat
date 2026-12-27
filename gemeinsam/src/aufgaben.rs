@@ -146,7 +146,7 @@ impl Aufgabe {
             Form::Auswahl { optionen, .. } if optionen[..] == ["Richtig", "Falsch"] => AufgabenArt::Wahr,
             Form::Auswahl { mehrere: true, .. } => AufgabenArt::Mehrfach,
             Form::Auswahl { .. } => AufgabenArt::Auswahl,
-            Form::Zuordnen { .. } if self.grafik.is_some() => AufgabenArt::Beschriften,
+            Form::Zuordnen { .. } if self.grafik.is_some() || self.bild.is_some() => AufgabenArt::Beschriften,
             Form::Zuordnen { .. } => AufgabenArt::Zuordnen,
             Form::Luecken { .. } => AufgabenArt::Luecken,
             Form::Ordnen { .. } => AufgabenArt::Ordnen,
@@ -386,7 +386,7 @@ fn luecken_aus(s: &str) -> (String, Vec<Vec<String>>) {
     (text, loesungen)
 }
 
-fn zuordnung(paare: &[(String, String)], dazu: &[String]) -> (Vec<String>, Vec<String>, Vec<usize>) {
+pub(crate) fn zuordnung(paare: &[(String, String)], dazu: &[String]) -> (Vec<String>, Vec<String>, Vec<usize>) {
     let (mut links, mut rechts, mut richtig) = (vec![], Vec::<String>::new(), vec![]);
     for (l, r) in paare {
         let stelle = rechts.iter().position(|x| normal(x) == normal(r)).unwrap_or_else(|| { rechts.push(r.clone()); rechts.len() - 1 });

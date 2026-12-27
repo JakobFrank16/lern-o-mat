@@ -278,7 +278,7 @@ pub fn pfad_ganz(m: &Mitte, n: &Nutzer, p: PfadRoh) -> R<Pfad> {
     };
     let probe = PfadProbe { bereit, geschrieben, note: letzte.and_then(|b| bearbeitung(m, n, b).ok()).and_then(|b| b.note) };
     let kurz = PfadKurz { id: p.id, titel: p.titel, datum: p.datum, ziel: p.ziel, tage: tage_bis, fortschritt, heute_offen: heute_offen as u32, sterne, sterne_moeglich, einheiten: anzahl, einheiten_fertig: geschafft,
-        auto: p.auto, termin: p.termin, bleibt: ((p.benutzt + BEHALTEN_TAGE * lernen::TAG - jetzt()) / lernen::TAG).max(if p.termin { tage_bis } else { 0 }).max(0) };
+        auto: p.auto, termin: p.termin, bleibt: ((p.benutzt + BEHALTEN_TAGE * lernen::TAG - jetzt() + lernen::TAG - 1) / lernen::TAG).max(if p.termin { tage_bis } else { 0 }).max(0) };
     let rat = crate::stand::rat_im_pfad(m, n, p.id, &l.material.kapitel.iter().map(|(z, k)| (*z, k.id, k.thema.clone())).collect::<Vec<_>>())?;
     Ok(Pfad { rat, kurz, minuten: p.minuten, mindestens, einheiten, probe, zettel, kapitel: l.material.kapitel.iter().map(|k| k.1.id).collect(), wuensche: p.wuensche, neue_themen })
 }
@@ -398,7 +398,7 @@ pub async fn pfad_eins(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -
     Ok(Json(p))
 }
 
-/// Mit dem Pfad wird gelernt: Er und alles zu seinen Lernzetteln bleibt weitere zehn Tage.
+/// Mit dem Pfad wird gelernt: Er und alles zu seinen Lernzetteln bleibt weitere 90 Tage.
 fn pfad_benutzt(m: &Mitte, n: &Nutzer, p: &Pfad) -> R<()> {
     m.db.tu("UPDATE pfade SET benutzt = ? WHERE id = ?", [jetzt(), p.kurz.id])?;
     lernen::benutzt(m, n.0.id, &p.zettel.iter().map(|z| z.id).collect::<Vec<_>>())

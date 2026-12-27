@@ -315,7 +315,7 @@ pub async fn ki_status(State(m): State<Mitte>, _: Admin) -> R<Json<KiStatus>> {
     let wartend = m.db.zahl("SELECT count(*) FROM auftraege WHERE status IN ('wartet', 'laeuft')", [])? as u32;
     let verbrauch = m.db.alle("SELECT zweck, anbieter, count(*), sum(ergebnis != 'gut'), sum(eingabe), sum(ausgabe) FROM ki_protokoll WHERE am > ? GROUP BY zweck, anbieter ORDER BY sum(eingabe + ausgabe) DESC", [jetzt() - 30 * 86400],
         |r| Ok(KiVerbrauch { zweck: r.get(0)?, anbieter: r.get(1)?, anfragen: r.get(2)?, fehler: r.get(3)?, eingabe: r.get(4)?, ausgabe: r.get(5)? }))?;
-    Ok(Json(KiStatus { anbieter, wartend, heute: m.ki.heute_verbraucht(), grenze: m.ki.tagesgrenze, hefte_cloud: m.ki.hefte_in_cloud && m.ki.cloud.is_some(), claude, schreiber: schreiber(&m)?, claude_heute: (claude_heute(&m)?, m.ki.claude_je_tag), verbrauch }))
+    Ok(Json(KiStatus { anbieter, wartend, heute: m.ki.heute_verbraucht(), grenze: m.ki.tagesgrenze, hefte_cloud: m.ki.hefte_in_cloud && m.ki.cloud.is_some(), claude, schreiber: schreiber(&m)?, claude_heute: (claude_heute(&m)?, m.ki.claude_je_tag), malen: crate::malen::stand(&m)?, verbrauch }))
 }
 
 /// Alle dürfen wissen, wohin ihre Fragen gehen.

@@ -1,6 +1,6 @@
 //! Lernen in einer Station: ein Durchgang über den ganzen Bildschirm. Erst ein Konzept, dann gleich üben, am Ende die Fehler noch einmal.
 //! Ob es stimmt, zeigt die App sofort. Der Server hält jede Antwort fest, deshalb geht es nach einer Pause genau dort weiter.
-use crate::{aufgabe::{Aufgeloest, Eingabe, abgabe}, figur::{Figur, Spricht}, glas::{Symbol, tick}, netz::*, pfad::Lauf, zettel::{GrafikBild, MusterBild}};
+use crate::{aufgabe::{Aufgeloest, Eingabe, abgabe}, figur::{Figur, Spricht}, glas::{Symbol, tick}, netz::*, pfad::Lauf, zettel::{AufgabenBild, GrafikBild, MusterBild}};
 use gemeinsam::lernpfad::SchrittRef;
 use gemeinsam::*;
 use leptos::prelude::*;
@@ -185,7 +185,7 @@ fn art(a: &Aufgabe) -> Art {
     match &a.form {
         Form::Frei => Art::Selbst,
         Form::Auswahl { mehrere: false, .. } => Art::Wahl,
-        Form::Zuordnen { links, rechts, richtig } if a.grafik.is_none() && links.len() == rechts.len() && links.len() <= 6 && (0..rechts.len()).all(|i| richtig.contains(&i)) => Art::Paare,
+        Form::Zuordnen { links, rechts, richtig } if a.grafik.is_none() && a.bild.is_none() && links.len() == rechts.len() && links.len() <= 6 && (0..rechts.len()).all(|i| richtig.contains(&i)) => Art::Paare,
         Form::Luecken { loesungen, woerter, .. } if loesungen.iter().all(|l| l.iter().any(|x| woerter.contains(x))) => Art::Woerter,
         _ => Art::Feld,
     }
@@ -256,6 +256,7 @@ fn Ueben(s: Spiel, stelle: usize, u: Uebung, r: Option<SchrittRef>) -> impl Into
             <Spricht pose><h1>{bunt(&a.text, &begriffe)}</h1></Spricht>
             {(!a.material.is_empty()).then(|| view! { <div class="material abschrift">{a.material.clone()}</div> })}
             {a.grafik.clone().map(|g| view! { <GrafikBild g/> })}
+            {a.bild.clone().map(|b| view! { <AufgabenBild b/> })}
             {eingabe}
             {move || (tipps.get() > 0 && !vergleicht.get() && erg.with(Option::is_none)).then(|| match hilfe.get() {
                 None => view! { <p class="leise" role="status">"Ich suche einen Tipp …"</p> }.into_any(),

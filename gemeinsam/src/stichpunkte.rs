@@ -59,6 +59,20 @@ pub fn aussagen(zeilen: &[String]) -> Vec<(usize, String)> {
     }).collect()
 }
 
+/// Nur das, was am letzten Abend zählt: Formeln, Merksätze und Warnungen, und wo die fehlen, der erste Punkt jedes Abschnitts. Die Reihenfolge bleibt.
+pub fn kurz(zeilen: &[String], hoechstens: usize) -> Vec<String> {
+    let arten: Vec<Art> = zeilen.iter().map(|z| art(z).0).collect();
+    let mut da: Vec<bool> = arten.iter().map(|a| matches!(a, Art::Formel | Art::Merke | Art::Achtung)).collect();
+    let zahl = |da: &[bool]| da.iter().filter(|d| **d).count();
+    // Reihum: erst der erste Punkt jedes Abschnitts, dann der zweite.
+    for n in 0..3 {
+        let (mut punkte, mut fertig) = (0, vec![]);
+        for (i, a) in arten.iter().enumerate() { match a { Art::Titel => punkte = 0, Art::Punkt => { if punkte == n { fertig.push(i); } punkte += 1; } _ => {} } }
+        for i in fertig { if zahl(&da) < hoechstens.min(6) { da[i] = true; } }
+    }
+    zeilen.iter().zip(da).filter(|x| x.1).map(|x| x.0.clone()).take(hoechstens).collect()
+}
+
 /// Streicht Zeilen samt dem, was ohne sie in der Luft hinge: Unterpunkte, leere Abschnitte, Tabellen ohne Inhalt.
 pub fn ohne(zeilen: &[String], weg: &std::collections::HashSet<usize>) -> Vec<String> {
     let arten: Vec<Art> = zeilen.iter().map(|z| art(z).0).collect();
@@ -262,6 +276,14 @@ pub fn aus_abschnitten(v: &serde_json::Value) -> Vec<String> {
 mod tests {
     use super::*;
     fn z(l: &[&str]) -> Vec<String> { l.iter().map(|s| s.to_string()).collect() }
+
+    #[test]
+    fn letzter_abend_zeigt_das_wichtigste() {
+        let z: Vec<String> = ["# Herz", "Vorhof: nimmt Blut auf", "- mit Klappe", "Kammer: pumpt", "Merke: links ist links", "# Takt", "Puls: 70 Schläge", "Formel: v = s / t", "| a | b |", "Ton: laut", "Druck: hoch"].map(String::from).to_vec();
+        assert_eq!(kurz(&z, 10), ["Vorhof: nimmt Blut auf", "Kammer: pumpt", "Merke: links ist links", "Puls: 70 Schläge", "Formel: v = s / t", "Ton: laut"]);
+        assert_eq!(kurz(&z, 2).len(), 2);
+        assert!(kurz(&[], 5).is_empty());
+    }
 
     #[test]
     fn aeltere_zettel_bleiben_eine_liste() {

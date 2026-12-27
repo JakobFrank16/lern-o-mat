@@ -245,4 +245,21 @@ input.code{font-family:ui-monospace,monospace;font-size:1.3rem;letter-spacing:.1
 .g-plus{fill:#2e7d32}.g-minus{fill:#c62828}.g-zeichen{stroke:#fff;stroke-width:2;fill:none}
 /* Zeichnungen aus Wikipedia sind für hellen Grund gemacht. */
 .m-foto{margin:10px 0;padding:0;border:0;background:none}.m-foto img{display:block;max-width:100%;max-height:34rem;margin:auto;border-radius:max(8px,calc(var(--r-in) - 6px));background:#fff}
+/* Stellen im Bild, zum Lesen und zum Beschriften */
+.m-flaeche,.zeigen{position:relative;width:fit-content;max-width:100%;margin:auto}.m-stelle,.m-deckel{position:absolute;display:grid;place-items:center;font:700 .85rem/1 system-ui,sans-serif;font-style:normal;color:#fff;background:#0b57b8}
+.m-stelle{width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;box-shadow:0 0 0 2px #fff,0 1px 5px rgb(0 0 0/.4)}.m-deckel{border-radius:5px;min-width:22px;min-height:18px}
+.m-namen{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:2px 2.2em;margin:10px 0 0;padding-left:1.8em}.m-namen li{margin:.15em 0}
 @media(max-width:30rem){.muster{margin-inline:-6px;padding:14px 12px}.muster td,.muster th{padding:7px 6px;font-size:.94em}}
+/* ── Bilder ändern ── */
+.bildknoepfe{display:flex;flex-wrap:wrap;align-items:center;margin:6px 0}.zwei-knoepfe{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.zeigen{touch-action:none;cursor:crosshair;-webkit-user-select:none;user-select:none}.zeigen img{display:block;max-width:100%;max-height:min(46vh,30rem);background:#fff;border-radius:8px;pointer-events:none}
+.rahmen{position:absolute;border:2px solid #fff;outline:2px solid #0b57b8;background:rgb(11 87 184/.18);pointer-events:none}.rahmen.fest{background:none;box-shadow:0 0 0 100vmax rgb(0 0 0/.45)}.zeigen:has(.rahmen.fest){overflow:hidden}
+.zeigen b{pointer-events:none}.m-deckel.durchsichtig{background:rgb(11 87 184/.75)}
+.stellenzeile{display:flex;align-items:center;gap:8px;margin-top:8px}.stellenzeile input{flex:1;min-width:0}
+.pccode.lang{font-size:1.15rem;overflow-wrap:anywhere}
+/* ── Kurz vor der Arbeit ── */
+.abend .m-foto img{max-height:18rem}.abend-fehler{list-style:none;padding:0}.abend-fehler li{padding:8px 0;border-top:1px solid var(--line)}.abend-fehler li>*{display:block}.abend-fehler strong{color:var(--gut)}
+.schlaf{display:flex;gap:10px;align-items:center;margin-top:18px}
+@media print{.abend{print-color-adjust:exact;-webkit-print-color-adjust:exact;font-size:10.5pt;line-height:1.35}.abend h1{font-size:16pt}.abend .merksatz,.abend .stichpunkte{margin:4pt 0}.abend section+section{margin-top:8pt;padding-top:6pt}.abend .m-foto img{max-height:6.5cm}.abend .muster,.abend figure,.abend-fehler li{break-inside:avoid}.abend .muster{margin:6pt 0;padding:6pt}.schlaf,.seitenleiste{display:none}main{padding:0;max-width:none}.m-stelle,.m-deckel{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+/* Papier ist hell, auch wenn die App dunkel ist. */
+@media print{:root:root:root{--grund:#fff;--karte:#fff;--paper:#f1f1f4;--ink:#1d1d1f;--leise:#5a5a62;--line:#cfcfd6;--gut:#146c2e;--schlecht:#b3261e;color-scheme:light}html,body{background:#fff;min-height:0}.zettel{border-radius:0}}

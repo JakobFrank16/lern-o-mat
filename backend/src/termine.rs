@@ -97,17 +97,19 @@ fn weiter(p: &Pfad) -> Option<Weiter> {
     Some(Weiter { titel: if s.art == StationsArt::Lernen { e.titel.clone() } else { s.name().into() }, minuten: s.minuten, heute: p.kurz.heute_offen > 0 })
 }
 
-pub async fn uebersicht(State(m): State<Mitte>, n: Nutzer) -> R<Json<Heute>> {
-    let pfade = pfade(&m, &n)?;
-    let termine = mit_stand(&m, &n, &pfade)?;
+pub async fn uebersicht(State(m): State<Mitte>, n: Nutzer) -> R<Json<Heute>> { Ok(Json(heute_fuer(&m, &n)?)) }
+
+pub fn heute_fuer(m: &Mitte, n: &Nutzer) -> R<Heute> {
+    let pfade = pfade(m, n)?;
+    let termine = mit_stand(m, n, &pfade)?;
     let (mut vorbei, termine): (Vec<_>, Vec<_>) = termine.into_iter().partition(|t| t.datum < heute());
     vorbei.reverse();
     let mut schritte: Vec<HeuteSchritt> = pfade.iter().filter_map(schritt).collect();
     // Die nächste Arbeit zuerst, was keinen Termin hat zuletzt.
     schritte.sort_by_key(|s| s.tage.unwrap_or(i64::MAX));
-    let ((fehler, fehler_alle), vokabeln) = (fehlerheft::zahlen(&m, &n)?, training::faellig(&m, n.0.id)?);
+    let ((fehler, fehler_alle), vokabeln) = (fehlerheft::zahlen(m, n)?, training::faellig(m, n.0.id)?);
     let minuten = schritte.iter().map(|s| s.minuten).sum::<u32>() + minuten_fehler(fehler) + minuten_vokabeln(vokabeln);
-    Ok(Json(Heute { schritte, termine, vorbei, fehler, fehler_alle, vokabeln, minuten }))
+    Ok(Heute { schritte, termine, vorbei, fehler, fehler_alle, vokabeln, minuten })
 }
 
 fn pruefe(t: &TerminNeu) -> R<(String, String)> {

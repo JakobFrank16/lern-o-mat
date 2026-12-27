@@ -2,7 +2,7 @@
 use crate::aufgaben::aus_frage;
 use crate::durchgang::aus_dem_kopf;
 use crate::grafik::{Marke, maskiere, netz, zeitenlinie};
-use crate::zettel::{Darstellung, Grafik, GrafikTyp, Inhalt, Kante, als_text};
+use crate::zettel::{Bildherkunft, Bildnachweis, Bildpunkt, Darstellung, Grafik, GrafikTyp, Inhalt, Kante, als_text};
 use serde_json::{Value, json};
 
 const LEER: &[Value] = &[];
@@ -161,15 +161,42 @@ impl Darstellung {
             _ => return String::new(),
         };
         let titel = if self.titel.is_empty() { String::new() } else { format!("<h3>{}</h3>", maskiere(&self.titel)) };
-        format!("<div class=\"muster\"><p class=\"muster-art\">{}</p>{titel}{innen}</div>", maskiere(&self.name))
+        // „Genaues Bild“ wäre bei einem gemalten gelogen.
+        let art = match self.bild.as_ref().map(|b| b.herkunft) { Some(Bildherkunft::Gemalt) => "Gemaltes Bild", Some(Bildherkunft::Eigen) => "Eigenes Bild", _ => &self.name };
+        format!("<div class=\"muster\"><p class=\"muster-art\">{}</p>{titel}{innen}</div>", maskiere(art))
     }
 
     fn foto(&self, adresse: impl Fn(i64) -> String) -> String {
         let Some(b) = &self.bild else { return String::new() };
         let link = |url: &str, text: &str| if url.starts_with("https://") { format!("<a href=\"{}\" target=\"_blank\" rel=\"noreferrer\">{}</a>", maskiere(url), maskiere(text)) } else { maskiere(text) };
+        let herkunft = match b.herkunft {
+            Bildherkunft::Wikipedia => format!("Bild: {}, {}, {}", link(&b.seite, &b.titel), maskiere(&b.urheber), link(&b.lizenz_url, &b.lizenz)),
+            Bildherkunft::Eigen => maskiere(&b.titel),
+            Bildherkunft::Gemalt => "<strong>Von einer KI gemalt.</strong> Es zeigt nur ungefähr, wie es aussieht.".into(),
+        };
+        // Gedruckte Namen bleiben beim Lesen sichtbar. Nur wo keine stehen, helfen Nummern.
+        let punkte: Vec<(usize, &Bildpunkt)> = b.punkte.iter().filter(|p| p.b == 0.0).enumerate().map(|(i, p)| (i + 1, p)).collect();
+        let namen = if punkte.is_empty() { String::new() } else { format!("<ol class=\"m-namen\">{}</ol>", punkte.iter().map(|(_, p)| format!("<li>{}</li>", maskiere(&p.name))).collect::<String>()) };
         let hinweis = if b.hinweis.is_empty() { String::new() } else { format!("<p class=\"leise\">{}</p>", maskiere(&b.hinweis)) };
-        format!("<figure class=\"m-foto\"><img src=\"{}\" alt=\"{}\" loading=\"lazy\"/>{hinweis}<figcaption>Bild: {}, {}, {}</figcaption></figure>", maskiere(&adresse(b.id)), maskiere(&self.titel), link(&b.seite, &b.titel), maskiere(&b.urheber), link(&b.lizenz_url, &b.lizenz))
+        format!("<figure class=\"m-foto\">{}{namen}{hinweis}<figcaption>{herkunft}</figcaption></figure>", flaeche(&adresse(b.id), &self.titel, &punkte))
     }
+}
+
+/// Das Bild mit nummerierten Stellen darüber.
+fn flaeche(adresse: &str, titel: &str, punkte: &[(usize, &Bildpunkt)]) -> String {
+    let stellen = punkte.iter().map(|(n, p)| {
+        let gross = if p.b > 0.0 { format!(";width:{:.2}%;height:{:.2}%", p.b, p.h) } else { String::new() };
+        format!("<b class=\"{}\" style=\"left:{:.2}%;top:{:.2}%{gross}\">{n}</b>", if p.b > 0.0 { "m-deckel" } else { "m-stelle" }, p.x, p.y)
+    }).collect::<String>();
+    format!("<div class=\"m-flaeche\"><img src=\"{}\" alt=\"{}\" loading=\"lazy\"/>{stellen}</div>", maskiere(adresse), maskiere(titel))
+}
+
+/// Ein Bild zum Beschriften: alle Stellen nummeriert, gedruckte Namen verdeckt.
+pub fn bild_mit_nummern(b: &Bildnachweis, adresse: &str) -> String {
+    let punkte: Vec<(usize, &Bildpunkt)> = b.punkte.iter().enumerate().map(|(i, p)| (i + 1, p)).collect();
+    // Der Dateiname steht nicht dabei, er kann die Lösung enthalten.
+    let zusatz = match b.herkunft { Bildherkunft::Wikipedia => format!("<figcaption>Bild: {}, {}</figcaption>", maskiere(&b.urheber), maskiere(&b.lizenz)), Bildherkunft::Eigen => String::new(), Bildherkunft::Gemalt => "<figcaption>Von einer KI gemalt</figcaption>".into() };
+    format!("<figure class=\"m-foto\">{}{zusatz}</figure>", flaeche(adresse, "Bild zum Beschriften", &punkte))
 }
 
 impl Inhalt {
@@ -194,7 +221,7 @@ impl Inhalt {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::zettel::{Bildnachweis, Frage};
+    use crate::zettel::Frage;
 
     fn katalog() -> Value { serde_json::from_str(include_str!("../../ki/muster.json")).unwrap() }
     fn aus(m: &Value) -> Darstellung { Darstellung { muster: klar(&m["id"]), name: klar(&m["name"]), titel: "Titel".into(), daten: m["beispiel"].clone(), ..Default::default() } }

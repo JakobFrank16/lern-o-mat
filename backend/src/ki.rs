@@ -38,7 +38,7 @@ fn inhalt_aus(s: &str) -> Result<Inhalt, String> {
     serde_json::from_value(o.into()).map_err(|_| "Die KI hat fehlerhaft geantwortet.".into())
 }
 
-pub fn mit_bild(text: &str, bild: &[u8]) -> Value { json!([{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": als_adresse(bild)}}]) }
+pub fn mit_bild(text: &str, bild: &[u8]) -> Value { json!([{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": als_adresse(&crate::bilder::auf_weiss(bild))}}]) }
 
 /// Ein Bild als Adresse, die es schon enthält.
 pub fn als_adresse(bild: &[u8]) -> String { format!("data:{};base64,{}", crate::bilder::typ(bild).unwrap_or("image/jpeg"), base64::engine::general_purpose::STANDARD.encode(bild)) }
@@ -111,7 +111,7 @@ pub async fn arbeite(m: Mitte) {
             continue;
         }
         let _ = m.db.tu("UPDATE auftraege SET status = 'laeuft' WHERE id = ?", [a.id]);
-        const ZWECKE: [&str; 14] = ["bilder", "eigenarbeit", "quizfragen", "kuerzer", "ausfuehrlicher", "themenliste", "abschrift", "lesen", "zuordnen", "recherche", "zettel", "bebildern", "hilfen", "probearbeit"];
+        const ZWECKE: [&str; 15] = ["bilder", "anderesbild", "eigenarbeit", "quizfragen", "kuerzer", "ausfuehrlicher", "themenliste", "abschrift", "lesen", "zuordnen", "recherche", "zettel", "bebildern", "hilfen", "probearbeit"];
         let zweck = ZWECKE.into_iter().find(|z| *z == a.art).unwrap_or("sonstiges");
         let arbeit = mit(zweck, mit_heft(&m, &a), mit_claude(claude_modell(&m, &a), async { match a.art.as_str() {
             "themenliste" => themenliste(&m, &a).await,
@@ -122,6 +122,7 @@ pub async fn arbeite(m: Mitte) {
             "zettel" => zettel(&m, &a).await,
             "bebildern" => bebildern(&m, &a).await,
             "bilder" => crate::bilder::suche(&m, &a).await,
+            "anderesbild" => crate::bilder::suche_anderes(&m, &a).await,
             "hilfen" => hilfen(&m, &a).await,
             "kuerzer" | "ausfuehrlicher" => laenge(&m, &a, a.art == "ausfuehrlicher").await,
             "quizfragen" => crate::steller::quizfragen(&m, &a).await,

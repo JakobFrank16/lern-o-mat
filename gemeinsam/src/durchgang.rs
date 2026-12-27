@@ -93,6 +93,8 @@ impl Uebung {
 
 /// So viele freie Aufgaben aus dem Vorrat kommen in einem Durchgang zu den Übungen dazu.
 pub const FREIE: usize = 2;
+/// So viele Aufgaben aus den Darstellungen und Bildern kommen zusätzlich dazu. Sie ersetzen keine andere.
+pub const AUS_MUSTERN: usize = 3;
 /// So viele Fragen kommen höchstens zusätzlich „aus dem Kopf“. Sie ersetzen keine andere Aufgabe.
 pub const AUS_DEM_KOPF: usize = 3;
 
@@ -148,6 +150,7 @@ pub fn baue(schritte: &[Schritt], alte: &[FrageRef], stoff: &[Kapitelstoff], stu
     let neu = |schritt, uebung| Stueck { schritt, uebung, erst: None, geschafft: false };
     let mut aus = vec![];
     let mut freie_da = 0;
+    let muster = aus_darstellungen(schritte, stoff, stufe, w);
     let mut kopf: Vec<(usize, Stueck)> = vec![];
     for (s, ((schritt, l), frei)) in schritte.iter().zip(je).zip(frei).enumerate() {
         aus.push(neu(Some(schritt.schritt), None));
@@ -156,6 +159,7 @@ pub fn baue(schritte: &[Schritt], alte: &[FrageRef], stoff: &[Kapitelstoff], stu
         // Am liebsten eine Frage, die sonst nicht drankäme, sonst eine schon geübte noch einmal ohne Auswahl.
         if let Some(u) = uebrig.iter().chain(&hier).find_map(ohne_auswahl) { kopf.push((s, neu(Some(schritt.schritt), Some(u)))); }
         if freie_da < FREIE && let Some(u) = frei { hier.push(u); freie_da += 1; }
+        hier.extend(muster.iter().filter(|m| m.0 == s).map(|m| m.1.clone()));
         aus.extend(hier.into_iter().map(|u| neu(Some(schritt.schritt), Some(u))));
     }
     let mut zurueck: Vec<Uebung> = alte.iter().filter_map(|f| frage(f, !schritte.is_empty(), w)).collect();
@@ -174,6 +178,27 @@ pub fn baue(schritte: &[Schritt], alte: &[FrageRef], stoff: &[Kapitelstoff], stu
     kopf.sort_by_key(|k| k.0);
     aus.extend(kopf.into_iter().map(|k| k.1));
     aus
+}
+
+/// Aufgaben aus den Mustern und Bildern, jede beim Schritt, bei dem die Darstellung gerade erklärt wurde. Reihum, damit nicht alle aus derselben kommen.
+fn aus_darstellungen(schritte: &[Schritt], stoff: &[Kapitelstoff], stufe: u8, w: &mut Wuerfel) -> Vec<(usize, Uebung)> {
+    let je: Vec<Vec<(usize, Uebung)>> = schritte.iter().enumerate().map(|(s, x)| {
+        let Some(k) = stoff.iter().find(|k| k.id == x.schritt.zettel) else { return vec![] };
+        let mut da: Vec<_> = k.inhalt.musteraufgaben(k.id).into_iter().filter(|(_, n, a)| *n == x.schritt.schritt && a.stufe <= stufe).map(|(schluessel, _, mut aufgabe)| {
+            aufgabe.kapitel = k.id;
+            aufgabe.mische(w);
+            (s, Uebung { aufgabe, schluessel, frage: None, alt: false, streng: k.streng })
+        }).collect();
+        w.mische(&mut da);
+        // Das echte Bild zuerst, dafür hat der Admin die Stellen angetippt.
+        da.sort_by_key(|x| x.1.aufgabe.bild.is_none());
+        da
+    }).collect();
+    let stellen: Vec<Vec<(usize, usize)>> = je.iter().enumerate().map(|(s, l)| (0..l.len()).map(|i| (s, i)).collect()).collect();
+    let mut wahl = lernpfad::reihum(&stellen.iter().map(|l| &l[..]).collect::<Vec<_>>(), AUS_MUSTERN);
+    wahl.truncate(AUS_MUSTERN);
+    wahl.sort_unstable();
+    wahl.into_iter().map(|(s, i)| je[s][i].clone()).collect()
 }
 
 /// Gehört eine Aufgabe aus dem Vorrat zu diesem Schritt? Passt sie zu keinem genau, dann erst, wenn das ganze Kapitel erklärt ist.

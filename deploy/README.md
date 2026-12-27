@@ -35,6 +35,27 @@ Das ältere Programm kennt weder offene Anfragen noch Sperren und ließe diese K
 
 Nach dem ersten Start steht der Link für das Admin-Konto im Protokoll (`make deploy-logs`, 24 Stunden gültig).
 
+## Sicherung
+
+In der App unter „Verwaltung“ → „Sicherung“ einen Code holen und auf dem Windows-PC (in WSL) starten:
+
+```sh
+make sicherung-einrichten CODE=ABCD-EFGH   # danach jeden Tag um 18 Uhr, oder sobald der PC wieder an ist
+make sicherung-status                      # auch: sicherung-jetzt, sicherung-weg
+```
+
+Die Dateien liegen in `%LOCALAPPDATA%\lern-o-mat-sicherung`, die neuesten 30 bleiben. Darin ist die ganze Datenbank samt Bildern im Lernzettel,
+mit AES-256-GCM verschlüsselt. Nicht dabei sind Fotos von Aufschrieben, Anfragen, ausgefüllten Blättern und aus dem Chat.
+
+**Wiederherstellen:** erst eine Datenbank daraus machen, das Programm fragt nach dem Code vom Papier:
+
+```sh
+make sicherung-oeffnen DATEI=lern-o-mat-2026-12-27.lomsich ZIEL=neu.db
+```
+
+Danach mit vollem Zugang zum Server: Dienst anhalten, die alte `/var/lib/lern-o-mat/lern-o-mat.db` samt `-wal` und `-shm` beiseitelegen, `neu.db` an ihre Stelle kopieren,
+sie dem Benutzer `lern-o-mat` geben und den Dienst starten. `neu.db` enthält alles unverschlüsselt, also danach vom PC löschen.
+
 ## Zugang nur für Lern-O-Mat
 
 Auf dem Server laufen auch andere Apps. Wer nur Lern-O-Mat ausliefern soll, bekommt in `/root/.ssh/authorized_keys`

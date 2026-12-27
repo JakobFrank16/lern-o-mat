@@ -90,7 +90,7 @@ fn auf_fassung_2(c: &mut Connection) -> rusqlite::Result<()> {
     c.execute_batch("PRAGMA foreign_keys=ON;")
 }
 
-const FASSUNG: i64 = 18;
+const FASSUNG: i64 = 19;
 
 /// Fassung 3: Eine Probearbeit umfasst alle Themen und Stufen, im Lernpfad auch über mehrere Zettel. Grafiken im Chat, Sterne, Rückmeldung der KI.
 /// Ältere Arbeiten bleiben für alle, die sie schon bearbeitet haben.
@@ -279,6 +279,13 @@ const FASSUNG_18: &str = "BEGIN;
 CREATE TABLE bilder (id INTEGER PRIMARY KEY AUTOINCREMENT, kapitel INTEGER NOT NULL REFERENCES zettel ON DELETE CASCADE, daten BLOB NOT NULL, am INTEGER NOT NULL);
 CREATE INDEX bilder_kapitel ON bilder (kapitel);
 PRAGMA user_version=18; COMMIT;";
+/// Fassung 19: `bildvorschlaege`: gemalte Bilder, die auf das Ja des Admins warten; `ersetzt` nennt das Bild, an dessen Stelle sie kämen. `bild_abgelehnt`: was der Admin nicht wollte, damit es nicht wiederkommt.
+/// `erinnerungen`: je angemeldetem Gerät höchstens eine, `zuletzt` ist der Tag der letzten.
+const FASSUNG_19: &str = "BEGIN;
+CREATE TABLE bildvorschlaege (id INTEGER PRIMARY KEY AUTOINCREMENT, kapitel INTEGER NOT NULL REFERENCES zettel ON DELETE CASCADE, bild INTEGER NOT NULL REFERENCES bilder ON DELETE CASCADE, ersetzt INTEGER, darstellung TEXT NOT NULL, am INTEGER NOT NULL);
+CREATE TABLE bild_abgelehnt (kapitel INTEGER NOT NULL REFERENCES zettel ON DELETE CASCADE, titel TEXT NOT NULL, PRIMARY KEY (kapitel, titel));
+CREATE TABLE erinnerungen (sitzung TEXT PRIMARY KEY REFERENCES sitzungen ON DELETE CASCADE, adresse TEXT NOT NULL UNIQUE, minute INTEGER NOT NULL, zuletzt TEXT NOT NULL DEFAULT '');
+PRAGMA user_version=19; COMMIT;";
 const FASSUNG_15: &str = "BEGIN;
 CREATE TABLE durchgaenge (pfad INTEGER NOT NULL REFERENCES pfade ON DELETE CASCADE, einheit INTEGER NOT NULL, art TEXT NOT NULL, tag TEXT NOT NULL, marke TEXT NOT NULL, stand TEXT NOT NULL, PRIMARY KEY (pfad, einheit, art));
 PRAGMA user_version=15; COMMIT;";
@@ -321,9 +328,17 @@ impl Db {
         if version < 16 { c.execute_batch(FASSUNG_16)?; }
         if version < 17 { c.execute_batch(FASSUNG_17)?; }
         if version < 18 { c.execute_batch(FASSUNG_18)?; }
+        if version < 19 { c.execute_batch(FASSUNG_19)?; }
         // Beim letzten Beenden unterbrochene Aufträge laufen neu.
         c.execute("UPDATE auftraege SET status='wartet' WHERE status='laeuft'", [])?;
         Ok(Self(Mutex::new(c)))
+    }
+
+    /// Schreibt eine Kopie in eine neue Datei. Über eine zweite Verbindung, damit solange niemand warten muss.
+    pub fn kopiere(&self, ziel: &Path) -> rusqlite::Result<()> {
+        let pfad = self.sperre().path().filter(|p| !p.is_empty()).map(String::from);
+        let tu = |c: &Connection| c.execute("VACUUM INTO ?", [ziel.to_string_lossy()]).map(|_| ());
+        match pfad { Some(p) => { let c = Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?; c.busy_timeout(std::time::Duration::from_secs(5))?; tu(&c) } None => tu(&self.sperre()) }
     }
 
     /// Für mehrere Schritte am Stück, etwa Transaktionen. Nie über ein `await` halten.

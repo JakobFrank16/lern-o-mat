@@ -27,7 +27,7 @@ struct Moeglich { frage: RundenFrage, schluessel: String }
 /// Unter diesem Namen merkt sich die App Antworten zu einer Aufgabe.
 pub fn schluessel(f: &RundenFrage) -> String { match (f.quelle, f.vorrat) { _ if !f.schluessel.is_empty() => f.schluessel.clone(), (Some(q), _) => format!("f{}-{}", q.zettel, q.frage), (_, Some(v)) => format!("v{v}"), _ => String::new() } }
 
-/// Die Aufgabe hinter `f{Kapitel}-{Frage}` oder `v{Nummer}`, wie sie jetzt ist. Leer, wenn es sie nicht mehr gibt.
+/// Die Aufgabe hinter `f{Kapitel}-{Frage}`, `v{Nummer}` oder `m{Kapitel}-…` (aus einer Darstellung), wie sie jetzt ist. Leer, wenn es sie nicht mehr gibt.
 pub fn aufgabe_zu(m: &Mitte, schluessel: &str) -> R<Option<RundenFrage>> {
     let kapitel = |id: i64| m.db.eins("SELECT ganz, thema, inhalt FROM zettel WHERE id = ?", [id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, aus_json::<Inhalt>(&r.get::<_, String>(2)?))));
     let (id, mut frage) = if let Some((k, f)) = schluessel.strip_prefix('f').and_then(|r| r.split_once('-')).and_then(|(k, f)| Some((k.parse::<i64>().ok()?, f.parse::<u32>().ok()?))) {
@@ -36,10 +36,29 @@ pub fn aufgabe_zu(m: &Mitte, schluessel: &str) -> R<Option<RundenFrage>> {
     } else if let Some(v) = schluessel.strip_prefix('v').and_then(|v| v.parse::<i64>().ok()) {
         let Some((k, a)) = m.db.eins("SELECT kapitel, aufgabe FROM quizfragen WHERE id = ?", [v], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? else { return Ok(None) };
         (k, RundenFrage { aufgabe: aus_json(&a), vorrat: Some(v), ..Default::default() })
+    } else if let Some(k) = schluessel.strip_prefix('m').and_then(|r| r.split_once('-')?.0.parse::<i64>().ok()) {
+        let Some((.., a)) = kapitel(k)?.and_then(|(.., i)| i.musteraufgaben(k).into_iter().find(|x| x.0 == schluessel)) else { return Ok(None) };
+        (k, RundenFrage { aufgabe: a, schluessel: schluessel.into(), ..Default::default() })
     } else { return Ok(None) };
     let Some((ganz, thema, _)) = kapitel(id)? else { return Ok(None) };
     (frage.aufgabe.kapitel, frage.aufgabe.thema, frage.zettel) = (id, thema, ganz);
     Ok(Some(frage))
+}
+
+/// Übt eine einzelne Darstellung, ganz ohne KI.
+pub async fn aus_darstellung(State(m): State<Mitte>, n: Nutzer, Path((id, nr)): Path<(i64, usize)>) -> R<Json<Runde>> {
+    let (ganz, thema, inhalt) = m.db.eins("SELECT ganz, thema, inhalt FROM zettel WHERE id = ?", [id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, aus_json::<Inhalt>(&r.get::<_, String>(2)?))))?.ok_or_else(Fehler::fehlt)?;
+    let z = api::zettel_kurz(&m, &n, ganz)?;
+    let d = inhalt.muster.get(nr).filter(|_| z.lesen && z.quiz).ok_or_else(Fehler::fehlt)?;
+    let mut w = wuerfel();
+    let mut fragen: Vec<RundenFrage> = gemeinsam::musteruebung::aus_muster(d).into_iter().map(|(name, mut aufgabe)| {
+        (aufgabe.kapitel, aufgabe.thema) = (id, thema.clone());
+        aufgabe.mische(&mut w);
+        RundenFrage { aufgabe, zettel: ganz, schluessel: format!("m{id}-{name}"), ..Default::default() }
+    }).collect();
+    if fragen.is_empty() { return Err(Fehler::eingabe("Hier gibt es gerade nichts zu üben.")); }
+    w.mische(&mut fragen);
+    aus_fragen(&m, &n, if d.titel.is_empty() { &thema } else { &d.titel }, fragen)
 }
 
 /// Eine Runde aus genau diesen Fragen.
@@ -51,18 +70,19 @@ pub fn aus_fragen(m: &Mitte, n: &Nutzer, titel: &str, fragen: Vec<RundenFrage>) 
     Ok(Json(fuer_person(m, n, r)?))
 }
 
-/// Alle Fragen zu den gewählten Themen: die aus dem Lernzettel und der Vorrat mit den anderen Aufgabenarten.
+/// Alle Fragen zu den gewählten Themen: die aus dem Lernzettel, der Vorrat mit den anderen Aufgabenarten und die aus den Darstellungen.
 fn moegliche(m: &Mitte, zettel: &[i64], nur: &[i64]) -> R<Vec<Moeglich>> {
     let mut aus = vec![];
     for z in zettel {
         for k in api::kapitel(m, *z)? {
             if !nur.is_empty() && !nur.contains(&k.id) { continue; }
-            let mut neu = |mut aufgabe: Aufgabe, quelle, vorrat| {
+            let mut neu = |mut aufgabe: Aufgabe, quelle, vorrat, name: String| {
                 (aufgabe.kapitel, aufgabe.thema) = (k.id, k.thema.clone());
-                if aufgabe.brauchbar() { let frage = RundenFrage { aufgabe, zettel: *z, quelle, vorrat, ..Default::default() }; aus.push(Moeglich { schluessel: schluessel(&frage), frage }); }
+                if aufgabe.brauchbar() { let frage = RundenFrage { aufgabe, zettel: *z, quelle, vorrat, schluessel: name, ..Default::default() }; aus.push(Moeglich { schluessel: schluessel(&frage), frage }); }
             };
-            for f in k.inhalt.fragen.iter().filter(|f| f.brauchbar()) { neu(aus_frage(f), Some(FrageRef { zettel: k.id, frage: f.id }), None); }
-            for (id, a) in m.db.alle("SELECT id, aufgabe FROM quizfragen WHERE kapitel = ? ORDER BY id", [k.id], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))? { neu(aus_json(&a), None, Some(id)); }
+            for f in k.inhalt.fragen.iter().filter(|f| f.brauchbar()) { neu(aus_frage(f), Some(FrageRef { zettel: k.id, frage: f.id }), None, String::new()); }
+            for (id, a) in m.db.alle("SELECT id, aufgabe FROM quizfragen WHERE kapitel = ? ORDER BY id", [k.id], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))? { neu(aus_json(&a), None, Some(id), String::new()); }
+            for (name, _, a) in k.inhalt.musteraufgaben(k.id) { neu(a, None, None, name); }
         }
     }
     Ok(aus)

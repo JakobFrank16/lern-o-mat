@@ -111,7 +111,7 @@ fn baue(m: &Mitte, nutzer: i64) -> R<Buehne> {
         },
         db, netz: quellen::Netz::neu(None), post: None, pruefer: pruefung::Pruefer::lade(std::path::Path::new("")), daten,
         neues: Default::default(), chat: Default::default(), bremse: Default::default(), zaehler: Default::default(), rechnen: tokio::sync::Semaphore::new(1),
-        leerer_hash: String::new(), sicher: m.sicher, pause: m.pause, vorschau: Default::default(), koppler: Default::default(),
+        leerer_hash: String::new(), sicher: m.sicher, pause: m.pause, vorschau: Default::default(), koppler: Default::default(), sicherer: Default::default(), sichern: tokio::sync::Semaphore::new(1),
     });
     let sitzung = auth::beginne(&kopie, TESTPERSON)?;
     Ok(Buehne { nr, wege: wege(kopie.clone()), m: kopie, sitzung, zuletzt: AtomicI64::new(jetzt()) })
@@ -162,6 +162,7 @@ pub async fn weiter(State(m): State<Mitte>, _: Admin, Path((nr, _)): Path<(Strin
     if ["/api/anmelden", "/api/abmelden", "/api/link", "/api/registrieren"].iter().any(|w| ziel.starts_with(w)) { return Err(Fehler(StatusCode::FORBIDDEN, "Das geht in der Vorschau nicht.".into())); }
     // Welcher Dienst antwortet, soll dort stehen wie bei echten Konten.
     if ziel == "/api/ki/hinweis" { return Ok(api::ki_hinweis(State(m), als_nutzer(0)).await.into_response()); }
+    if let Some(id) = ziel.strip_prefix("/api/bild/").and_then(|i| i.parse().ok()) { return Ok(crate::bilder::fuer_vorschau(&m, &b.m, &als_nutzer(TESTPERSON), id)?.into_response()); }
     let aendert = !matches!(*anfrage.method(), Method::GET | Method::HEAD);
     *anfrage.uri_mut() = ziel.parse::<Uri>().map_err(|_| Fehler::fehlt())?;
     anfrage.extensions_mut().clear();

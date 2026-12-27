@@ -62,7 +62,8 @@ pub async fn liste(State(m): State<Mitte>, _: Admin) -> R<Json<Vec<Meldung>>> {
         let jetzige = runde::aufgabe_zu(&m, &schluessel)?;
         // Selbst bestellte Arbeiten gehören der Person, hier steht nur die gemeldete Aufgabe.
         let arbeit = match stelle(&schluessel) { Some((p, i)) => m.db.eins("SELECT aufgaben FROM probearbeiten WHERE id = ? AND pfad IS NULL AND nutzer IS NULL", [p], |r| r.get::<_, String>(0))?.and_then(|a| Some((p, teilaufgabe(&aus_json::<Vec<Aufgabe>>(&a), i)?))), None => None };
-        let (loeschbar, probe) = (jetzige.is_some(), arbeit.as_ref().map(|a| a.0));
+        // Aufgaben aus einer Darstellung verschwinden nur mit ihr, am Lernzettel.
+        let (loeschbar, probe) = (jetzige.is_some() && !schluessel.starts_with('m'), arbeit.as_ref().map(|a| a.0));
         let a = jetzige.map(|f| f.aufgabe).or(arbeit.map(|a| a.1)).unwrap_or_else(|| gemeldet.clone());
         aus.push((schluessel, Meldung { id, zettel, titel, thema: gemeldet.thema, aufgabe: a, mal: 1, gruende: vec![grund], am, loeschbar, probe }));
     }
@@ -82,7 +83,7 @@ pub async fn erledigt(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> 
 /// Nimmt die gemeldete Frage aus dem Quiz und dem Lernpfad. Bei Fragen aus dem Lernzettel bleibt die frühere Fassung erhalten.
 pub async fn aufgabe_weg(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> R<StatusCode> {
     let s = schluessel_von(&m, id)?;
-    let f = runde::aufgabe_zu(&m, &s)?.ok_or_else(|| Fehler::eingabe("Diese Aufgabe lässt sich hier nicht löschen."))?;
+    let f = runde::aufgabe_zu(&m, &s)?.filter(|_| !s.starts_with('m')).ok_or_else(|| Fehler::eingabe("Diese Aufgabe lässt sich hier nicht löschen."))?;
     if let Some(q) = f.quelle {
         let mut inhalt: Inhalt = m.db.eins("SELECT inhalt FROM zettel WHERE id = ?", [q.zettel], |r| r.get::<_, String>(0))?.map(|i| aus_json(&i)).ok_or_else(Fehler::fehlt)?;
         inhalt.fragen.retain(|x| x.id != q.frage);

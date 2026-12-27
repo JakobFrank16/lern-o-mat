@@ -163,7 +163,35 @@ pub struct Darstellung {
     pub bild: Option<Bildnachweis>,
 }
 
-/// Ein fertiges Bild mit freier Lizenz. Die Lizenz verlangt Urheber und Link.
+/// Woher ein Bild kommt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Bildherkunft {
+    /// Fertig aus Wikipedia, mit freier Lizenz.
+    #[default]
+    Wikipedia,
+    /// Vom Admin: eigenes Bild oder eine Zeichnung aus dem Heft.
+    Eigen,
+    /// Von der KI gemalt, weil es nichts Fertiges gab.
+    Gemalt,
+}
+
+/// Wo ein Teil im Bild ist, in Prozent der Breite und Höhe. Mit Breite und Höhe verdeckt die Stelle einen gedruckten Namen.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Bildpunkt { pub name: String, pub x: f32, pub y: f32, pub b: f32, pub h: f32 }
+
+/// So viele Stellen kann ein Bild haben, mehr passen nicht in eine Aufgabe.
+pub const BILDPUNKTE: usize = 8;
+
+impl Bildpunkt {
+    pub fn gueltig(&self) -> bool {
+        let drin = |x: f32| (0.0..=100.0).contains(&x);
+        !self.name.trim().is_empty() && self.name.chars().count() <= 60 && [self.x, self.y, self.b, self.h, self.x + self.b, self.y + self.h].into_iter().all(drin)
+    }
+}
+
+/// Ein Bild im Lernzettel. Freie Lizenzen verlangen Urheber und Link.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bildnachweis {
@@ -176,6 +204,10 @@ pub struct Bildnachweis {
     pub seite: String,
     /// Wofür die Nummern im Bild stehen, wenn es welche hat.
     pub hinweis: String,
+    pub herkunft: Bildherkunft,
+    /// Wo die Teile sind, vom Admin angetippt. Daraus wird eine Aufgabe zum Beschriften.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub punkte: Vec<Bildpunkt>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -372,6 +404,9 @@ pub struct Aufgabe {
     pub material: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grafik: Option<Grafik>,
+    /// Ein echtes Bild zum Beschriften. Die Namen der Stellen sind leer, sie wären die Lösung.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bild: Option<Bildnachweis>,
     pub form: crate::aufgaben::Form,
     /// Erwartungshorizont freier Aufgaben: je Punkt eine Zeile. Leer bis zur Abgabe.
     #[serde(skip_serializing_if = "Vec::is_empty")]

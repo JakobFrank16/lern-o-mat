@@ -25,9 +25,9 @@ pub fn teilaufgabe(alle: &[Aufgabe], i: usize) -> Option<Aufgabe> {
     Some(a)
 }
 
-/// Unter welchem Namen eine Aufgabe im Heft steht: `f…` und `v…` wie im Quiz, `a{Arbeit}-{Stelle}` aus einer Probearbeit. Zuordnen und Lücken aus dem Lernpfad gehören zu keiner festen Aufgabe.
+/// Unter welchem Namen eine Aufgabe im Heft steht: `f…`, `v…` und `m…` wie im Quiz, `a{Arbeit}-{Stelle}` aus einer Probearbeit. Zuordnen und Lücken aus dem Lernpfad gehören zu keiner festen Aufgabe.
 fn name(frage: String, probearbeit: Option<i64>) -> Option<String> {
-    match probearbeit { Some(p) => Some(format!("a{p}-{}", frage.strip_prefix('p')?)), None => Some(frage).filter(|f| f.starts_with(['f', 'v', 'a'])) }
+    match probearbeit { Some(p) => Some(format!("a{p}-{}", frage.strip_prefix('p')?)), None => Some(frage).filter(|f| f.starts_with(['f', 'v', 'a', 'm'])) }
 }
 
 fn heft(m: &Mitte, n: &Nutzer) -> R<Vec<HeftEintrag>> {

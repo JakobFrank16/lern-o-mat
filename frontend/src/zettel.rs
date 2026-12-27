@@ -1,5 +1,5 @@
 //! Liste der Lernzettel und die Ansicht eines Zettels.
-use crate::{Wer, freigabe::{FreigabeBlatt, LangDruck}, gestaltung::{gestalt, nach_faechern, wort}, glas::{SchriftRegler, Symbol}, konto::Sicher, netz::*};
+use crate::{Wer, bilder::{self, Verwalter}, freigabe::{FreigabeBlatt, LangDruck}, gestaltung::{gestalt, nach_faechern, wort}, glas::{SchriftRegler, Symbol}, konto::Sicher, netz::*};
 use gemeinsam::zettel::stichwort;
 use gemeinsam::*;
 use leptos::prelude::*;
@@ -108,6 +108,22 @@ pub fn MusterBild(d: Darstellung) -> impl IntoView {
     view! { <div inner_html=d.html(|id| adresse(&format!("/api/bild/{id}")))></div> }
 }
 
+/// Das Bild einer Aufgabe zum Beschriften: Stellen mit Nummern, ohne Namen.
+#[component]
+pub fn AufgabenBild(b: Bildnachweis) -> impl IntoView {
+    view! { <div inner_html=muster::bild_mit_nummern(&b, &adresse(&format!("/api/bild/{}", b.id)))></div> }
+}
+
+/// Aus einer Darstellung werden gleich Aufgaben. Das macht die App selbst, auch wenn der KI-Rechner aus ist.
+#[component]
+fn Ueben(kapitel: i64, nr: usize, d: Darstellung) -> impl IntoView {
+    let (fehler, laeuft) = (RwSignal::new(String::new()), RwSignal::new(false));
+    let beschriften = d.bild.as_ref().is_some_and(|b| b.punkte.len() > 1);
+    (!musteruebung::aus_muster(&d).is_empty()).then(|| view! { <button type="button" class="alt klein" disabled=laeuft on:click=move |_| { laeuft.set(true); spawn_local(async move {
+        match sende::<Runde>("POST", &format!("/api/kapitel/{kapitel}/ueben/{nr}"), &()).await { Ok(r) => gehe(&format!("/quizrunde/{}", r.id)), Err(e) => { let _ = fehler.try_set(e); let _ = laeuft.try_set(false); } }
+    }) }>{if beschriften { "Beschriften üben" } else { "Damit üben" }}</button><p class="fehler" role="alert">{fehler}</p> })
+}
+
 /// Ein Erklärschritt mit Grafik und Beispiel. `weg`: Knopf zum Entfernen, nur für den Admin.
 pub fn schritt(i: &Inhalt, n: usize, weg: Option<Callback<(&'static str, usize)>>) -> impl IntoView + use<> {
     let knopf = move |art, text| weg.map(|w| view! { <Sicher text tu=move |()| w.run((art, n))/> });
@@ -120,7 +136,7 @@ pub fn schritt(i: &Inhalt, n: usize, weg: Option<Callback<(&'static str, usize)>
 }
 
 /// `weg`: entfernt eine Grafik oder ein Beispiel. Die Knöpfe dafür erscheinen erst, wenn `aendern` an ist.
-fn kapitel(k: Kapitel, mehrere: bool, aendern: RwSignal<bool>, weg: Callback<(i64, &'static str, usize)>) -> impl IntoView {
+fn kapitel(k: Kapitel, mehrere: bool, uebt: bool, aendern: RwSignal<bool>, bilder_von: Option<Verwalter>, weg: Callback<(i64, &'static str, usize)>) -> impl IntoView {
     let i = k.inhalt;
     let kid = k.id;
     let knopf = move |art: &'static str, n: usize, text: &'static str| view! { <Show when=move || aendern.get()><Sicher text tu=move |()| weg.run((kid, art, n))/></Show> };
@@ -137,7 +153,8 @@ fn kapitel(k: Kapitel, mehrere: bool, aendern: RwSignal<bool>, weg: Callback<(i6
         b.extend(i.abbildungen.iter().map(|a| view! { <div><GrafikBild g=a.grafik.clone()/>{knopf("grafik", a.schritt, "Grafik entfernen")}</div> }.into_any()));
         b
     };
-    let muster = |foto: bool| i.muster.iter().enumerate().filter(|(_, d)| d.bild.is_some() == foto).map(|(n, d)| view! { <MusterBild d=d.clone()/>{knopf("muster", n, "Darstellung entfernen")} }).collect_view();
+    let muster = |foto: bool| i.muster.iter().enumerate().filter(|(_, d)| d.bild.is_some() == foto).map(|(n, d)| view! { <MusterBild d=d.clone()/>
+        {uebt.then(|| view! { <Ueben kapitel=kid nr=n d=d.clone()/> })}{bilder_von.filter(|_| foto).map(|v| view! { <bilder::Knoepfe v kapitel=kid d=d.clone()/> })}{knopf("muster", n, if foto { "Bild entfernen" } else { "Darstellung entfernen" })} }).collect_view();
     let (mut fotos, mut muster, abruf) = (Some(muster(true)), Some(muster(false)), i.abruf().map(|d| view! { <MusterBild d/> }));
     let schritte = i.erklaerschritte.iter().enumerate().map(|(n, s)| view! { <li>{s.clone()}
         {i.beispiele.iter().filter(|b| b.schritt == n).map(|b| view! { <p class="beispiel"><strong>"Beispiel: "</strong>{b.text.clone()}</p>{knopf("beispiel", n, "Beispiel entfernen")} }).collect_view()}
@@ -161,6 +178,7 @@ fn kapitel(k: Kapitel, mehrere: bool, aendern: RwSignal<bool>, weg: Callback<(i6
         {mehrere.then(|| view! { <h2>{k.thema}</h2> })}
         <p class="merksatz">{i.ueberblick}</p>
         {teile}
+        {bilder_von.map(|v| view! { <bilder::Dazu v kapitel=kid/> })}
         {abruf}
         <div class="mehrere">
             {(!i.erklaerschritte.is_empty()).then(|| aufdecken(wort("schritte"), view! { <ol>{schritte}</ol> }))}
@@ -195,6 +213,11 @@ fn laenge(id: i64, z: &Zettel, mehrere: bool, tu: Callback<(i64, bool)>) -> impl
 /// Schweizer Noten und Punkte der Oberstufe stehen so da, wie sie im Notenschlüssel heißen.
 pub fn note_schild(n: Option<String>) -> String { n.map_or("Punkte fehlen noch".into(), |n| if n.ends_with("Punkte") || n.ends_with("Punkt") { n } else { format!("Note {n}") }) }
 
+/// Lädt in fünf Sekunden neu. Solange ein Fenster offen ist, wartet es, sonst wäre darin alles weg.
+fn sieh_nach(g: Geladen<Zettel>) {
+    set_timeout(move || if document().query_selector("dialog[open]").ok().flatten().is_some() { sieh_nach(g) } else { g.neu() }, std::time::Duration::from_secs(5));
+}
+
 #[component]
 pub fn Eins(id: i64) -> impl IntoView {
     let wer = expect_context::<Wer>().0;
@@ -203,7 +226,7 @@ pub fn Eins(id: i64) -> impl IntoView {
     // Solange die KI noch Grafiken zeichnet, ab und zu nachsehen.
     Effect::new(move |_| {
         if g.wert.with(|w| matches!(w, Some(Ok(z)) if z.in_arbeit > 0 || z.anpassungen.iter().any(|a| a.laeuft))) {
-            set_timeout(move || g.neu(), std::time::Duration::from_secs(5));
+            sieh_nach(g);
         }
     });
     let aendern = RwSignal::new(false);
@@ -211,6 +234,7 @@ pub fn Eins(id: i64) -> impl IntoView {
     let tu = move |art: &'static str, pfad: String, daten: serde_json::Value| spawn_local(async move {
         match sende::<()>(art, &pfad, &daten).await { Ok(()) => { fehler.set(String::new()); g.neu() } Err(e) => fehler.set(e) }
     });
+    let verwalter = wer.with_untracked(|w| w.as_ref().is_some_and(|i| i.admin)).then(|| Verwalter::neu(id, aendern, Callback::new(move |()| g.neu()), fehler));
     // Am PC steht der Lernpfad neben dem Lernzettel. Beides liegt in einem Rahmen, damit eine Einheit den ganzen Platz bekommt.
     let daneben = Memo::new(move |_| if crate::faecher::breit() { crate::faecher::pfad_zu(id).map(|p| p.1) } else { None });
     view! { <div class="leseseite" class:mit-pfad=move || daneben.get().is_some()><div class="lese-mitte">{move || freigabe.get().then(|| view! { <FreigabeBlatt id zu=move |neu: bool| { freigabe.set(false); if neu { g.neu() } }/> })}
@@ -219,10 +243,12 @@ pub fn Eins(id: i64) -> impl IntoView {
         let k = z.kurz.clone();
         let frei = k.freigegeben;
         let mehrere = z.kapitel.len() > 1;
+        let uebt = k.quiz;
         let laenge = admin.then(|| laenge(id, &z, mehrere, Callback::new(move |(k, mehr): (i64, bool)| tu("POST", format!("/api/kapitel/{k}/laenge"), serde_json::json!({"mehr": mehr})))));
         let titel = RwSignal::new(k.titel.clone());
         let weg = Callback::new(move |(k, art, n): (i64, &'static str, usize)| tu("DELETE", format!("/api/kapitel/{k}/{art}/{n}"), serde_json::Value::Null));
         view! {
+            {verwalter.map(|v| view! { <bilder::Vorschlaege v/> })}
             <article class=format!("zettel lesetext {}", stichpunkte::farbe(&k.fach))>
                 <p class="leise">{format!("{}, Klasse {}", k.fach, k.klasse)}</p>
                 <h1>{k.titel}</h1>
@@ -231,13 +257,14 @@ pub fn Eins(id: i64) -> impl IntoView {
                     let ziel = format!("k{}", k.id);
                     view! { <li><button class="verweis" on:click=move |_| if let Some(e) = document().get_element_by_id(&ziel) { e.scroll_into_view() }>{k.thema.clone()}</button></li> }
                 }).collect_view()}</ol></div> })}
-                {k.lesen.then(|| z.kapitel.into_iter().map(|k| kapitel(k, mehrere, aendern, weg)).collect_view())}
+                {k.lesen.then(|| z.kapitel.into_iter().map(|k| kapitel(k, mehrere, uebt, aendern, verwalter, weg)).collect_view())}
                 {(z.in_arbeit > 0).then(|| view! { <p class="leise" role="status">"Die KI arbeitet noch an Grafiken, Tipps oder Probearbeiten …"</p> })}
                 <p class="leise">"Von einer KI erstellt. Vergleiche Wichtiges mit deinem Heft."</p>
             </article>
             {if nach_faechern() { view! { <Leseleiste id planbar=k.lesen && k.quiz lesbar=k.lesen fehler/> }.into_any() } else { view! { <a class="knopf" href=format!("#/lernen/{id}")>{move || wort("damit-lernen")}</a> }.into_any() }}
             {k.lesen.then(|| view! {
                 <a class="knopf alt" href=format!("#/lesen/{id}")>{move || wort("seitenweise")}</a>
+                <a class="knopf alt" href=format!("#/abend/{id}")>"Kurz vor der Arbeit: das Wichtigste"</a>
                 <a class="knopf alt" href=adresse(&format!("/api/zettel/{id}/export")) download="">"Als HTML-Datei speichern"</a>
             })}
             <p class="fehler" role="alert">{fehler}</p>
@@ -248,7 +275,7 @@ pub fn Eins(id: i64) -> impl IntoView {
                 <a class="knopf alt" href="#/admin/freigaben">"Nur einzelne Teile freigeben"</a>
                 <a class="knopf alt" href=format!("#/bearbeiten/{id}")>"Inhalt bearbeiten"</a>
                 <Sicher text="Darstellungen neu erstellen lassen" frage="Wirklich? Das ersetzt Grafiken, genaue Bilder, andere Darstellungen und Beispiele." klasse="alt" tu=move |()| tu("POST", format!("/api/zettel/{id}/grafiken"), serde_json::Value::Null)/>
-                <label class="wahl"><input type="checkbox" class="schalter" role="switch" bind:checked=aendern/><span>"Knöpfe zum Entfernen von Grafiken, Bildern und Beispielen zeigen"</span></label>
+                <label class="wahl"><input type="checkbox" class="schalter" role="switch" bind:checked=aendern/><span>"Bilder ändern oder hinzufügen, Grafiken und Beispiele entfernen"</span></label>
                 <details><summary>"Titel ändern"</summary>
                     <input aria-label="Titel" maxlength="120" bind:value=titel/>
                     <button class="alt klein" on:click=move |_| tu("PUT", format!("/api/zettel/{id}/titel"), serde_json::json!({"titel": titel.get_untracked()}))>"Speichern"</button>

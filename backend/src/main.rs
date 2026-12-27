@@ -1,4 +1,7 @@
 //! Lern-O-Mat: Server mit eingebettetem Frontend.
+mod erinnerung;
+mod malen;
+mod sicherung;
 mod abschrift;
 mod anbieter;
 mod anfragen;
@@ -71,6 +74,9 @@ pub struct Innen {
     pub vorschau: std::sync::Mutex<Option<Arc<vorschau::Buehne>>>,
     /// Offener Code, mit dem sich ein PC verbindet.
     pub koppler: koppeln::Koppler,
+    /// Dasselbe für den PC, der die Sicherung abholt, und immer nur eine Sicherung zugleich.
+    pub sicherer: koppeln::Koppler,
+    pub sichern: tokio::sync::Semaphore,
 }
 
 pub type Mitte = Arc<Innen>;
@@ -179,6 +185,13 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/ki/pcs", get(koppeln::liste).post(koppeln::neuer_code))
         .route("/api/ki/pcs/{id}", delete(koppeln::trenne))
         .route("/api/ki/verbinden", post(koppeln::einloesen).layer(klein()))
+        .route("/api/ki/malen", put(malen::setzen))
+        .route("/api/sicherung", get(sicherung::stand).post(sicherung::einrichten).delete(sicherung::trennen))
+        .route("/api/sicherung/verbinden", post(sicherung::verbinden).layer(klein()))
+        .route("/api/sicherung/datei", get(sicherung::datei))
+        .route("/api/sicherung/fertig", post(sicherung::fertig).layer(klein()))
+        .route("/api/erinnerung", get(erinnerung::text))
+        .route("/api/erinnerungen", get(erinnerung::stand).put(erinnerung::setzen).post(erinnerung::probe).delete(erinnerung::aus))
         .route("/api/ki/schreiber", put(api::schreiber_setzen))
         .route("/api/ki/hinweis", get(api::ki_hinweis))
         .route("/api/vorhaben", get(api::vorhaben_liste).post(api::vorhaben_neu))
@@ -208,6 +221,12 @@ pub fn wege(m: Mitte) -> Router {
         .route("/api/zettel/{id}", get(api::zettel_eins).delete(api::zettel_weg))
         .route("/api/kapitel/{id}/{art}/{schritt}", delete(api::zusatz_weg))
         .route("/api/bild/{id}", get(bilder::zeige))
+        .route("/api/zettel/{id}/bilder", get(bilder::stand))
+        .route("/api/kapitel/{id}/bild", post(bilder::hochladen).layer(bild()))
+        .route("/api/bild/{id}/anderes", post(bilder::anderes))
+        .route("/api/bild/{id}/punkte", put(bilder::punkte))
+        .route("/api/bildvorschlaege/{id}", post(bilder::nehmen).delete(bilder::ablehnen))
+        .route("/api/kapitel/{id}/ueben/{nr}", post(runde::aus_darstellung))
         .route("/api/kapitel/{id}", put(bearbeiten::kapitel))
         .route("/api/kapitel/{id}/laenge", post(api::laenge))
         .route("/api/kapitel/{id}/versionen", get(bearbeiten::versionen))
@@ -297,6 +316,14 @@ pub fn geheim(name: &str) -> String {
 
 #[tokio::main]
 async fn main() {
+    // Zuerst: Dafür braucht es keine Datenbank.
+    if let [_, was, datei, ziel] = &std::env::args().collect::<Vec<_>>()[..] && was == "sicherung-oeffnen" {
+        eprintln!("Wiederherstellungscode eintippen und Enter drücken:");
+        let mut code = String::new();
+        let _ = std::io::stdin().read_line(&mut code);
+        match sicherung::oeffne(std::path::Path::new(datei), std::path::Path::new(ziel), &code) { Ok(()) => println!("Fertig: {ziel}"), Err(f) => { eprintln!("{f}"); std::process::exit(1); } }
+        return;
+    }
     let daten = PathBuf::from(umgebung("DATEN_DIR", "daten"));
     std::fs::create_dir_all(daten.join("fotos")).expect("Datenordner anlegen");
     let db = Arc::new(db::Db::oeffne(&daten.join("lern-o-mat.db")).expect("Datenbank öffnen"));
@@ -305,6 +332,7 @@ async fn main() {
         return;
     }
     vorschau::aufraeumen(&daten);
+    sicherung::aufraeumen(&daten.join("sicherung"));
     let adresse_von = |name: &str, sonst: &str| umgebung(name, sonst).trim_end_matches('/').to_string();
     let lokal = Some(anbieter::Anbieter { art: anbieter::Art::Connector, url: adresse_von("KI_URL", ""), token: geheim("KI_TOKEN"), geraet: geheim("KI_GERAETE_TOKEN"), modell: umgebung("KI_MODELL", "ollama/lern-o-mat-vl:8b") }).filter(|a| !a.url.is_empty());
     // Ohne Schlüssel geht nichts in die Cloud.
@@ -338,6 +366,8 @@ async fn main() {
         pause: umgebung("KI_PAUSE", "20").parse().unwrap_or(20),
         vorschau: Default::default(),
         koppler: Default::default(),
+        sicherer: Default::default(),
+        sichern: tokio::sync::Semaphore::new(1),
     });
     let adresse = format!("{}:{}", umgebung("HOST", "127.0.0.1"), umgebung("PORT", "3005"));
     if let Ok(Some(l)) = auth::einrichtungslink(&m) {
@@ -345,6 +375,7 @@ async fn main() {
     }
     tokio::spawn(ki::arbeite(m.clone()));
     tokio::spawn(chat::arbeite(m.clone()));
+    tokio::spawn(erinnerung::arbeite(m.clone()));
     let horcher = tokio::net::TcpListener::bind(&adresse).await.expect("Adresse belegt");
     println!("Lern-O-Mat läuft auf http://{adresse}");
     let ende = async {

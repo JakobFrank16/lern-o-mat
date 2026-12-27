@@ -35,3 +35,19 @@ async function datei(anfrage) {
   if (antwort.ok) await lager.put(anfrage, antwort.clone());
   return antwort;
 }
+// Erinnerung: Durch das Netz kam nur ein leeres Klopfen. Was heute dran ist, holt sich das Gerät selbst ab.
+self.addEventListener("push", (e) => e.waitUntil(erinnere()));
+async function erinnere() {
+  let text = "Zeit zum Lernen.";
+  try {
+    const antwort = await fetch("/api/erinnerung");
+    if (antwort.ok) text = (await antwort.json()).text || text;
+  } catch {}
+  await self.registration.showNotification("Lern-O-Mat", { body: text, icon: "/icons/icon-192.png", tag: "erinnerung", lang: "de" });
+}
+self.addEventListener("notificationclick", (e) => { e.notification.close(); e.waitUntil(oeffne()); });
+async function oeffne() {
+  const [offen] = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  if (offen) return offen.focus();
+  return self.clients.openWindow("/#/heute");
+}

@@ -1,17 +1,19 @@
-//! Genaue Bilder zu einem Kapitel, etwa vom Herzen: fertig aus Wikipedia, mit freier Lizenz. Die KI zeichnet und erfindet keine.
+//! Genaue Bilder zu einem Kapitel, etwa vom Herzen: fertig aus Wikipedia, mit freier Lizenz, oder vom Admin hochgeladen. Gemalt wird nur im Notfall, siehe `malen`.
 //!
 //! Ins Internet gehen nur Stichwörter aus Thema, Fach und Klasse. Jedes Bild sieht sich zuerst der eigene KI-Rechner an:
 //! Die Beschreibung verspricht oft etwas anderes, als das Bild zeigt.
 use crate::anbieter::{K, KiFehler::Unbrauchbar};
-use crate::auth::Nutzer;
+use crate::auth::{Admin, Nutzer};
 use crate::db::{als_json, aus_json, jetzt};
 use crate::ki::{Auftrag, NUR_JSON, als_adresse, kapitel_text, melde, mit_bild, objekt, waehle};
 use crate::muster::{self, Stoff};
-use crate::{Fehler, Mitte, R, api, internet};
-use axum::extract::{Path, State};
-use axum::http::header;
+use crate::{Fehler, Mitte, R, api, bearbeiten, internet, ki, malen};
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
+use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
-use gemeinsam::{Bildnachweis, Darstellung, Inhalt, normal};
+use gemeinsam::{BILDPUNKTE, Bildherkunft, Bildnachweis, Bildpunkt, Bildsuche, Bildvorschlag, BilderStand, Darstellung, Inhalt, normal};
 use rusqlite::params;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -22,6 +24,8 @@ const JE_KAPITEL: usize = 2;
 /// So viele Bilder je Artikel sieht sich die KI höchstens an.
 const ANSEHEN: usize = 3;
 const HOECHSTENS_BYTE: usize = 5_000_000;
+/// So viele Bilder hebt ein Kapitel höchstens auf, frühere Fassungen mitgezählt.
+const AUFHEBEN: i64 = 30;
 
 /// Welche Art Bild es ist, nach den ersten Bytes. Anderes nimmt die App nicht an.
 pub fn typ(b: &[u8]) -> Option<&'static str> {
@@ -33,9 +37,22 @@ pub fn erlaubt(m: &Mitte, kapitel: i64) -> R<bool> {
     Ok(m.ki.lokal.is_some() && m.db.zahl("SELECT count(*) FROM zettel z LEFT JOIN vorhaben v ON v.id = z.vorhaben WHERE z.id = ? AND coalesce(json_extract(v.angaben, '$.bilder'), 1)", [kapitel])? > 0)
 }
 
-pub async fn zeige(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<impl IntoResponse> {
+pub async fn zeige(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>) -> R<impl IntoResponse + use<>> {
     let (ganz, b) = m.db.eins("SELECT z.ganz, b.daten FROM bilder b JOIN zettel z ON z.id = b.kapitel WHERE b.id = ?", [id], |r| Ok((r.get(0)?, r.get::<_, Vec<u8>>(1)?)))?.ok_or_else(Fehler::fehlt)?;
-    if !api::zettel_kurz(&m, &n, ganz)?.lesen { return Err(Fehler::fehlt()); }
+    let z = api::zettel_kurz(&m, &n, ganz)?;
+    // Beim Üben gehört das Bild zur Aufgabe. Was auf das Ja des Admins wartet, sieht nur er.
+    if !(z.lesen || z.quiz) || !n.0.admin && m.db.zahl("SELECT count(*) FROM bildvorschlaege WHERE bild = ?", [id])? > 0 { return Err(Fehler::fehlt()); }
+    gib(b)
+}
+
+/// In der Vorschau fragt der Admin für die Testperson. Die Bilder liegen nicht in ihrer Kopie.
+pub fn fuer_vorschau(m: &Mitte, kopie: &Mitte, n: &Nutzer, id: i64) -> R<impl IntoResponse + use<>> {
+    let (ganz, b) = m.db.eins("SELECT z.ganz, b.daten FROM bilder b JOIN zettel z ON z.id = b.kapitel WHERE b.id = ? AND b.id NOT IN (SELECT bild FROM bildvorschlaege)", [id], |r| Ok((r.get(0)?, r.get::<_, Vec<u8>>(1)?)))?.ok_or_else(Fehler::fehlt)?;
+    let z = api::zettel_kurz(kopie, n, ganz)?;
+    if z.lesen || z.quiz { gib(b) } else { Err(Fehler::fehlt()) }
+}
+
+fn gib(b: Vec<u8>) -> R<impl IntoResponse + use<>> {
     Ok(([(header::CONTENT_TYPE, typ(&b).unwrap_or("application/octet-stream")), (header::CACHE_CONTROL, "private, max-age=604800")], b))
 }
 
@@ -77,16 +94,39 @@ async fn aus_artikel(m: &Mitte, titel: &str) -> K<Vec<Fund>> {
     Ok(funde(&v))
 }
 
-/// Lädt ein Bild, nur von den Servern der Wikipedia.
-async fn lade(m: &Mitte, adresse: &str) -> Option<Vec<u8>> {
-    let u = reqwest::Url::parse(adresse).ok().filter(|u| u.scheme() == "https" && matches!(u.host_str(), Some("upload.wikimedia.org" | "thumb.wikimedia.org")))?;
-    let mut r = m.ki.client.get(m.netz.ziel(&u)).header("User-Agent", "wiki-abfrage/1.0").timeout(Duration::from_secs(30)).send().await.ok()?.error_for_status().ok()?;
+/// Lädt ein Bild, nur von den Servern der Wikipedia. None: Es taugt nicht. Fehler: Der Server antwortet gerade nicht.
+async fn lade(m: &Mitte, adresse: &str) -> K<Option<Vec<u8>>> {
+    let gestoert = |_| Unbrauchbar("Wikipedia gibt gerade keine Bilder her. Versuche es später noch einmal.".into());
+    let u = reqwest::Url::parse(adresse).ok().filter(|u| u.scheme() == "https" && matches!(u.host_str(), Some("upload.wikimedia.org" | "thumb.wikimedia.org")));
+    let Some(u) = u else { return Ok(None) };
+    let mut r = m.ki.client.get(m.netz.ziel(&u)).header("User-Agent", "wiki-abfrage/1.0").timeout(Duration::from_secs(30)).send().await.map_err(gestoert)?;
+    if r.status().is_server_error() || r.status() == 429 { return Err(Unbrauchbar("Wikipedia gibt gerade keine Bilder her. Versuche es später noch einmal.".into())); }
+    if !r.status().is_success() { return Ok(None); }
     let mut b = vec![];
-    while let Some(teil) = r.chunk().await.ok()? {
+    while let Some(teil) = r.chunk().await.map_err(gestoert)? {
         b.extend_from_slice(&teil);
-        if b.len() > HOECHSTENS_BYTE { return None; }
+        if b.len() > HOECHSTENS_BYTE { return Ok(None); }
     }
-    typ(&b).is_some().then_some(b)
+    Ok(typ(&b).is_some().then_some(b))
+}
+
+/// Ein durchsichtiges PNG auf weißem Grund. Die KI stellt es sich sonst auf Schwarz vor und übersieht schwarze Schrift.
+pub fn auf_weiss(b: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    fn neu(b: &[u8]) -> Option<Vec<u8>> {
+        let mut d = png::Decoder::new(b);
+        d.set_transformations(png::Transformations::normalize_to_color8());
+        let mut r = d.read_info().ok()?;
+        let mut roh = vec![0; r.output_buffer_size()];
+        let i = r.next_frame(&mut roh).ok()?;
+        let farben = match i.color_type { png::ColorType::Rgba => 3, png::ColorType::GrayscaleAlpha => 1, _ => return None };
+        let weiss: Vec<u8> = roh[..i.buffer_size()].chunks_exact(farben + 1).flat_map(|p| { let a = u32::from(p[farben]); p[..farben].iter().map(move |f| ((u32::from(*f) * a + 255 * (255 - a)) / 255) as u8) }).collect();
+        let mut aus = vec![];
+        let mut e = png::Encoder::new(&mut aus, i.width, i.height);
+        e.set_color(if farben == 3 { png::ColorType::Rgb } else { png::ColorType::Grayscale });
+        e.write_header().ok()?.write_image_data(&weiss).ok()?;
+        Some(aus)
+    }
+    if typ(b) == Some("image/png") && let Some(n) = neu(b) { n.into() } else { b.into() }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
@@ -151,8 +191,8 @@ fn aussicht(f: &Fund) -> usize {
     3 * usize::from(deutsch(&f.titel)) + 2 * hat(&["schema", "aufbau", "schnitt", "anatomie", "beschrift", "diagram", "scheme", "structure"]) + usize::from(legende(&f.beschreibung))
 }
 
-/// Das beste Bild zu einem Ding, wenn eines taugt.
-async fn bild_zu(m: &Mitte, ding: &str, s: &Stoff<'_>, schon: &[Darstellung]) -> K<Option<(Fund, Vec<u8>, Guete, Vec<String>)>> {
+/// Das beste Bild zu einem Ding, wenn eines taugt. `schon`: Titel, die nicht noch einmal kommen sollen.
+async fn bild_zu(m: &Mitte, ding: &str, s: &Stoff<'_>, schon: &[String]) -> K<Option<(Fund, Vec<u8>, Guete, Vec<String>)>> {
     let mut titel = vec![ding.to_string()];
     let (mut i, mut bestes) = (0, None);
     while i < titel.len() {
@@ -168,9 +208,9 @@ async fn bild_zu(m: &Mitte, ding: &str, s: &Stoff<'_>, schon: &[Darstellung]) ->
 }
 
 /// Das beste Bild aus einem Artikel. Aus verwandten Artikeln nur, was nach einer Zeichnung vom Bau klingt.
-async fn bild_aus(m: &Mitte, artikel: &str, ding: &str, verwandt: bool, s: &Stoff<'_>, schon: &[Darstellung]) -> K<Option<(Fund, Vec<u8>, Guete, Vec<String>)>> {
+async fn bild_aus(m: &Mitte, artikel: &str, ding: &str, verwandt: bool, s: &Stoff<'_>, schon: &[String]) -> K<Option<(Fund, Vec<u8>, Guete, Vec<String>)>> {
     let mut funde = aus_artikel(m, artikel).await?;
-    funde.retain(|f| !schon.iter().any(|d| d.bild.as_ref().is_some_and(|b| b.titel == f.titel)) && (!verwandt || aussicht(f) > 1));
+    funde.retain(|f| !schon.contains(&f.titel) && (!verwandt || aussicht(f) > 1));
     if funde.is_empty() { return Ok(None); }
     // Kleine Modelle übersehen das Beste weiter hinten in der Liste.
     funde.sort_by_key(|f| std::cmp::Reverse(aussicht(f)));
@@ -181,13 +221,14 @@ async fn bild_aus(m: &Mitte, artikel: &str, ding: &str, verwandt: bool, s: &Stof
     let mut wahl = wahl;
     for (i, f) in funde.iter().enumerate() { if wahl.len() < ANSEHEN && !wahl.contains(&i) && aussicht(f) > 1 { wahl.push(i); } }
     let mut bestes: Option<(Fund, Vec<u8>, Guete, Vec<String>)> = None;
+    let mut stoerung = None;
     for i in wahl {
-        let Some(b) = lade(m, &funde[i].adresse).await else { continue };
+        let b = match lade(m, &funde[i].adresse).await { Ok(Some(b)) => b, Ok(None) => continue, Err(e) => { stoerung = Some(e); continue } };
         let Some((g, worte)) = sieh_an(m, ding, s, &funde[i], &b).await? else { continue };
         if bestes.as_ref().is_none_or(|x| g > x.2) { bestes = Some((funde[i].clone(), b, g, worte)); }
         if g == Guete::Deutsch { break; }
     }
-    Ok(bestes)
+    match (bestes, stoerung) { (None, Some(e)) => Err(e), (b, _) => Ok(b) }
 }
 
 /// Zu Teilen, die nur am Bild stehen, denkt sich das Modell gern eine Aufgabe aus. Es bleiben die, die im Lernzettel vorkommen.
@@ -222,34 +263,193 @@ pub async fn suche(m: &Mitte, a: &Auftrag) -> K<()> {
     let text = kapitel_text(&thema, &inhalt);
     let s = Stoff { thema: &thema, fach: &fach, klasse, text: &text };
     let mut neue = Vec::<Darstellung>::new();
+    // Eigene Bilder und solche mit angetippten Stellen bleiben, dazu sucht die App nichts Neues.
+    let feste: Vec<&Darstellung> = inhalt.muster.iter().filter(|d| d.bild.as_ref().is_some_and(bleibt)).collect();
+    dinge.retain(|x| !feste.iter().any(|d| normal(&d.titel).contains(&normal(x))));
+    let mut schon = abgelehnt(m, a.ziel)?;
+    schon.extend(feste.iter().filter_map(|d| Some(d.bild.as_ref()?.titel.clone())));
     for ding in &dinge {
         let ding = ding.trim();
         // Kommt das Ding im Kapitel gar nicht vor, hilft auch das schönste Bild nicht.
         if !normal(&text).contains(&normal(ding).chars().take(6).collect::<String>()) { continue; }
         melde(m, a, &format!("„{thema}“: Bilder zu „{ding}“ werden angesehen"));
-        let gefunden = match bild_zu(m, ding, &s, &neue).await { Err(Unbrauchbar(g)) => { eprintln!("Bilder zu Kapitel {}: {g}", a.ziel); None } r => r? };
-        let Some((f, daten, guete, worte)) = gefunden else { continue };
-        let was = format!("{}. {} {}", f.titel, f.beschreibung, worte.join(", "));
-        // Ohne Schrift weiß die App nicht, welche Teile wirklich zu sehen sind. Dann steht das Bild für sich.
-        let d = if guete == Guete::OhneSchrift { None } else { muster::fuelle(m, "bild", &s, ding, &was).await?.and_then(|d| nur_aus_dem_stoff(d, &text)) }.unwrap_or_else(|| Darstellung { muster: "bild".into(), name: muster::muster("bild").map(|m| m.name.clone()).unwrap_or_default(), titel: ding.into(), ..Default::default() });
-        let id = m.db.neu("INSERT INTO bilder (kapitel, daten, am) SELECT id, ?, ? FROM zettel WHERE id = ?", params![daten, jetzt(), a.ziel])?;
-        let hinweis = if guete == Guete::MitNummern { f.beschreibung.clone() } else { String::new() };
-        neue.push(Darstellung { bild: Some(Bildnachweis { id, titel: f.titel, urheber: f.urheber, lizenz: f.lizenz, lizenz_url: f.lizenz_url, seite: f.seite, hinweis }), ..d });
+        // Eine Störung ist kein Notfall: Gemalt wird nur, wenn die Suche durchlief und nichts taugte.
+        let gefunden = match bild_zu(m, ding, &s, &schon).await { Err(Unbrauchbar(g)) => { eprintln!("Bilder zu Kapitel {}: {g}", a.ziel); continue } r => r? };
+        let Some(gefunden) = gefunden else {
+            // Notfall. Was der Admin schon abgelehnt hat oder noch ansehen muss, wird nicht noch einmal gemalt.
+            let nein = schon.contains(&gemalt(ding)) || m.db.zahl("SELECT count(*) FROM bildvorschlaege WHERE kapitel = ? AND json_extract(darstellung, '$.titel') = ?", params![a.ziel, ding])? > 0;
+            if !nein { melde(m, a, &format!("„{thema}“: Kein fertiges Bild zu „{ding}“, die KI malt eins und prüft es")); malen::male(m, a.ziel, &s, ding, None).await?; }
+            continue;
+        };
+        schon.push(gefunden.0.titel.clone());
+        neue.push(stelle_dar(m, a.ziel, &s, ding, &text, gefunden).await?);
     }
     if neue.is_empty() { return Ok(()); }
     let (.., mut jetzt) = hole()?.ok_or_else(weg)?;
     for d in &mut neue { d.schritt = jetzt.schritt_zu(&muster::alles(d)).unwrap_or(0) as usize; }
-    jetzt.muster.retain(|d| d.bild.is_none());
+    jetzt.muster.retain(|d| d.bild.as_ref().is_none_or(bleibt));
     jetzt.muster.splice(0..0, neue);
     m.db.tu("UPDATE zettel SET inhalt = ? WHERE id = ?", params![als_json(&jetzt), a.ziel])?;
-    // Bilder, die auch keine frühere Fassung mehr zeigt.
-    m.db.tu("DELETE FROM bilder WHERE kapitel = ?1 AND id NOT IN (SELECT json_extract(j.value, '$.bild.id') FROM (SELECT inhalt FROM zettel WHERE id = ?1 UNION ALL SELECT inhalt FROM versionen WHERE kapitel = ?1) f, json_each(f.inhalt, '$.muster') j WHERE json_extract(j.value, '$.bild.id') IS NOT NULL)", [a.ziel])?;
+    raeume_auf(m, a.ziel)?;
     Ok(())
+}
+
+/// Löscht Bilder, die auch keine frühere Fassung mehr zeigt und die auf nichts warten.
+fn raeume_auf(m: &Mitte, kapitel: i64) -> R<()> {
+    m.db.tu("DELETE FROM bilder WHERE kapitel = ?1 AND id NOT IN (SELECT bild FROM bildvorschlaege) AND id NOT IN (SELECT json_extract(j.value, '$.bild.id') FROM (SELECT inhalt FROM zettel WHERE id = ?1 UNION ALL SELECT inhalt FROM versionen WHERE kapitel = ?1) f, json_each(f.inhalt, '$.muster') j WHERE json_extract(j.value, '$.bild.id') IS NOT NULL)", [kapitel])?;
+    Ok(())
+}
+
+fn bleibt(b: &Bildnachweis) -> bool { b.herkunft != Bildherkunft::Wikipedia || !b.punkte.is_empty() }
+fn abgelehnt(m: &Mitte, kapitel: i64) -> R<Vec<String>> { Ok(m.db.alle("SELECT titel FROM bild_abgelehnt WHERE kapitel = ?", [kapitel], |r| r.get(0))?) }
+/// So merkt sich die App, dass zu diesem Ding kein gemaltes Bild gewünscht ist.
+fn gemalt(ding: &str) -> String { format!("gemalt: {}", normal(ding)) }
+
+/// Hebt ein gefundenes Bild auf und baut die Darstellung dazu.
+async fn stelle_dar(m: &Mitte, kapitel: i64, s: &Stoff<'_>, ding: &str, text: &str, (f, daten, guete, worte): (Fund, Vec<u8>, Guete, Vec<String>)) -> K<Darstellung> {
+    let was = format!("{}. {} {}", f.titel, f.beschreibung, worte.join(", "));
+    // Ohne Schrift weiß die App nicht, welche Teile wirklich zu sehen sind. Dann steht das Bild für sich.
+    let d = if guete == Guete::OhneSchrift { None } else { muster::fuelle(m, "bild", s, ding, &was).await?.and_then(|d| nur_aus_dem_stoff(d, text)) }.unwrap_or_else(|| leer(ding));
+    let id = m.db.neu("INSERT INTO bilder (kapitel, daten, am) SELECT id, ?, ? FROM zettel WHERE id = ?", params![daten, jetzt(), kapitel])?;
+    let hinweis = if guete == Guete::MitNummern { f.beschreibung.clone() } else { String::new() };
+    Ok(Darstellung { bild: Some(Bildnachweis { id, titel: f.titel, urheber: f.urheber, lizenz: f.lizenz, lizenz_url: f.lizenz_url, seite: f.seite, hinweis, ..Default::default() }), ..d })
+}
+
+fn leer(titel: &str) -> Darstellung { Darstellung { muster: "bild".into(), name: muster::muster("bild").map(|m| m.name.clone()).unwrap_or_default(), titel: titel.into(), ..Default::default() } }
+
+/// Zeigt das Bild wirklich das Ding, und steht keine Schrift darin? Für gemalte Bilder.
+pub async fn passt_ohne_schrift(m: &Mitte, ding: &str, s: &Stoff<'_>, bild: &[u8]) -> K<bool> {
+    let f = Fund { titel: ding.into(), beschreibung: String::new(), adresse: String::new(), urheber: String::new(), lizenz: String::new(), lizenz_url: String::new(), seite: String::new() };
+    Ok(sieh_an(m, ding, s, &f, bild).await?.is_some_and(|(g, _)| g == Guete::OhneSchrift))
+}
+
+// ── Von Hand ──────────────────────────────────────────────────────────────
+
+fn kapitel(m: &Mitte, id: i64) -> R<Inhalt> { m.db.eins("SELECT inhalt FROM zettel WHERE id = ?", [id], |r| r.get::<_, String>(0))?.map(|s| aus_json(&s)).ok_or_else(Fehler::fehlt) }
+
+/// Das Kapitel mit diesem Bild und die Stelle darin.
+fn wo(m: &Mitte, bild: i64) -> R<(i64, Inhalt, usize)> {
+    let k = m.db.eins("SELECT kapitel FROM bilder WHERE id = ?", [bild], |r| r.get(0))?.ok_or_else(Fehler::fehlt)?;
+    let i = kapitel(m, k)?;
+    let n = i.muster.iter().position(|d| d.bild.as_ref().is_some_and(|b| b.id == bild)).ok_or_else(Fehler::fehlt)?;
+    Ok((k, i, n))
+}
+
+/// Alles, was der Admin zu den Bildern eines Lernzettels wissen muss.
+pub async fn stand(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> R<Json<BilderStand>> {
+    let vorschlaege = m.db.alle("SELECT v.id, v.kapitel, v.darstellung FROM bildvorschlaege v JOIN zettel z ON z.id = v.kapitel WHERE z.ganz = ? ORDER BY v.id", [id], |r| Ok(Bildvorschlag { id: r.get(0)?, kapitel: r.get(1)?, darstellung: aus_json(&r.get::<_, String>(2)?) }))?;
+    let suche = m.db.alle("SELECT a.ziel, a.status, coalesce(a.fehler, ''), a.fortschritt FROM auftraege a WHERE a.id IN (SELECT max(x.id) FROM auftraege x JOIN bilder b ON b.id = x.ziel JOIN zettel z ON z.id = b.kapitel WHERE x.art = 'anderesbild' AND z.ganz = ? GROUP BY x.ziel)", [id], |r| {
+        let (laeuft, fehler, weiter) = (matches!(r.get::<_, String>(1)?.as_str(), "wartet" | "laeuft"), r.get::<_, String>(2)?, r.get::<_, String>(3)?);
+        Ok(Bildsuche { bild: r.get(0)?, laeuft, text: if laeuft { weiter } else { fehler } })
+    })?;
+    Ok(Json(BilderStand { vorschlaege, suche: suche.into_iter().filter(|s| s.laeuft || !s.text.is_empty()).collect() }))
+}
+
+/// „Anderes Bild“: Die App sucht noch einmal und merkt sich, dass dieses nicht gefallen hat.
+pub async fn anderes(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> R<StatusCode> {
+    let (k, i, n) = wo(&m, id)?;
+    if m.ki.lokal.is_none() { return Err(Fehler::eingabe("Dafür braucht es den eigenen KI-Rechner. Du kannst selbst ein Bild hochladen.")); }
+    if m.db.zahl("SELECT count(*) FROM auftraege WHERE art = 'anderesbild' AND ziel = ? AND status IN ('wartet', 'laeuft')", [id])? > 0 { return Ok(StatusCode::NO_CONTENT); }
+    if let Some(b) = i.muster[n].bild.as_ref().filter(|b| b.herkunft == Bildherkunft::Wikipedia) { m.db.tu("INSERT OR IGNORE INTO bild_abgelehnt VALUES (?, ?)", params![k, b.titel])?; }
+    ki::beauftrage(&m, "anderesbild", None, id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Der Auftrag „anderesbild“ zu einem Bild. Findet sich nichts, bleibt das alte.
+pub async fn suche_anderes(m: &Mitte, a: &Auftrag) -> K<()> {
+    let weg = |_| Unbrauchbar("Das Bild ist nicht mehr im Lernzettel.".into());
+    let (k, i, n) = wo(m, a.ziel).map_err(weg)?;
+    let ding = i.muster[n].titel.clone();
+    let (thema, fach, klasse) = m.db.eins("SELECT thema, fach, klasse FROM zettel WHERE id = ?", [k], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, u8>(2)?)))?.ok_or_else(|| Unbrauchbar("Kapitel gelöscht".into()))?;
+    let text = kapitel_text(&thema, &i);
+    let s = Stoff { thema: &thema, fach: &fach, klasse, text: &text };
+    melde(m, a, "Ein anderes Bild wird gesucht und angesehen");
+    let mut schon = abgelehnt(m, k)?;
+    schon.extend(i.muster.iter().filter_map(|d| Some(d.bild.as_ref()?.titel.clone())));
+    let Some(gefunden) = bild_zu(m, &ding, &s, &schon).await? else {
+        melde(m, a, "Kein anderes fertiges Bild. Die KI malt eins und prüft es");
+        return if malen::male(m, k, &s, &ding, Some(a.ziel)).await? { Ok(()) } else { Err(Unbrauchbar("Es gibt kein anderes Bild, das passt. Das alte bleibt. Du kannst selbst eins hochladen.".into())) };
+    };
+    let d = stelle_dar(m, k, &s, &ding, &text, gefunden).await?;
+    // In der Zwischenzeit kann sich der Lernzettel geändert haben.
+    let (_, mut i, n) = wo(m, a.ziel).map_err(weg)?;
+    i.muster[n] = Darstellung { schritt: i.muster[n].schritt, ..d };
+    bearbeiten::speichere(m, k, None, &i).map_err(|f| Unbrauchbar(f.1))?;
+    raeume_auf(m, k)?;
+    Ok(())
+}
+
+/// `ersetzt`: das Bild, an dessen Stelle es kommt.
+#[derive(Deserialize)]
+pub struct Angaben { titel: String, #[serde(default)] ersetzt: Option<i64> }
+
+/// Ein eigenes Bild oder eine ausgeschnittene Zeichnung aus dem Heft. Keine KI bekommt es zu sehen.
+pub async fn hochladen(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, Query(a): Query<Angaben>, daten: Bytes) -> R<Json<i64>> {
+    api::ist_jpeg(&daten)?;
+    let titel: String = a.titel.trim().chars().filter(|c| !c.is_control()).take(80).collect();
+    if titel.is_empty() { return Err(Fehler::eingabe("Schreib dazu, was das Bild zeigt.")); }
+    let mut i = kapitel(&m, id)?;
+    if m.db.zahl("SELECT count(*) FROM bilder WHERE kapitel = ?", [id])? >= AUFHEBEN { return Err(Fehler::eingabe("Zu diesem Thema gibt es schon sehr viele Bilder. Entferne zuerst eins.")); }
+    let platz = match a.ersetzt { Some(b) => Some(i.muster.iter().position(|d| d.bild.as_ref().is_some_and(|x| x.id == b)).ok_or_else(Fehler::fehlt)?), None => None };
+    let bild = m.db.neu("INSERT INTO bilder (kapitel, daten, am) VALUES (?, ?, ?)", params![id, &daten[..], jetzt()])?;
+    let neu = Bildnachweis { id: bild, titel: titel.clone(), herkunft: Bildherkunft::Eigen, ..Default::default() };
+    match platz {
+        Some(n) => { i.muster[n].bild = Some(neu); i.muster[n].titel = titel; }
+        None => { let schritt = i.schritt_zu(&titel).unwrap_or(0) as usize; i.muster.insert(0, Darstellung { bild: Some(neu), schritt, ..leer(&titel) }); }
+    }
+    bearbeiten::speichere(&m, id, None, &i)?;
+    raeume_auf(&m, id)?;
+    Ok(Json(bild))
+}
+
+/// Wo im Bild welcher Teil ist.
+pub async fn punkte(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, Json(mut p): Json<Vec<Bildpunkt>>) -> R<StatusCode> {
+    for x in &mut p { x.name = x.name.trim().into(); }
+    let namen: std::collections::BTreeSet<String> = p.iter().map(|x| normal(&x.name)).collect();
+    if p.len() > BILDPUNKTE || !p.iter().all(Bildpunkt::gueltig) || namen.len() != p.len() || namen.contains("") { return Err(Fehler::eingabe("Jede Stelle braucht einen eigenen Namen. Mehr als 8 Stellen gehen nicht.")); }
+    let (k, mut i, n) = wo(&m, id)?;
+    if let Some(b) = i.muster[n].bild.as_mut() { b.punkte = p; }
+    bearbeiten::speichere(&m, k, None, &i)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn vorschlag(m: &Mitte, id: i64) -> R<(i64, Option<i64>, Darstellung)> { m.db.eins("SELECT kapitel, ersetzt, darstellung FROM bildvorschlaege WHERE id = ?", [id], |r| Ok((r.get(0)?, r.get(1)?, aus_json(&r.get::<_, String>(2)?))))?.ok_or_else(Fehler::fehlt) }
+
+/// Der Admin hat das gemalte Bild angesehen und nimmt es.
+pub async fn nehmen(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> R<StatusCode> {
+    let (k, ersetzt, mut d) = vorschlag(&m, id)?;
+    let mut i = kapitel(&m, k)?;
+    match i.muster.iter().position(|x| ersetzt.is_some() && x.bild.as_ref().map(|b| b.id) == ersetzt) {
+        Some(n) => { d.schritt = i.muster[n].schritt; i.muster[n] = d; }
+        None => { d.schritt = i.schritt_zu(&d.titel).unwrap_or(0) as usize; i.muster.insert(0, d); }
+    }
+    bearbeiten::speichere(&m, k, None, &i)?;
+    m.db.tu("DELETE FROM bildvorschlaege WHERE id = ?", [id])?;
+    raeume_auf(&m, k)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn ablehnen(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> R<StatusCode> {
+    let (k, _, d) = vorschlag(&m, id)?;
+    m.db.tu("INSERT OR IGNORE INTO bild_abgelehnt VALUES (?, ?)", params![k, gemalt(&d.titel)])?;
+    m.db.tu("DELETE FROM bildvorschlaege WHERE id = ?", [id])?;
+    raeume_auf(&m, k)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn durchsichtiges_kommt_auf_weiss() {
+        let bild = |farbe, daten: &[u8]| { let mut b = vec![]; let mut e = png::Encoder::new(&mut b, 2, 1); e.set_color(farbe); e.write_header().unwrap().write_image_data(daten).unwrap(); b };
+        let b = bild(png::ColorType::Rgba, &[0, 0, 0, 0, 0, 0, 0, 255]);
+        assert_eq!(auf_weiss(&b)[..], bild(png::ColorType::Rgb, &[255, 255, 255, 0, 0, 0]));
+        let fertig = bild(png::ColorType::Rgb, &[1, 2, 3, 4, 5, 6]);
+        assert_eq!(auf_weiss(&fertig)[..], fertig);
+        assert_eq!(auf_weiss(b"\xff\xd8\xffrest")[..], *b"\xff\xd8\xffrest", "Fotos bleiben, wie sie sind");
+    }
 
     #[test]
     fn teile_nur_aus_dem_lernzettel() {

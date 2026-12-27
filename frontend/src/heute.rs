@@ -51,7 +51,7 @@ pub fn Seite() -> impl IntoView {
                 </div>
             }
         })}
-        <p class="leise">"Das siehst nur du."</p>
+        <p class="leise">"Das siehst nur du. "<a href="#/profil">"Ans Lernen erinnern lassen"</a></p>
     }
 }
 
@@ -76,7 +76,7 @@ pub fn Arbeiten() -> impl IntoView {
             <a class="zettel weiter-karte" href="#/arbeiten"><Symbol name="aufgaben"/><span><strong>"Probearbeiten"</strong><small>"Üben wie in der Schule, jederzeit"</small></span><Symbol name="vor"/></a>
             {(!h.vorbei.is_empty()).then(|| view! { <div class="zettel"><h2>"Geschrieben"</h2>{geschrieben(h.vorbei, auf, danach)}</div> })}
         })}
-        <p class="leise">"Das siehst nur du."</p>
+        <p class="leise">"Das siehst nur du. "<a href="#/profil">"Ans Lernen erinnern lassen"</a></p>
     }
 }
 

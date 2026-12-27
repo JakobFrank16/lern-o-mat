@@ -1,6 +1,7 @@
 .PHONY: hilfe dev frontend geraet-ki pdf-leser binary-local starten test pruefen woerterbuch ki-start ki-stop ki-status sauber \
         binary deploy deploy-init deploy-upload deploy-dienst deploy-check deploy-rollback deploy-status deploy-logs deploy-restart \
-        ki-server-binary ki-server-deploy ki-server-status ki-server-logs ki-server-zu ki-verbinden
+        ki-server-binary ki-server-deploy ki-server-status ki-server-logs ki-server-zu ki-verbinden \
+        sicherung-einrichten sicherung-jetzt sicherung-status sicherung-weg sicherung-oeffnen
 
 # rustup aus Homebrew liegt nicht im PATH, die eigene Rust-Fassung von Homebrew kann kein WebAssembly.
 export PATH := $(HOME)/.local/bin:$(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:$(PATH)
@@ -25,6 +26,7 @@ hilfe:
 	@echo "  make deploy        auf den vServer bringen (siehe deploy/README.md)"
 	@echo "  make ki-verbinden  Windows-PC mit der KI auf dem vServer verbinden (in WSL)"
 	@echo "  make ki-server-deploy  ai-connector auf den vServer bringen"
+	@echo "  make sicherung-einrichten  jeden Tag eine Sicherung auf diesen Windows-PC holen"
 	@echo "  make woerterbuch   Wörterbücher für die Textprüfung laden"
 
 frontend: geraet-ki pdf-leser
@@ -202,3 +204,21 @@ ki-server-logs:
 ki-verbinden:
 	@command -v powershell.exe >/dev/null || { echo "Nur auf dem Windows-PC (WSL). Ohne WSL: docs/ki-verbindung.md"; exit 1; }
 	@skript="$$(wslpath -w ki/verbinden.ps1)"; cd /mnt/c && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$$skript" $(if $(CODE),-Code $(CODE)) $(ARGS)
+
+# Tägliche Sicherung auf dem Windows-PC, aus WSL. CODE=… aus der App oder ohne, dann fragt das Skript.
+SICHERN = @command -v powershell.exe >/dev/null || { echo "Nur auf dem Windows-PC (WSL)."; exit 1; }; \
+	skript="$$(wslpath -w sicherung/sicherung.ps1)"; cd /mnt/c && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$$skript"
+sicherung-einrichten:
+	$(SICHERN) $(if $(CODE),-Code $(CODE)) $(ARGS)
+sicherung-jetzt:
+	$(SICHERN) -Jetzt
+sicherung-status:
+	$(SICHERN) -Status
+sicherung-weg:
+	$(SICHERN) -Weg
+
+# Macht aus einer Sicherung wieder eine Datenbank. Fragt nach dem Code vom Papier.
+sicherung-oeffnen:
+	@test -n "$(DATEI)" -a -n "$(ZIEL)" || { echo "make sicherung-oeffnen DATEI=….lomsich ZIEL=neu.db"; exit 1; }
+	@mkdir -p frontend/dist
+	@cargo run -q --release -p lern-o-mat -- sicherung-oeffnen "$(DATEI)" "$(ZIEL)"

@@ -1,5 +1,5 @@
 //! Eine Aufgabe zum Ausfüllen und danach mit Lösung. Quiz und Probearbeit benutzen dieselben Felder.
-use crate::{glas::{Symbol, tick}, zettel::GrafikBild};
+use crate::{glas::{Symbol, tick}, zettel::{AufgabenBild, GrafikBild}};
 use gemeinsam::*;
 use leptos::prelude::*;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -87,6 +87,7 @@ pub fn Auftrag(a: Aufgabe) -> impl IntoView {
         {(!a.material.is_empty()).then(|| view! { <div class="material abschrift">{a.material.clone()}</div> })}
         <p class="auftrag abschrift">{a.text.clone()}</p>
         {a.grafik.clone().map(|g| view! { <GrafikBild g/> })}
+        {a.bild.clone().map(|b| view! { <AufgabenBild b/> })}
     }
 }
 
