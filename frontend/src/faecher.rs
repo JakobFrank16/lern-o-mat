@@ -1,6 +1,6 @@
 //! Die Ansicht nach Fächern: Startseite, die Seite eines Fachs und am PC die Leiste links.
 //! Alles zu einem Fach liegt an einer Stelle: Lernpfad, Lernzettel, Vokabeln und Extra.
-use crate::{Wer, arbeiten::Arbeitsliste, figur::Spricht, freigabe::LangDruck, glas::Symbol, heute::in_tagen, netz::*, plan::{fach_zeichen, minuten_text}, stand::themen_zeile, zettel::{HaltMenue, HaltZeile, Zeilen}};
+use crate::{Wer, arbeiten::Arbeitsliste, figur::Spricht, freigabe::{FachBlatt, LangDruck}, glas::Symbol, heute::in_tagen, netz::*, plan::{fach_zeichen, minuten_text}, stand::themen_zeile, zettel::{HaltMenue, HaltZeile, Zeilen}};
 use gemeinsam::vokabeln::{SPRACHEN, VokabelListe};
 use gemeinsam::*;
 use leptos::prelude::*;
@@ -66,6 +66,14 @@ pub fn Start() -> impl IntoView {
     let suche = RwSignal::new(String::new());
     let sucht = Memo::new(move |_| !suche.with(|s| s.trim().is_empty()));
     let zettel = lade::<Vec<ZettelKurz>>("/api/zettel");
+    // Der Admin hält ein Fach länger gedrückt, um einen Lernzettel daraus freizugeben. Gemerkt wird die Stelle der Kachel.
+    let lang = LangDruck::neu();
+    let gehalten = move || {
+        let (stelle, von) = lang.offen.get()?;
+        let fach = meine().wert.with_untracked(|w| Some(w.as_ref()?.as_ref().ok()?.get(stelle as usize)?.name.clone()))?;
+        let l: Vec<ZettelKurz> = zettel.wert.with(|w| Some(w.as_ref()?.as_ref().ok()?.iter().filter(|z| z.fach == fach).cloned().collect()))?;
+        (!l.is_empty()).then(|| view! { <FachBlatt fach von zettel=l zu=move |geaendert: bool| { lang.zu(); if geaendert { zettel.neu(); auffrischen() } }/> })
+    };
     view! { <h1>"Deine Fächer"</h1>
         <label class="suche glas"><Symbol name="suche"/><input type="search" placeholder="Lernzettel suchen" aria-label="Lernzettel suchen" bind:value=suche/></label>
         {move || if sucht.get() { zettel.zeige(move |mut l| {
@@ -75,9 +83,11 @@ pub fn Start() -> impl IntoView {
             view! { <div class="zettel"><Zeilen l mit_fach=true neu=Callback::new(move |()| { zettel.neu(); auffrischen() })/></div> }.into_any()
         }).into_any() } else { meine().zeige(move |l| {
             if l.is_empty() { return view! { <div class="zettel"><h2>"Noch ist hier nichts"</h2><p>{if admin { "Erstelle deinen ersten Lernzettel mit dem Plus. Sein Fach steht dann hier." } else { "Öffne den Link, den du bekommen hast, oder schau später wieder vorbei. Sobald ein Lernzettel für dich da ist, steht sein Fach hier." }}</p></div> }.into_any(); }
-            view! { {weiterlernen(&l)}<div class="fachraster">{l.iter().map(|f| view! { <a class=format!("fachkachel {}", farbe(&f.name)) href=adresse(&f.name, "pfad", 0)>
-                <span class="fachkachel-kopf">{bild(&f.name)}{ring(f.prozent)}</span><strong>{f.name.clone()}</strong><small>{unterzeile(f)}</small></a> }).collect_view()}</div> }.into_any()
+            view! { {weiterlernen(&l)}<div class="fachraster">{l.iter().enumerate().map(|(i, f)| { let f = f.clone(); view! { <HaltZeile id=i as i64 an={admin && f.zettel > 0} lang klasse=format!("fachkachel {}", farbe(&f.name)) ziel=adresse(&f.name, "pfad", 0)>
+                <span class="fachkachel-kopf">{bild(&f.name)}{ring(f.prozent)}</span><strong>{f.name.clone()}</strong><small>{unterzeile(&f)}</small></HaltZeile> } }).collect_view()}</div>
+                {(admin && l.iter().any(|f| f.zettel > 0)).then(|| view! { <p class="leise">"Lernzettel freigeben: Halte sein Fach länger gedrückt. Am PC geht auch ein Rechtsklick."</p> })} }.into_any()
         }).into_any() }}
+        {gehalten}
         {(!admin).then(|| view! { <crate::anfragen::Einstieg/> })}
     }
 }

@@ -5,10 +5,10 @@ use gemeinsam::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-/// Zeile zu einem Lernzettel. Mit `an` lässt sie sich länger gedrückt halten; das Menü dazu zeigt `HaltMenue`.
+/// Link, üblicherweise die Zeile zu einem Lernzettel. Mit `an` lässt er sich länger gedrückt halten; das Menü dazu zeigt `HaltMenue`.
 #[component]
-pub fn HaltZeile(id: i64, an: bool, lang: LangDruck, ziel: String, children: Children) -> impl IntoView {
-    view! { <a class="zeile" class:druck=an class:gedrueckt=move || lang.gedrueckt(id) class:gehoben=move || lang.gehoben(id) draggable="false" href=ziel aria-haspopup=an.then_some("dialog")
+pub fn HaltZeile(id: i64, an: bool, lang: LangDruck, ziel: String, #[prop(default = "zeile".into())] klasse: String, children: Children) -> impl IntoView {
+    view! { <a class=klasse class:druck=an class:gedrueckt=move || lang.gedrueckt(id) class:gehoben=move || lang.gehoben(id) draggable="false" href=ziel aria-haspopup=an.then_some("dialog")
         on:pointerdown=move |ev| if an { lang.runter(&ev, id) } on:pointermove=move |ev| lang.bewegt(&ev) on:pointerup=move |_| lang.weg() on:pointercancel=move |_| lang.weg() on:pointerleave=move |_| lang.weg()
         on:contextmenu=move |ev| if an { lang.menue(&ev, id) } on:click=move |ev| lang.klick(&ev)>{children()}</a> }
 }

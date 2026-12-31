@@ -44,8 +44,8 @@ impl LangDruck {
         crate::glas::tick();
         set_timeout(move || { let _ = self.offen.try_set(Some((id, ort))); }, HEBEN);
     }
-    /// Wer scrollt oder zieht, drückt nicht lange.
-    pub fn bewegt(self, ev: &web_sys::PointerEvent) { if self.start.get_value().is_some_and(|((x, y), _)| (ev.client_x() - x).abs() + (ev.client_y() - y).abs() > 10) { self.weg() } }
+    /// Wer scrollt oder zieht, drückt nicht lange. Ein bisschen wackelt jeder Finger.
+    pub fn bewegt(self, ev: &web_sys::PointerEvent) { if self.start.get_value().is_some_and(|((x, y), _)| f64::from(ev.client_x() - x).hypot(f64::from(ev.client_y() - y)) > 15.0) { self.weg() } }
     pub fn weg(self) {
         if let Some((_, t)) = self.start.get_value() { t.clear(); self.start.set_value(None); self.wer.set(None); }
     }
@@ -85,6 +85,34 @@ fn grund(e: &Empfaenger) -> String {
     if t.is_empty() { t.push("weil er für alle gilt".into()); }
     let nur: Vec<_> = e.teile.iter().map(|t| match t { Teil::Lesen => "Lernzettel", Teil::Quiz => "Quiz", Teil::Probe => "Probearbeit" }).collect();
     format!("{}{}{}", t.join(", "), e.seit.map(|s| format!(" · seit {}", datum(s))).unwrap_or_default(), if nur.is_empty() { String::new() } else { format!(" · Teile: {}", nur.join(", ")) })
+}
+
+/// Freigeben von einem ganzen Fach aus: Bei mehreren Lernzetteln wählt man erst einen. `zu` bekommt, ob sich etwas geändert hat.
+#[component]
+pub fn FachBlatt(fach: String, von: Ort, zettel: Vec<ZettelKurz>, #[prop(into)] zu: Callback<bool>) -> impl IntoView {
+    if let [z] = &zettel[..] { return view! { <FreigabeBlatt id=z.id von loeschen=true zu/> }.into_any(); }
+    let wahl = RwSignal::new(None::<i64>);
+    let blatt = NodeRef::<leptos::html::Dialog>::new();
+    // Wie unten: Das Loslassen nach dem langen Drücken schließt nicht.
+    let unten = StoredValue::new(false);
+    Effect::new(move |_| if let Some(b) = blatt.get() && !b.open() {
+        let _ = b.show_modal();
+        let _ = web_sys::HtmlElement::style(&b).set_property("transform-origin", &format!("{}px {}px", von.0 - b.offset_left(), von.1 - b.offset_top()));
+    });
+    let zettel = StoredValue::new(zettel);
+    (move || match wahl.get() {
+        Some(id) => view! { <FreigabeBlatt id loeschen=true zu/> }.into_any(),
+        None => view! { <dialog class="blatt glas freigabe springt" node_ref=blatt aria-labelledby="fachblatt-titel"
+            on:close=move |_| if wahl.with_untracked(Option::is_none) { zu.run(false) }
+            on:pointerdown=move |_| unten.set_value(true)
+            on:click=move |ev| if unten.get_value() && ev.target() == blatt.get_untracked().map(|b| b.unchecked_into()) { zu.run(false) }>
+            <div class="blatt-innen">
+                <div class="blatt-kopf"><h2 id="fachblatt-titel">{fach.clone()}</h2><button type="button" class="rund" aria-label="Schließen" on:click=move |_| zu.run(false)><Symbol name="zu"/></button></div>
+                <p>"Welchen Lernzettel möchtest du freigeben?"</p>
+                {zettel.get_value().into_iter().map(|z| { let id = z.id; view! { <button type="button" class="zeile-wahl" on:click=move |_| wahl.set(Some(id))><strong>{z.titel}</strong>{z.freigabe.map(|s| view! { <span class="schild" class:gut=s.frei()>{s.text()}</span> })}</button> } }).collect_view()}
+            </div>
+        </dialog> }.into_any(),
+    }).into_any()
 }
 
 /// Blatt mit Menü, Auswahl und Prüfung für einen Lernzettel. `zu` bekommt, ob sich etwas geändert hat. `loeschen` bietet an, den Zettel ganz zu löschen.
