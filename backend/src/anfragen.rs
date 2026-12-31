@@ -21,6 +21,8 @@ const TAG: i64 = 86400;
 const NEU_JE_TAG: usize = 5;
 const OFFEN: i64 = 10;
 const MATERIAL_JE_TAG: usize = 60;
+/// So lange nach der letzten Änderung wird keine erledigte Anfrage gelöscht, falls sich der Admin vertippt hat oder jemand sie gerade liest.
+const RUHE: i64 = 3600;
 const NACHRICHTEN: [(i64, usize); 2] = [(60, 6), (TAG, 60)];
 
 /// Was die andere Seite wissen soll. `n` ist der Verlauf.
@@ -283,13 +285,33 @@ pub fn bilder_von(m: &Mitte, nutzer: i64) -> R<Vec<std::path::PathBuf>> {
 
 pub fn gebraucht(m: &Mitte, id: i64) -> bool { m.db.zahl("SELECT count(*) FROM anfrage_material WHERE id = ? AND NOT weg", [id]).unwrap_or(1) > 0 }
 
-/// Nie abgeschicktes Material nach einem Tag, das von abgeschlossenen Anfragen nach `MATERIAL_TAGE`. Anfrage und Verlauf bleiben.
+/// Nie abgeschicktes Material nach einem Tag, das von abgeschlossenen Anfragen nach `ERLEDIGT_TAGE`. Dann die erledigten Anfragen selbst.
 pub fn aufraeumen(m: &Mitte) -> R<()> {
     let frei = m.db.alle("SELECT id FROM anfrage_material WHERE anfrage IS NULL AND am < ?", [jetzt() - TAG], |r| r.get::<_, i64>(0))?;
-    let alt = m.db.alle("SELECT x.id FROM anfrage_material x JOIN anfragen a ON a.id = x.anfrage WHERE NOT x.weg AND a.geschlossen < ?", [jetzt() - MATERIAL_TAGE * TAG], |r| r.get::<_, i64>(0))?;
+    let alt = m.db.alle("SELECT x.id FROM anfrage_material x JOIN anfragen a ON a.id = x.anfrage WHERE NOT x.weg AND a.geschlossen < ?", [jetzt() - ERLEDIGT_TAGE * TAG], |r| r.get::<_, i64>(0))?;
     for x in &frei { m.db.tu("DELETE FROM anfrage_material WHERE id = ? AND anfrage IS NULL", [*x])?; }
     for x in &alt { m.db.tu("UPDATE anfrage_material SET weg = 1 WHERE id = ?", [*x])?; }
     // Zwischendurch doch noch abgeschickt: Dann bleibt die Datei.
     for x in frei.iter().chain(&alt).filter(|x| !gebraucht(m, **x)) { let _ = std::fs::remove_file(datei(m, *x)); }
+    for x in loesche_erledigte(m)? { let _ = std::fs::remove_file(datei(m, x)); }
     Ok(())
+}
+
+/// Löscht fertige und abgelehnte Anfragen samt Verlauf, sobald beide Seiten alles gelesen haben und die Person einen verknüpften Lernzettel auch sehen darf,
+/// spätestens `ERLEDIGT_TAGE` nach dem letzten Eintrag. Der Lernzettel bleibt. Liefert das Material, dessen Dateien noch weg müssen.
+fn loesche_erledigte(m: &Mitte) -> R<Vec<i64>> {
+    let mut c = m.db.sperre();
+    let t = c.transaction()?;
+    let l: Vec<(i64, i64, Option<i64>, i64)> = t.prepare("SELECT a.id, a.nutzer, a.zettel, max(a.geschlossen, coalesce((SELECT max(n.am) FROM anfrage_verlauf n WHERE n.anfrage = a.id), 0)) FROM anfragen a WHERE a.geschlossen IS NOT NULL AND a.stand IN ('fertig', 'abgelehnt')")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
+    let mut dateien = vec![];
+    for (id, person, zettel, zuletzt) in l {
+        let ruht = jetzt() - zuletzt;
+        let bekannt = || Ok::<_, rusqlite::Error>(ungelesen(&t, id, false)? == 0 && ungelesen(&t, id, true)? == 0 && match zettel { Some(z) => crate::freigabe::zugang(&t, z)?.contains(&person), None => true });
+        if ruht <= RUHE || ruht <= ERLEDIGT_TAGE * TAG && !bekannt()? { continue; }
+        dateien.extend(t.prepare("SELECT id FROM anfrage_material WHERE anfrage = ?")?.query_map([id], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?);
+        t.execute("DELETE FROM anfragen WHERE id = ?", [id])?;
+    }
+    t.commit()?;
+    Ok(dateien)
 }

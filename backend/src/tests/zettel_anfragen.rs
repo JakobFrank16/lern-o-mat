@@ -135,11 +135,73 @@ async fn anfragen_haben_grenzen_und_material_wird_aufgeraeumt() {
     anfragen::aufraeumen(&a.m).unwrap();
     assert_eq!((datei(liegen), datei(dabei)), (false, true));
     a.ruf("PUT", &format!("/api/anfragen/{id}/stand"), &admin, json!("abgelehnt")).await;
-    a.m.db.tu("UPDATE anfragen SET geschlossen = ? WHERE id = ?", [vorbei(29), id]).unwrap();
+    a.m.db.tu("UPDATE anfragen SET geschlossen = ? WHERE id = ?", [vorbei(6), id]).unwrap();
     anfragen::aufraeumen(&a.m).unwrap();
     assert!(datei(dabei));
-    a.m.db.tu("UPDATE anfragen SET geschlossen = ? WHERE id = ?", [vorbei(30), id]).unwrap();
+    a.m.db.tu("UPDATE anfragen SET geschlossen = ? WHERE id = ?", [vorbei(7), id]).unwrap();
     anfragen::aufraeumen(&a.m).unwrap();
     let x = a.hole(&kim, &format!("/api/anfragen/{id}")).await;
     assert_eq!((datei(dabei), &x["material"], &x["material_weg"], x["verlauf"].as_array().unwrap().len()), (false, &json!([]), &json!(true), 3));
+}
+
+#[tokio::test]
+async fn erledigte_anfragen_verschwinden_von_selbst() {
+    let a = App::neu();
+    let (admin, kim, z, _) = a.klasse().await;
+    let da = |id: i64| a.m.db.zahl("SELECT count(*) FROM anfragen WHERE id = ?", [id]).unwrap() == 1;
+    // So tun, als wäre die letzte Änderung so viele Sekunden her.
+    let her = |id: i64, s: i64| { a.m.db.tu("UPDATE anfragen SET geschlossen = ?1 WHERE id = ?2 AND geschlossen IS NOT NULL", [db::jetzt() - s, id]).unwrap(); a.m.db.tu("UPDATE anfrage_verlauf SET am = ?1 WHERE anfrage = ?2", [db::jetzt() - s, id]).unwrap(); };
+    let raeume = || anfragen::aufraeumen(&a.m).unwrap();
+    let (stunde, woche) = (3700, 7 * 86400 + 10);
+    async fn stand(a: &App, admin: &str, id: i64, s: &str) { assert_eq!(a.ruf("PUT", &format!("/api/anfragen/{id}/stand"), admin, json!(s)).await.0, 204); }
+    async fn gelesen(a: &App, wer: &str, id: i64) { assert_eq!(a.ruf("PUT", &format!("/api/anfragen/{id}/gelesen"), wer, json!(9999)).await.0, 204); }
+
+    // Offen: bleibt, egal wie alt.
+    let offen = a.wuensche(&kim, "Offen", &[]).await;
+    stand(&a, &admin, offen, "angenommen").await;
+    for s in [&kim, &admin] { gelesen(&a, s, offen).await; }
+    her(offen, 100 * woche);
+
+    // Fertig und verknüpft, aber noch nicht freigegeben: Die Person wartet noch.
+    let bild = a.material(&kim).await;
+    let id = a.wuensche(&kim, "Zellatmung", &[bild]).await;
+    a.m.db.tu("DELETE FROM link_zettel", []).unwrap();
+    assert_eq!(a.ruf("PUT", &format!("/api/anfragen/{id}/zettel"), &admin, json!(z)).await.0, 204);
+    for s in [&kim, &admin] { gelesen(&a, s, id).await; }
+    her(id, stunde);
+    raeume();
+    assert!(da(id), "noch nicht freigegeben");
+    // Freigegeben, aber noch nicht gelesen.
+    assert_eq!(a.ruf("PUT", &format!("/api/zettel/{z}/freigabe"), &admin, json!({"freigegeben": true})).await.0, 204);
+    her(id, stunde);
+    raeume();
+    assert!(da(id), "Kim weiß es noch nicht");
+    // Gelesen, aber eben erst.
+    gelesen(&a, &kim, id).await;
+    her(id, 60);
+    raeume();
+    assert!(da(id), "erst nach einer Stunde");
+    // Eine Nachricht, die der Admin noch nicht kennt, hält die Anfrage fest.
+    assert_eq!(a.ruf("POST", &format!("/api/anfragen/{id}/nachricht"), &kim, json!({"text": "Danke, aber Thema 2 fehlt."})).await.0, 204);
+    her(id, stunde);
+    raeume();
+    assert!(da(id), "ungelesene Nachricht");
+    gelesen(&a, &admin, id).await;
+    raeume();
+    assert!(!da(id));
+    assert_eq!(a.ruf("GET", &format!("/api/anfragen/{id}"), &kim, json!(null)).await.0, 404);
+    assert!(!a.m.fotos().join(format!("a{bild}.jpg")).exists());
+    assert_eq!(a.m.db.zahl("SELECT (SELECT count(*) FROM anfrage_material) + (SELECT count(*) FROM anfrage_verlauf WHERE anfrage != ?)", [offen]).unwrap(), 0);
+    assert_eq!(a.ruf("GET", &format!("/api/zettel/{z}"), &kim, json!(null)).await.0, 200, "der Lernzettel bleibt");
+
+    // Abgelehnt: sobald die Person es gelesen hat, sonst nach einer Woche.
+    let (gesehen, nie) = (a.wuensche(&kim, "Gesehen", &[]).await, a.wuensche(&kim, "Nie gesehen", &[]).await);
+    for x in [gesehen, nie] { stand(&a, &admin, x, "abgelehnt").await; gelesen(&a, &admin, x).await; }
+    gelesen(&a, &kim, gesehen).await;
+    for x in [gesehen, nie] { her(x, stunde); }
+    raeume();
+    assert_eq!((da(gesehen), da(nie)), (false, true));
+    her(nie, woche);
+    raeume();
+    assert_eq!((da(nie), da(offen)), (false, true));
 }

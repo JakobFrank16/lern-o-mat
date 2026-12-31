@@ -138,7 +138,7 @@ pub fn Neu() -> impl IntoView {
         <label for="amaterial">"Material (freiwillig)"</label>
         <input id="amaterial" type="file" accept="image/*,application/pdf" multiple disabled=laedt on:change=move |ev| nimm(bild::dateien(&ev), material, laedt, fehler)/>
         {gewaehlt(material, laedt)}
-        <p class="leise">{format!("Fotos oder PDF, höchstens {MATERIAL_ZAHL} Seiten. Speichere Word-Dateien vorher als PDF. Das Material sieht nur der Admin. {MATERIAL_TAGE} Tage nach dem Abschluss wird es gelöscht.")}</p>
+        <p class="leise">{format!("Fotos oder PDF, höchstens {MATERIAL_ZAHL} Seiten. Speichere Word-Dateien vorher als PDF. Das Material sieht nur der Admin. Spätestens {ERLEDIGT_TAGE} Tage nach dem Abschluss wird es gelöscht.")}</p>
         <label for="anachricht">"Nachricht an den Admin (freiwillig)"</label>
         <textarea id="anachricht" rows="3" maxlength=TEXT_LAENGE.to_string() placeholder="Wir schreiben am 14. darüber." bind:value=nachricht></textarea>
         <p class="fehler" role="alert">{fehler}</p>
@@ -229,12 +229,13 @@ pub fn Seite(id: i64) -> impl IntoView {
                         <p class="leise">{angaben}</p>
                         <p class="abschrift">{x.beschreibung.clone()}</p>
                         {seiten(erste)}
-                        {x.material_weg.then(|| view! { <p class="leise">{format!("Älteres Material wurde {MATERIAL_TAGE} Tage nach dem Abschluss gelöscht.")}</p> })}
+                        {x.material_weg.then(|| view! { <p class="leise">{format!("Älteres Material wurde {ERLEDIGT_TAGE} Tage nach dem Abschluss gelöscht.")}</p> })}
                         {(!admin).then(|| match (&x.zettel, k.stand) {
                             (Some((z, t)), _) => view! { <div class="box"><p>"Dein Lernzettel ist da: " <strong>{t.clone()}</strong></p><a class="knopf" href=format!("#/zettel/{z}")>"Lernzettel öffnen"</a></div> }.into_any(),
                             (None, AnfrageStand::Fertig) => view! { <p class="box">"Sobald ein Lernzettel dazu für dich freigegeben ist, kannst du ihn hier öffnen."</p> }.into_any(),
                             _ => ().into_any(),
                         })}
+                        {k.stand.abgeschlossen().then(|| view! { <p class="leise">{format!("Diese Anfrage ist erledigt. Die App löscht sie bald von selbst, meist wenn ihr beide alles gelesen habt, sonst {ERLEDIGT_TAGE} Tage nach dem letzten Eintrag.{}", if k.stand == AnfrageStand::Fertig { " Der Lernzettel bleibt." } else { "" })}</p> })}
                     </div>
                     {admin.then(|| view! { <Bearbeiten a=x.clone() tu freigabe/> })}
                     <h2 class="fach">"Verlauf"</h2>

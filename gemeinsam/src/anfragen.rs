@@ -7,8 +7,8 @@ pub const KLASSE_LAENGE: usize = 40;
 pub const TEXT_LAENGE: usize = 4000;
 /// Seiten Material auf einmal.
 pub const MATERIAL_ZAHL: usize = 20;
-/// So viele Tage nach dem Abschluss einer Anfrage wird ihr Material gelöscht.
-pub const MATERIAL_TAGE: i64 = 30;
+/// So lange bleibt eine fertige oder abgelehnte Anfrage höchstens stehen, und so lange ihr Material.
+pub const ERLEDIGT_TAGE: i64 = 7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -45,7 +45,7 @@ impl EreignisArt {
     pub fn aus(s: &str) -> Self { [Self::Eingang, Self::Stand, Self::Zettel, Self::Frei].into_iter().find(|x| x.kuerzel() == s).unwrap_or(Self::Text) }
 }
 
-/// Eintrag im Verlauf einer Anfrage: Nachricht oder Änderung. Bleibt dauerhaft gespeichert.
+/// Eintrag im Verlauf einer Anfrage: Nachricht oder Änderung. Verschwindet mit der Anfrage.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Ereignis {
     pub id: i64,
