@@ -104,7 +104,7 @@ fn App() -> impl IntoView {
         if gestaltet.get() != person.get() { return view! { <p class="leise">"Lädt …"</p> }.into_any(); }
         let seite = if p.is_empty() { "faecher".into() } else { t(0) };
         match (seite.as_str(), admin) {
-            ("fach", _) if !t(1).is_empty() => view! { <faecher::Fach name=js_sys::decode_uri_component(&t(1)).map_or_else(|_| t(1), String::from) reiter=t(2) pfad=t(3).parse().unwrap_or(0)/> }.into_any(),
+            ("fach", _) if !t(1).is_empty() => view! { <faecher::Fach name=js_sys::decode_uri_component(&t(1)).map_or_else(|_| t(1), String::from) reiter=t(2) pfad=t(3).parse().unwrap_or(0) zettel=t(4).parse().unwrap_or(0)/> }.into_any(),
             ("termine", _) => view! { <heute::Arbeiten/> }.into_any(),
             // Lesezeichen und ältere Links.
             ("pfad", _) if id > 0 => view! { <faecher::ZuPfad id/> }.into_any(),

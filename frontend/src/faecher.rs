@@ -24,6 +24,11 @@ pub fn adresse(fach: &str, reiter: &str, pfad: i64) -> String {
     format!("#/fach/{}/{reiter}{ende}", kodiert(fach))
 }
 
+/// Wie `adresse`, aber zu einem gewählten Lernzettel. `zettel` 0: ohne Wahl.
+fn adresse_mit(fach: &str, reiter: &str, pfad: i64, zettel: i64) -> String {
+    if zettel > 0 { format!("{}/{pfad}/{zettel}", adresse(fach, reiter, 0)) } else { adresse(fach, reiter, pfad) }
+}
+
 /// Der Lernpfad, in dem dieser Lernzettel gerade gelernt wird: Fach und Nummer.
 pub fn pfad_zu(zettel: i64) -> Option<(String, i64)> {
     meine().wert.with(|w| w.as_ref()?.as_ref().ok()?.iter().find_map(|f| Some((f.name.clone(), f.pfade.iter().find(|p| p.zettel.contains(&zettel) && !p.vorbei())?.kurz.id))))
@@ -106,42 +111,66 @@ fn weiterlernen(l: &[FachKurz]) -> impl IntoView + use<> {
 /// Schreibt den Reiter in die Adresse, damit „Zurück“ von einem Lernzettel wieder hier ankommt. Lädt nichts neu.
 fn merke_reiter(ziel: &str) { if let Ok(h) = window().history() { let _ = h.replace_state_with_url(&h.state().unwrap_or(wasm_bindgen::JsValue::NULL), "", Some(ziel)); } }
 
-/// `reiter` und `pfad` kommen aus der Adresse und dürfen leer sein.
+/// `reiter`, `pfad` und `zettel` kommen aus der Adresse und dürfen leer sein. Hat das Fach mehrere Lernzettel, wählt man zuerst einen; danach gehört die Seite zu ihm.
 #[component]
-pub fn Fach(name: String, reiter: String, pfad: i64) -> impl IntoView {
+pub fn Fach(name: String, reiter: String, pfad: i64, #[prop(optional)] zettel: i64) -> impl IntoView {
     let m = meine();
     let fach = StoredValue::new(name.clone());
     let da = Memo::new(move |_| m.wert.with(|w| w.as_ref().and_then(|w| w.as_ref().ok()).and_then(|l| fach.with_value(|n| l.iter().find(|f| f.name == *n).cloned()))));
     let sprache = SPRACHEN.contains(&name.as_str());
     let admin = admin();
+    let gewaehlt = zettel;
     let teile: Vec<(&'static str, &'static str)> = [("pfad", "Lernpfad"), ("zettel", "Zettel"), ("vokabeln", "Vokabeln"), ("extra", "Extra")].into_iter().filter(|t| sprache || t.0 != "vokabeln").collect();
     let an = RwSignal::new(teile.iter().find(|t| t.0 == reiter).map_or("pfad", |t| t.0));
     let (wahl, plant) = (RwSignal::new(pfad), RwSignal::new(false));
     let geladen = lade::<Vec<ZettelKurz>>("/api/zettel");
     // Eine Freigabe hat sich geändert, oder ein Lernzettel ist gelöscht.
     let neu = Callback::new(move |()| { geladen.neu(); auffrischen() });
-    let zettel = Memo::new(move |_| geladen.wert.with(|w| w.as_ref().and_then(|w| w.as_ref().ok()).map(|l| fach.with_value(|n| l.iter().filter(|z| z.fach == *n).cloned().collect::<Vec<_>>()))));
+    let alle = Memo::new(move |_| geladen.wert.with(|w| w.as_ref().and_then(|w| w.as_ref().ok()).map(|l| fach.with_value(|n| l.iter().filter(|z| z.fach == *n).cloned().collect::<Vec<_>>()))));
+    // `None`: noch nicht geladen. `Some(None)`: noch nicht gewählt.
+    let auswahl = Memo::new(move |_| {
+        let ids: Vec<i64> = alle.with(|l| l.as_ref().map(|l| l.iter().map(|z| z.id).collect()))?;
+        // Ein Lernpfad aus der Adresse lässt sich erst zuordnen, wenn die Lernpfade da sind.
+        if gewaehlt == 0 && wahl.get() > 0 && ids.len() > 1 && m.wert.with(Option::is_none) { return None; }
+        Some(da.with(|d| faecher::gewaehlt(&ids, d.as_ref().map_or(&[], |d| &d.pfade), gewaehlt, wahl.get())))
+    });
+    let mehrere = Memo::new(move |_| alle.with(|l| l.as_ref().is_some_and(|l| l.len() > 1)));
+    let zettel = Memo::new(move |_| { let w = auswahl.get()??; alle.with(|l| l.as_ref().map(|l| l.iter().filter(|z| w.contains(&z.id)).cloned().collect::<Vec<_>>())) });
+    // Lernpfade zu dem, was gewählt ist.
+    let passt = move |p: &FachPfad| !mehrere.get() || p.kurz.id == wahl.get() || auswahl.with(|a| matches!(a, Some(Some(a)) if a.iter().any(|z| p.zettel.contains(z))));
     // Nur Nummern und Titel: Ändert sich bloß der Fortschritt, bleibt der gezeigte Weg stehen.
-    let pfade = Memo::new(move |_| da.with(|d| d.as_ref().map(|d| d.pfade.iter().map(|p| (p.kurz.id, p.kurz.titel.clone())).collect::<Vec<_>>())));
+    let pfade = Memo::new(move |_| da.with(|d| d.as_ref().map(|d| d.pfade.iter().filter(|p| passt(p)).map(|p| (p.kurz.id, p.kurz.titel.clone())).collect::<Vec<_>>())));
     let aktiv = Memo::new(move |_| pfade.with(|p| p.as_ref().map(|p| p.iter().map(|p| p.0).find(|i| *i == wahl.get()).or(p.first().map(|p| p.0)))));
     let ohne_pfad = Memo::new(move |_| {
         let belegt: Vec<i64> = da.with(|d| d.as_ref().map(|d| d.pfade.iter().filter(|p| !p.vorbei()).flat_map(|p| p.zettel.clone()).collect())).unwrap_or_default();
         zettel.with(|z| z.as_ref().map(|z| z.iter().filter(|z| z.lesen && z.quiz && !belegt.contains(&z.id)).map(|z| (z.id, z.titel.clone(), z.erstellt)).collect::<Vec<_>>()))
     });
-    let zeige = move |r: &'static str| { an.set(r); merke_reiter(&fach.with_value(|n| adresse(n, r, wahl.get_untracked()))); window().scroll_to_with_x_and_y(0.0, 0.0); };
+    let zeige = move |r: &'static str| { an.set(r); merke_reiter(&fach.with_value(|n| adresse_mit(n, r, wahl.get_untracked(), gewaehlt))); window().scroll_to_with_x_and_y(0.0, 0.0); };
+    let lage = Memo::new(move |_| auswahl.with(|a| a.as_ref().map(Option::is_some)));
     let kopf = move || {
         let f = da.get()?;
-        let ziel = f.pfade.iter().find(|p| Some(Some(p.kurz.id)) == aktiv.get()).map(|p| format!(" · Ziel: Note {}", p.kurz.ziel)).unwrap_or_default();
-        Some(view! { <span class="breit"><h1>{f.name.clone()}</h1><span class="leise">{unterzeile(&f)}{ziel}</span></span>{ring(f.prozent)} })
+        let weg = f.pfade.iter().find(|p| Some(Some(p.kurz.id)) == aktiv.get()).filter(|_| lage.get() == Some(true));
+        let ziel = weg.map(|p| format!(" · Ziel: Note {}", p.kurz.ziel)).unwrap_or_default();
+        // Nach der Wahl geht es nur noch um diesen Lernzettel, nicht um das ganze Fach.
+        if mehrere.get() && lage.get() == Some(true) {
+            let titel = zettel.with(|z| match z.as_deref() { Some([z]) => z.titel.clone(), z => format!("{} Lernzettel", z.map_or(0, <[_]>::len)) });
+            return Some(view! { <span class="breit"><h1>{f.name.clone()}</h1><span class="leise">{titel}{ziel}</span><a class="wechseln" href=adresse(&f.name, "pfad", 0)>"Anderer Lernzettel"</a></span>{weg.map(|p| ring(Some(p.kurz.fortschritt)))} }.into_any());
+        }
+        Some(view! { <span class="breit"><h1>{f.name.clone()}</h1><span class="leise">{unterzeile(&f)}{ziel}</span></span>{ring(f.prozent)} }.into_any())
     };
     let kopf_name = name.clone();
+    let teile = StoredValue::new(teile);
     view! { <div class="fachseite" data-an=an>
         <header class=format!("fachkopf {}", farbe(&name))>{bild(&name)}{move || kopf().map_or_else(|| view! { <span class="breit"><h1>{kopf_name.clone()}</h1></span> }.into_any(), IntoAny::into_any)}</header>
-        <div class="reiterleiste" role="tablist" aria-label="Bereiche" style=format!("--n:{}", teile.len())>{teile.iter().map(|(r, t)| { let r = *r; view! { <button type="button" role="tab" aria-selected=move || (an.get() == r).to_string() on:click=move |_| zeige(r)>{*t}</button> } }).collect_view()}</div>
+        {move || match lage.get() {
+            None => view! { <div class="fach-wahl">{if alle.with(Option::is_none) { geladen.zeige(|_| ()).into_any() } else { m.zeige(|_| ()).into_any() }}</div> }.into_any(),
+            Some(false) => view! { <div class="fach-wahl"><ZettelWahl fach=fach.get_value() alle da neu/>{sprache.then(|| view! { <Vokabeln fach=fach.get_value()/> })}</div> }.into_any(),
+            Some(true) => view! {
+        <div class="reiterleiste" role="tablist" aria-label="Bereiche" style=format!("--n:{}", teile.with_value(Vec::len))>{teile.get_value().into_iter().map(|(r, t)| { view! { <button type="button" role="tab" aria-selected=move || (an.get() == r).to_string() on:click=move |_| zeige(r)>{t}</button> } }).collect_view()}</div>
         <div class="fach-mitte">
             {move || match (pfade.get(), ohne_pfad.get()) {
                 (Some(p), Some(o)) if p.len() + usize::from(!o.is_empty()) > 1 => Some(view! { <div class="chipreihe" role="group" aria-label="Lernpfade in diesem Fach">
-                    {p.into_iter().map(|(id, t)| { let hier = move || !plant.get() && aktiv.get() == Some(Some(id)); view! { <button type="button" class="thema" class:an=hier aria-pressed=move || hier().to_string() on:click=move |_| { plant.set(false); wahl.set(id); merke_reiter(&fach.with_value(|n| adresse(n, "pfad", id))) }>{t}</button> } }).collect_view()}
+                    {p.into_iter().map(|(id, t)| { let hier = move || !plant.get() && aktiv.get() == Some(Some(id)); view! { <button type="button" class="thema" class:an=hier aria-pressed=move || hier().to_string() on:click=move |_| { plant.set(false); wahl.set(id); merke_reiter(&fach.with_value(|n| adresse_mit(n, "pfad", id, gewaehlt))) }>{t}</button> } }).collect_view()}
                     {(!o.is_empty()).then(|| view! { <button type="button" class="thema" class:an=plant aria-pressed=move || plant.get().to_string() on:click=move |_| plant.set(true)><Symbol name="plus"/>"Neuer Lernpfad"</button> })}</div> }),
                 _ => None,
             }}
@@ -157,8 +186,30 @@ pub fn Fach(name: String, reiter: String, pfad: i64) -> impl IntoView {
                 <Themen zettel/></div>
             {sprache.then(|| view! { <div data-teil="vokabeln"><Vokabeln fach=fach.get_value()/></div> })}
             <div data-teil="extra"><Extra fach=fach.get_value() da zettel/></div>
-        </aside>
+        </aside> }.into_any(),
+        }}
     </div> }
+}
+
+/// Bevor sich ein Fach mit mehreren Lernzetteln öffnet: Um welchen soll es gehen?
+#[component]
+fn ZettelWahl(fach: String, alle: Memo<Option<Vec<ZettelKurz>>>, da: Memo<Option<FachKurz>>, neu: Callback<()>) -> impl IntoView {
+    let admin = admin();
+    let lang = LangDruck::neu();
+    let zeile = move |z: ZettelKurz| {
+        // Gibt es mehrere Lernpfade dazu, zählt der dringendste.
+        let weg = da.with(|d| d.as_ref().and_then(|d| d.pfade.iter().find(|p| p.zettel.contains(&z.id)).map(|p| (p.kurz.fortschritt, p.vorbei()))));
+        let stand = match weg { None => "Noch kein Lernpfad", Some((100, _)) => "Lernpfad geschafft ✓", Some((_, true)) => "Die Arbeit ist vorbei", _ => "Lernpfad läuft" };
+        // Ohne Lernpfad und ohne Quiz gibt es nichts zu planen, dann gleich zum Lesen oder Üben.
+        let reiter = if weg.is_some() || z.lesen && z.quiz { "pfad" } else { "zettel" };
+        view! { <HaltZeile id=z.id an=admin lang ziel=adresse_mit(&fach, reiter, 0, z.id)>
+            <span class="breit"><strong>{z.titel}</strong><br/><span class="leise">{stand}</span>{wann(z.erstellt)}{z.freigabe.map(|s| view! { <span class="schild" class:gut=s.frei()>{s.text()}</span> })}</span>
+            {weg.map(|p| ring(Some(p.0)))}<Symbol name="vor"/></HaltZeile> }
+    };
+    view! { <div class="zettel"><h2>"Welchen Lernzettel möchtest du lernen?"</h2>
+        {admin.then(|| view! { <p class="leise">"Zum Freigeben oder Löschen länger gedrückt halten. Am PC geht auch ein Rechtsklick."</p> })}
+        {move || alle.get().map(|l| l.into_iter().map(&zeile).collect_view())}</div>
+        <HaltMenue lang neu/> }
 }
 
 /// Noch kein Lernpfad: Hier beginnt die Planung, ohne Umweg über eine andere Seite.
@@ -258,7 +309,7 @@ pub fn ZuPfad(id: i64) -> impl IntoView {
 /// Die frühere Lernseite eines Zettels: jetzt sein Fach.
 #[component]
 pub fn ZuZettel(id: i64) -> impl IntoView {
-    lade::<LernStoff>(format!("/api/lernen/{id}")).zeige(|s| view! { <Fach name=s.stand.fach.clone() reiter=String::new() pfad=s.pfad.map_or(0, |p| p.id)/> })
+    lade::<LernStoff>(format!("/api/lernen/{id}")).zeige(move |s| view! { <Fach name=s.stand.fach.clone() reiter=String::new() pfad=s.pfad.map_or(0, |p| p.id) zettel=id/> })
 }
 
 // ── Leiste am PC ──────────────────────────────────────────────────────────
