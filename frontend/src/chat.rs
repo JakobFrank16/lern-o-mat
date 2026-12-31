@@ -1,5 +1,5 @@
 //! Chat mit der KI: Gespräche und die Ansicht eines Gesprächs.
-use crate::{bild, gestaltung::wort, glas::Symbol, konto::Sicher, netz::*, zettel::GrafikBild};
+use crate::{bild, figur::Denkt, gestaltung::wort, glas::Symbol, konto::Sicher, netz::*, zettel::GrafikBild};
 use gemeinsam::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -171,12 +171,14 @@ fn OhnePc(frage: RwSignal<Option<String>>, lage: RwSignal<Geraet>, #[prop(into)]
             }
         });
     };
+    // Nicht bei jedem neuen Wort neu zeichnen, sonst fängt Lomi immer wieder von vorn an.
+    let schritt = Memo::new(move |_| match lage.get() { Geraet::Schreibt(t) if !t.is_empty() => Geraet::Schreibt("…".into()), l => l });
     let hier = move || {
         if !mit_zettel.get() { return view! { <p>"Die KI auf deinem Gerät braucht einen Lernzettel, sonst erfindet sie zu viel. Beginne unter „Alle Gespräche“ ein Gespräch zu einem Lernzettel."</p> }.into_any(); }
-        match lage.get() {
+        match schritt.get() {
             Geraet::Laedt(p) => view! { <p role="status">{format!("KI wird geladen: {p} %")}</p><progress max="100" value=p></progress><p class="leise">"Lass die Seite so lange offen."</p> }.into_any(),
             // Den Text selbst erst zeigen, wenn er mit dem Lernzettel verglichen ist.
-            Geraet::Schreibt(t) => view! { <p role="status">{if t.is_empty() { "Die KI liest deinen Lernzettel" } else { "Die KI schreibt" }}<span class="denkt" aria-hidden="true"><i></i><i></i><i></i></span></p> }.into_any(),
+            Geraet::Schreibt(t) => view! { <Denkt text=if t.is_empty() { "Lomi liest deinen Lernzettel" } else { "Lomi schreibt" }/> }.into_any(),
             Geraet::Ruht => {
                 let stand = geraet_stand();
                 if matches!(stand.as_str(), "klein" | "fehlt") {
@@ -228,6 +230,8 @@ pub fn Seite(id: i64) -> impl IntoView {
     let zahl = Memo::new(move |_| g.wert.with(|w| match w { Some(Ok(c)) => c.nachrichten.iter().filter(|n| !n.text.is_empty()).count(), _ => 0 }));
     let ende = NodeRef::<leptos::html::Div>::new();
     let live = RwSignal::new(String::new());
+    // Gefragt wird viermal in der Sekunde; Lomi soll dabei nicht jedes Mal neu anfangen.
+    let denkt = Memo::new(move |_| live.with(String::is_empty));
     // Mitscrollen, außer jemand liest gerade weiter oben.
     let unten = move || ende.get_untracked().is_none_or(|e| e.get_bounding_client_rect().bottom() < window().inner_height().ok().and_then(|h| h.as_f64()).unwrap_or(0.0) + 260.0);
     Effect::new(move |_| if !live.with(String::is_empty) && unten() {
@@ -363,8 +367,9 @@ pub fn Seite(id: i64) -> impl IntoView {
                     let zeichnen = n.von_ki && n.stand == AntwortStand::Fertig && n.grafik.is_none() && Some(n.id) == letzte;
                     let klasse = if n.von_ki { "blase ki" } else { "blase ich" };
                     let innen = match n.stand {
-                        AntwortStand::Laeuft => view! { {move || if live.with(String::is_empty) { view! { <p class="leise" role="status">"Die KI denkt nach"<span class="denkt" aria-hidden="true"><i></i><i></i><i></i></span></p> }.into_any() } else { antwort_text(&live.get()).into_any() }} }.into_any(),
-                        AntwortStand::Wartet => view! { <p class="leise" role="status">{if n.text.is_empty() { "Gleich bist du dran …".to_string() } else { format!("{} Die Antwort kommt automatisch, sobald es weitergeht.", n.text) }}</p> }.into_any(),
+                        AntwortStand::Laeuft => view! { {move || if denkt.get() { view! { <Denkt text="Lomi denkt nach"/> }.into_any() } else { (move || antwort_text(&live.get())).into_any() }} }.into_any(),
+                        AntwortStand::Wartet if n.text.is_empty() => view! { <Denkt text="Gleich bist du dran"/> }.into_any(),
+                        AntwortStand::Wartet => view! { <p class="leise" role="status">{format!("{} Die Antwort kommt automatisch, sobald es weitergeht.", n.text)}</p> }.into_any(),
                         AntwortStand::Fehler => view! { <p class="fehler">{n.text}</p> }.into_any(),
                         AntwortStand::Fertig if n.von_ki => antwort_text(&n.text).into_any(),
                         AntwortStand::Fertig => view! { <p class="abschrift">{n.text}</p> }.into_any(),

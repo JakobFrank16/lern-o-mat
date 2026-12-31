@@ -168,6 +168,7 @@ Eindeutige Fälle werden berichtigt und sichtbar gekennzeichnet, unklare dem Adm
 
 - Alle mit Konto können der KI Fragen stellen, frei, zu einem sichtbaren Lernzettel oder zur eigenen Probearbeit. Vor der Abgabe kennt die KI die Musterlösung nicht.
 - Die KI kennt Bundesland, Schulart, Klasse und Thema aus dem Profil, nie Name oder E-Mail. Die Chatseite sagt, welcher Dienst antwortet: Das steht mit den anderen Hinweisen hinter dem „i“ neben der Überschrift. Bilder lassen sich aufnehmen, auswählen oder einfügen (höchstens 4 je Nachricht).
+- **Während die Antwort entsteht, denkt Lomi nach** (Wunsch vom 31.12.2026): Hand am Kinn, neben ihm eine Gedankenblase. Beim ersten Wort der Antwort verschwindet er. Ist der KI-Rechner aus, steht dort nur, warum es dauert. Wer am Gerät weniger Bewegung eingestellt hat, sieht ihn still.
 - Gespräche sieht nur die Person selbst, auch der Admin nicht. Bilder werden nach 24 Stunden gelöscht.
 - Hinter den drei Punkten in der Liste: Anpinnen, Umbenennen und Löschen. Angepinnte stehen oben, ein Name hat höchstens 60 Zeichen. Gelöscht wird erst nach einem zweiten Tippen, weil es sich nicht zurückholen lässt.
 - Mitschüler: höchstens 6 Fragen in der Minute und 40 in 24 Stunden, auch wenn sie Gespräche löschen. Dazu höchstens 20 bewertete Probearbeiten in 24 Stunden. Ist der KI-Rechner aus, wartet die Frage.

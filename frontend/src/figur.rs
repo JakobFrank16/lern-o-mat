@@ -1,7 +1,8 @@
 //! Lomi, der kleine Lern-Roboter, der durch den Lernpfad führt. Selbst gezeichnet; bewegt wird er nur mit CSS.
+use crate::glas::Symbol;
 use leptos::prelude::*;
 
-/// Haltungen: „ruht“, „winkt“, „denkt“, „jubelt“, „zeigt“.
+/// Haltungen: „ruht“, „winkt“, „denkt“, „jubelt“, „zeigt“. „gruebelt“ kommt zu „denkt“ dazu: die Hand am Kinn.
 #[component]
 pub fn Figur(#[prop(into)] pose: Signal<&'static str>) -> impl IntoView {
     view! { <svg class=move || format!("lomi {}", pose.get()) viewBox="0 0 160 176" aria-hidden="true">
@@ -23,8 +24,17 @@ pub fn Figur(#[prop(into)] pose: Signal<&'static str>) -> impl IntoView {
                 <path class="lomi-froh" d="M50 70c3-9 16-9 19 0M91 70c3-9 16-9 19 0"/>
                 <path class="lomi-mund" d="M72 81c4 5 12 5 16 0"/>
             </g>
+            <path class="lomi-hand" d="M117 119c20 6 21 27 6 23-11-3-16-22-18-43"/>
         </g>
     </svg> }
+}
+
+/// Lomi denkt nach, solange eine Antwort entsteht: In seiner Gedankenblase wechseln Buch, Stift und Glühbirne.
+#[component]
+pub fn Denkt(text: &'static str) -> impl IntoView {
+    view! { <div class="lomi-denkt" role="status"><Figur pose="denkt gruebelt"/><p class="gedanke">
+        <span class="gedanke-bild" aria-hidden="true"><Symbol name="lernen"/><Symbol name="stift"/><Symbol name="idee"/></span>
+        <span>{text}<span class="denkt" aria-hidden="true"><i></i><i></i><i></i></span></span></p></div> }
 }
 
 /// Figur mit Sprechblase. Ein neuer Text erscheint mit einer kleinen Bewegung und wird vorgelesen, wenn jemand eine Vorlesehilfe nutzt.
