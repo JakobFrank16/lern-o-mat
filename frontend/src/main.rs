@@ -20,7 +20,6 @@ mod gestaltung;
 mod glas;
 mod heute;
 mod konto;
-mod lernen;
 mod lesen;
 mod melden;
 mod netz;
@@ -91,8 +90,6 @@ fn App() -> impl IntoView {
     frage_nach.forget();
 
     let admin = Memo::new(move |_| ich.with(|i| i.as_ref().map(|i| i.admin)));
-    let start = Memo::new(move |_| gestaltung::gestalt().with(gemeinsam::Gestaltung::start));
-    let neu = Memo::new(move |_| gestaltung::nach_faechern());
     // Wer aus einer Runde oder einem Lernzettel zurückkommt, sieht gleich den neuen Stand.
     Effect::new(move |davor: Option<()>| { let still = pfad.with(|p| p.first().is_some_and(|p| matches!(p.as_str(), "quizrunde" | "probe" | "vokabel-ueben" | "lesen" | "link"))); if davor.is_some() && !still && gestaltet.with_untracked(Option::is_some) { faecher::auffrischen(); } });
     let seite = move || {
@@ -105,29 +102,21 @@ fn App() -> impl IntoView {
         if in_vorschau && admin.get().is_none() { return view! { <div class="zettel"><h1>"Vorschau beendet"</h1><p>"Öffne sie im Admin-Bereich neu."</p></div> }.into_any(); }
         let Some(admin) = admin.get() else { if t(0) == "registrieren" { return view! { <konto::Registrieren/> }.into_any(); } return view! { <konto::Anmelden/> }.into_any() };
         if gestaltet.get() != person.get() { return view! { <p class="leise">"Lädt …"</p> }.into_any(); }
-        let seite = if p.is_empty() { if neu.get() { "faecher".into() } else { start.get().weg().to_string() } } else { t(0) };
-        if neu.get() { match seite.as_str() {
-            "fach" if !t(1).is_empty() => return view! { <faecher::Fach name=js_sys::decode_uri_component(&t(1)).map_or_else(|_| t(1), String::from) reiter=t(2) pfad=t(3).parse().unwrap_or(0)/> }.into_any(),
-            "termine" => return view! { <heute::Arbeiten/> }.into_any(),
-            // Adressen der früheren Ansicht.
-            "pfad" if id > 0 => return view! { <faecher::ZuPfad id/> }.into_any(),
-            "lernen" | "karten" if id > 0 => return view! { <faecher::ZuZettel id/> }.into_any(),
-            "faecher" | "fach" | "zettel" | "lernen" | "karten" | "heute" | "neuer-pfad" if id == 0 => return view! { <faecher::Start/> }.into_any(),
-            _ => {}
-        } }
+        let seite = if p.is_empty() { "faecher".into() } else { t(0) };
         match (seite.as_str(), admin) {
+            ("fach", _) if !t(1).is_empty() => view! { <faecher::Fach name=js_sys::decode_uri_component(&t(1)).map_or_else(|_| t(1), String::from) reiter=t(2) pfad=t(3).parse().unwrap_or(0)/> }.into_any(),
+            ("termine", _) => view! { <heute::Arbeiten/> }.into_any(),
+            // Lesezeichen und ältere Links.
+            ("pfad", _) if id > 0 => view! { <faecher::ZuPfad id/> }.into_any(),
+            ("lernen" | "karten", _) if id > 0 => view! { <faecher::ZuZettel id/> }.into_any(),
             ("zettel", _) if id > 0 => view! { <zettel::Eins id/> }.into_any(),
             ("quiz", _) => view! { <quiz::Neu zettel=id thema=t(2).parse().unwrap_or(0)/> }.into_any(),
             ("quizrunde", _) => view! { <quiz::Seite id/> }.into_any(),
             ("arbeiten", _) => view! { <arbeiten::Liste/> }.into_any(),
             ("neue-arbeit", _) => view! { <arbeiten::Neu zettel=id/> }.into_any(),
             ("neuer-pfad", _) if id > 0 => view! { <plan::Neu zettel=id/> }.into_any(),
-            ("lernen" | "karten", _) if id > 0 => view! { <lernen::Eins id/> }.into_any(),
-            // Geplant wird immer von einem Lernzettel aus.
-            ("lernen" | "karten" | "neuer-pfad", _) => view! { <lernen::Uebersicht/> }.into_any(),
             ("abend", _) if id > 0 => view! { <abend::Seite id/> }.into_any(),
             ("lesen", _) => view! { <lesen::Seite id/> }.into_any(),
-            ("heute", _) => view! { <heute::Seite/> }.into_any(),
             ("fehler", _) => view! { <heute::Fehlerheft fach=js_sys::decode_uri_component(&t(1)).map_or_else(|_| t(1), String::from)/> }.into_any(),
             ("vokabeln", _) if t(1) == "neu" => view! { <training::VokabelNeu fach=js_sys::decode_uri_component(&t(2)).map_or_else(|_| t(2), String::from)/> }.into_any(),
             ("vokabeln", _) if id > 0 => view! { <training::VokabelSeite id/> }.into_any(),
@@ -143,7 +132,6 @@ fn App() -> impl IntoView {
             ("probe", _) => view! { <probe::Seite id/> }.into_any(),
             ("chat", _) if id > 0 => view! { <chat::Seite id/> }.into_any(),
             ("chat", _) => view! { <chat::Liste/> }.into_any(),
-            ("pfad", _) => view! { <pfad::Seite id/> }.into_any(),
             ("neu", true) => view! { <erstellen::Neu von=id/> }.into_any(),
             ("anfragen", true) => view! { <admin::Seite bereich="wuensche".to_string()/> }.into_any(),
             ("anfragen", false) => view! { <anfragen::Meine/> }.into_any(),
@@ -156,7 +144,7 @@ fn App() -> impl IntoView {
             ("bearbeiten", true) => view! { <bearbeiten::Seite id/> }.into_any(),
             ("probe-bearbeiten", true) => view! { <bearbeiten::Probe id/> }.into_any(),
             ("konto" | "profil", _) => view! { <konto::Verwaltung admin/> }.into_any(),
-            _ => view! { <zettel::Liste/> }.into_any(),
+            _ => view! { <faecher::Start/> }.into_any(),
         }
     };
     let da = move || admin.get().is_some() && pfad.with(|p| p.first().is_none_or(|t| t != "link"));
@@ -172,7 +160,7 @@ fn App() -> impl IntoView {
                     <div class="glas gruppe">
                         <Show when=move || admin.get() == Some(true) && wurzel.get()><a class="rund" href="#/neu" aria-label="Lernzettel erstellen"><Symbol name="plus"/></a></Show>
                         <a class="rund" href="#/neues" aria-label=move || match post.zahl() { 0 => "Benachrichtigungen".to_string(), n => format!("Benachrichtigungen, {n} neu") }><Symbol name="glocke"/>{move || anfragen::zahl(post.zahl())}</a>
-                        {move || if neu.get() { view! { <a class="rund" href="#/profil" aria-label="Profil und Einstellungen"><faecher::Avatar/></a> }.into_any() } else { view! { <button type="button" class="rund" aria-label="Einstellungen" on:click=move |_| stil.blatt.set(true)><Symbol name="regler"/></button> }.into_any() }}
+                        <a class="rund" href="#/profil" aria-label="Profil und Einstellungen"><faecher::Avatar/></a>
                     </div>
                 </div>
             </Show>
@@ -180,7 +168,7 @@ fn App() -> impl IntoView {
             {seite}
         </main>
         <Show when=move || da() && !vertieft.get()><TabLeiste pfad/></Show>
-        <Show when=move || da() && !vertieft.get() && neu.get() && gestaltet.get() == person.get()><faecher::Seitenleiste pfad neues=Signal::derive(move || post.zahl())/></Show>
+        <Show when=move || da() && !vertieft.get() && gestaltet.get() == person.get()><faecher::Seitenleiste pfad neues=Signal::derive(move || post.zahl())/></Show>
         <Einstellungen/>
     }
 }

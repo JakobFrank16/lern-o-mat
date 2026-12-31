@@ -179,7 +179,7 @@ details.zettel>summary{font-size:1.1rem}.quellen li{margin:8px 0;overflow-wrap:a
 @media(max-width:26rem){.begriffe>div{grid-template-columns:1fr}}
 .mehrere{margin:18px 0 10px}details.mehr{border:0;padding:0;margin:8px 0;border-radius:var(--r-in);background:var(--paper)}
 .mehr>summary{display:flex;align-items:center;gap:10px;min-height:var(--taste);padding:8px 14px;list-style:none;border-radius:var(--r-in)}.mehr>summary::-webkit-details-marker{display:none}.mehr>summary .symbol{color:var(--blue)}.mehr>div{padding:0 16px 14px}
-.willkommen{font-size:1.1rem;font-weight:600;white-space:pre-wrap}.ki-dazu{margin-bottom:12px}
+.willkommen{font-size:1.1rem;font-weight:600;white-space:pre-wrap}
 /* ── Freigabe ── */
 .druck{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:pan-y}.zeile .schild{display:inline-block;margin-top:6px;white-space:normal}
 .freigabe{background:var(--karte)}.freigabe .blatt-innen{padding-bottom:0}.freigabe .blatt-innen::after{content:"";display:block;height:22px}.freigabe .blatt-kopf{padding-top:18px;gap:12px}.freigabe .blatt-kopf h2{overflow-wrap:anywhere;hyphens:auto}

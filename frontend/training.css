@@ -1,8 +1,7 @@
 /* Heute, Fehlerheft, Melden, Vokabel- und Rechentrainer. */
 .melden{margin-top:14px;text-align:center}.melden button.verweis{color:var(--leise);font-size:.92rem;min-height:44px}.melden dialog{text-align:left;overflow-x:hidden}.melden .zeilen-wahl{gap:6px}.melden button.zeile-wahl{min-height:46px;padding:9px 16px;border-radius:18px;text-align:left}.melden dialog p{margin:8px 0}.meldung h2{hyphens:auto;font-size:1.15rem}
-.weiter-karte.heute-karte{background:linear-gradient(120deg,color-mix(in srgb,#5b9dff 26%,var(--karte)),var(--karte) 80%)}
 /* ── Tag und Termine ── */
-.tagesplan .nummer{flex:none;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;font-size:.95rem;color:#fff;background:var(--knopf)}.tagesplan .nummer .symbol{width:18px;height:18px}.tagesplan .rechts small{font-size:.8rem;white-space:nowrap}
+
 button.zeile.termin{width:100%;min-height:0;margin:0;padding:12px 2px;border-radius:0;font-weight:400;text-align:left;color:inherit;background:none;box-shadow:none}.termin .symbol{flex:none;color:var(--leise)}.termin .balken{margin:8px 0 0}
 .kalenderblatt{flex:none;display:grid;justify-items:center;align-content:center;width:50px;height:54px;border-radius:15px;line-height:1.1;background:var(--blau-bg)}.kalenderblatt small{font-size:.74rem;font-weight:700;color:var(--schlecht)}.kalenderblatt b{font-size:1.28rem;font-variant-numeric:tabular-nums}
 .termin-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:0 14px;padding:4px 0 14px}.termin-form>:is(.fehler,.leiste,.ganz){grid-column:1/-1}.termin-form .fehler:empty,.vokabel-form .fehler:empty{display:none}.termin-form input[type=date]{-webkit-appearance:none;appearance:none;min-width:0}
@@ -25,9 +24,9 @@ button.ton-gross{display:grid;place-items:center;width:112px;height:112px;margin
 .rechnen input.zahl-feld{display:inline-block;width:6.2rem;min-height:44px;margin:2px 4px;padding:4px 10px;border:2px solid var(--line);border-radius:14px;font-size:1.1rem;text-align:center;background:var(--paper)}.zahl-feld:focus{border-color:var(--blue)!important;outline:0}.rechnen input.zahl-feld.gut{border-color:#2fae5b;background:var(--gut-bg)}.rechnen input.zahl-feld.schlecht{border-color:#f0605a;background:var(--schlecht-bg)}.richtig-ist{color:var(--gut)}
 .ergebnis-feld>span:last-child{display:flex;align-items:center;gap:12px;font-size:1.2rem}.rechnen .ergebnis-feld input.zahl-feld{width:min(100%,12rem);min-height:58px;margin:0;font-size:1.3rem;background:var(--karte)}.rechnen .ergebnis-zeile{margin-top:16px;font-size:1.2rem;font-weight:700}
 button.unsichtbar{position:absolute;width:1px;height:1px;min-height:0;padding:0;margin:0;opacity:0;pointer-events:none}
-@media(max-width:26rem){.stufen button{font-size:.8rem;padding:4px 5px}.tagesplan .rechts small{white-space:normal;text-align:right}}
+@media(max-width:26rem){.stufen button{font-size:.8rem;padding:4px 5px}}
 :is(.termin-form,.meldung,.schreibblatt,.zettel:has(.vokabeln)) .leiste{gap:8px;justify-content:flex-start}:is(.termin-form,.meldung,.schreibblatt,.zettel:has(.vokabeln)) .leiste>*{margin:0!important}:is(.termin-form,.meldung,.schreibblatt,.zettel:has(.vokabeln)) .leiste>.weg{margin-left:auto!important}
-button.zeile.termin,a.zeile.termin{border-top:1px solid var(--line)}@media(min-width:48rem){.wege{grid-template-columns:repeat(3,1fr)}}.bereiche .knopf{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}main>.box{background:var(--karte)}
+button.zeile.termin,a.zeile.termin{border-top:1px solid var(--line)}.bereiche .knopf{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}main>.box{background:var(--karte)}
 /* ── Schreiben ── */
 .merkmale{display:grid;gap:10px;margin:0 0 12px;padding-left:1.4em}.merkmale li{padding-left:4px}.merkmale strong,.merkmale span{display:block}
 .schreib-hinweis{display:flex;gap:10px;align-items:start;margin:6px 0;padding:10px 14px;border-radius:16px;background:color-mix(in srgb,#ffc93d 22%,var(--karte))}.schreib-hinweis .symbol{flex:none;width:20px;height:20px;margin-top:2px}

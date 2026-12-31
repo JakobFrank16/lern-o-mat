@@ -26,7 +26,7 @@ body:has(.fachseite[data-an=pfad] .fussleiste,.leseleiste) .tabs{translate:0 130
 /* Eine Einheit bekommt den ganzen Platz. */
 :is(.fachseite,.leseseite):has(.assistent){display:block!important}.fachseite:has(.assistent)>:not(.fach-mitte),.fach-mitte:has(.assistent)>.chipreihe,.leseseite:has(.assistent)>.lese-mitte{display:none!important}
 @media(min-width:64rem){
-[data-ansicht=faecher] .tabs{display:none}
+.tabs{display:none}
 .seitenleiste{position:fixed;z-index:6;inset:0 auto 0 0;width:16.5rem;padding:22px 14px 16px;display:flex;flex-direction:column;gap:2px;overflow-y:auto;background:color-mix(in srgb,var(--karte) 66%,transparent);border-right:1px solid var(--line)}
 .seitenleiste a{flex:none;display:flex;align-items:center;gap:11px;min-height:46px;padding:7px 12px;border-radius:14px;font-weight:600;line-height:1.25;color:var(--ink);text-decoration:none}.seitenleiste a>span:not(.fach-bild,.prozent,.avatar){flex:1;min-width:0;overflow-wrap:anywhere}.seitenleiste a:hover{background:var(--paper)}.seitenleiste a[aria-current]{background:var(--blau-bg);color:var(--blue)}.seitenleiste a>.symbol{width:21px;height:21px;margin:0 5px}
 .seitenleiste .fach-bild{--g:31px}.seitenleiste .prozent{--g:35px}.seitenleiste .avatar{width:31px;height:31px;font-size:.9rem}.seitenleiste small{display:block;color:var(--leise);font-weight:500;font-size:.82rem}.seitenleiste hr{width:calc(100% - 24px);margin:10px 12px;border:0;border-top:1px solid var(--line)}.seitenleiste .unten{margin-top:auto}.seitenleiste .zahl{position:static}

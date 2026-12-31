@@ -140,9 +140,6 @@ fn reihenfolge<T: Copy + PartialEq + Send + Sync + 'static>(entwurf: RwSignal<Ge
     move || { let l = l.get(); let n = l.len(); l.into_iter().enumerate().map(|(i, t)| view! { <div class="ordnen"><span>{name(t)}</span>{pfeile(name(t).into(), i, n, tu)}</div> }).collect_view() }
 }
 
-/// Beschriftungen, die nur in der früheren Ansicht vorkommen.
-const NUR_FRUEHER: &[&str] = &["seite-zettel", "seite-lernen", "damit-lernen", "pfad", "pfad-start", "karten", "quiz", "proben", "ki-dazu"];
-
 #[component]
 fn Gestalten(entwurf: RwSignal<Gestaltung>, gilt: RwSignal<Option<Gestaltung>>, geaendert: Signal<bool>) -> impl IntoView {
     let (laeuft, meldung) = (RwSignal::new(false), RwSignal::new(None::<Result<(), String>>));
@@ -156,11 +153,6 @@ fn Gestalten(entwurf: RwSignal<Gestaltung>, gilt: RwSignal<Option<Gestaltung>>, 
         });
     };
     let regler = move |titel: &'static str, stufen: &'static [&'static str], s: RwSignal<usize>| view! { <p class="feldname">{titel}</p><Regler stellung=s stufen name=titel/> };
-    let tabs = Memo::new(move |_| entwurf.with(|g| g.tabs.iter().map(|t| t.tab).collect::<Vec<_>>()));
-    let schiebe = Callback::new(move |(i, hoch)| entwurf.update(|g| tausche(&mut g.tabs, i, hoch)));
-    let von = move |tab: Tab, f: fn(&TabWahl) -> String| entwurf.with(|g| g.tabs.iter().find(|t| t.tab == tab).map(f).unwrap_or_default());
-    let setze = move |tab: Tab, f: &dyn Fn(&mut TabWahl)| entwurf.update(|g| if let Some(t) = g.tabs.iter_mut().find(|t| t.tab == tab) { f(t) });
-    let frueher = Memo::new(move |_| entwurf.with(|g| !g.nach_faechern()));
     view! { <section class="gestalten" aria-label="Aussehen ändern">
         <p class="leise">"Du siehst Änderungen sofort in der Vorschau. Für die Mitschüler gelten sie erst, wenn du sie übernimmst."</p>
         <details open=true><summary>"Farben und Größen"</summary>
@@ -169,38 +161,25 @@ fn Gestalten(entwurf: RwSignal<Gestaltung>, gilt: RwSignal<Option<Gestaltung>>, 
             {regler("Hintergrund", HINTERGRUND, feld(entwurf, |g| g.hintergrund, |g, x| g.hintergrund = x))}
             {regler("Abstände", ABSTAND, feld(entwurf, |g| g.abstand, |g, x| g.abstand = x))}
             {regler("Runde Ecken", ECKEN, feld(entwurf, |g| g.ecken, |g, x| g.ecken = x))}
-            {regler("Aufbau der App", ANSICHT, feld(entwurf, |g| g.ansicht, |g, x| g.ansicht = x))}
             {regler("Schrift und Knöpfe", GROESSE, feld(entwurf, |g| g.groesse, |g, x| g.groesse = x))}
         </details>
-        <details><summary>"Startseite und Menü"</summary>
+        <details><summary>"Startseite"</summary>
             <label for="g-will">"Begrüßung auf der Startseite"</label>
             <textarea id="g-will" rows="2" maxlength=WILLKOMMEN_LAENGE.to_string() placeholder="Hallo {Name}, viel Erfolg beim Lernen!" prop:value=move || entwurf.with(|g| g.willkommen.clone()) on:input=move |ev| { let t = event_target_value(&ev); entwurf.update(|g| g.willkommen = t) }></textarea>
             <p class="leise">"Leer lassen für keine. {Name} wird zum Namen der Person."</p>
-            <Show when=move || frueher.get() fallback=|| view! { <p class="leise">"Das Menü ist fest: Fächer, Arbeiten und Chat. Nur im Aufbau „Früher“ kannst du es ändern."</p> }>
-            <p class="feldname">"Menü"</p>
-            <p class="leise">"Der erste Eintrag ist die Startseite. Zettel, Chat und Profil bleiben immer sichtbar."</p>
-            {move || { let l = tabs.get(); let n = l.len(); l.into_iter().enumerate().map(|(i, tab)| view! { <div class="ordnen">
-                <input type="checkbox" class="schalter" role="switch" aria-label=format!("{} zeigen", tab.name()) disabled=tab.pflicht() prop:checked=move || von(tab, |t| t.da.to_string()) == "true" on:change=move |ev| { let an = event_target_checked(&ev); setze(tab, &move |t| t.da = an) }/>
-                <input aria-label=format!("Name von {}", tab.name()) maxlength=TAB_LAENGE.to_string() placeholder=tab.name() prop:value=move || von(tab, |t| t.name.clone()) on:input=move |ev| { let t = event_target_value(&ev); setze(tab, &move |x| x.name = t.clone()) }/>
-                {pfeile(tab.name().into(), i, n, schiebe)}
-            </div> }).collect_view() }}
-            </Show>
         </details>
-        <details><summary>"Lernzettel und Lernseite"</summary>
-            {move || frueher.get().then(|| regler("Übersicht der Lernzettel", LISTE, feld(entwurf, |g| g.liste, |g, x| g.liste = x)))}
+        <details><summary>"Lernzettel"</summary>
             <p class="feldname">"Reihenfolge im Lernzettel"</p>
             {reihenfolge(entwurf, |g| &g.zettelseite, |g| &mut g.zettelseite, ZettelTeil::name)}
-            {move || frueher.get().then(|| view! { <p class="feldname">"Reihenfolge beim Lernen"</p>
-            {reihenfolge(entwurf, |g| &g.lernseite, |g| &mut g.lernseite, LernTeil::name)} })}
         </details>
         <details><summary>"Beschriftungen"</summary>
             <p class="leise">"Leer lassen für den üblichen Text."</p>
-            {move || TEXTE.iter().filter(|t| frueher.get() || !NUR_FRUEHER.contains(&t.0)).map(|(k, ueblich, wo)| view! { <label>{*wo}<input maxlength=TEXT_LAENGE.to_string() placeholder=*ueblich prop:value=move || entwurf.with(|g| g.texte.get(*k).cloned().unwrap_or_default())
+            {TEXTE.iter().map(|(k, ueblich, wo)| view! { <label>{*wo}<input maxlength=TEXT_LAENGE.to_string() placeholder=*ueblich prop:value=move || entwurf.with(|g| g.texte.get(*k).cloned().unwrap_or_default())
                 on:input=move |ev| { let t = event_target_value(&ev); entwurf.update(|g| if t.is_empty() { g.texte.remove(*k); } else { g.texte.insert(k.to_string(), t); }) }/></label> }).collect_view()}
         </details>
         <div class="leiste">
             <button type="button" class="alt klein" disabled=move || !geaendert.get() on:click=move |_| if let Some(g) = gilt.get_untracked() { entwurf.set(g) }>"Entwurf verwerfen"</button>
-            <button type="button" class="alt klein" on:click=move |_| entwurf.update(|g| *g = Gestaltung { ansicht: g.ansicht, ..Default::default() })>"Üblicher Stand"</button>
+            <button type="button" class="alt klein" on:click=move |_| entwurf.set(Gestaltung::default())>"Üblicher Stand"</button>
         </div>
         <div class="abschluss">
             <p role="status" class:fehler=move || matches!(meldung.get(), Some(Err(_)))>{move || match meldung.get() { Some(Err(e)) => e, Some(Ok(())) => "Übernommen ✓ Sichtbar, sobald jemand die App neu öffnet.".into(), None if geaendert.get() => "Entwurf, noch nicht übernommen.".into(), None => "So sehen es alle Mitschüler.".into() }}</p>

@@ -1,6 +1,5 @@
 //! Steuerungsebene: Symbole, Tab-Leiste, Lesewerkzeug und Einstellungen. Nur hier gibt es Liquid Glass.
-use crate::{gestaltung::{gestalt, nach_faechern}, netz::*};
-use gemeinsam::{Gestaltung, Tab};
+use crate::netz::*;
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, prelude::wasm_bindgen};
 
@@ -187,38 +186,20 @@ pub fn Einstellungen() -> impl IntoView {
 
 // ── Leisten ───────────────────────────────────────────────────────────────
 
-/// Symbol eines Tabs und die Seiten, die dazugehören.
-fn tab_info(t: Tab) -> (&'static str, &'static [&'static str]) {
-    match t {
-        Tab::Zettel => ("lernen", &["zettel", "lesen", "abend", "neu", "vorhaben", "aufschriebe", "bearbeiten", "probe-bearbeiten"]),
-        Tab::Lernen => ("karten", &["lernen", "karten", "pfad", "neuer-pfad", "quiz", "quizrunde", "arbeiten", "neue-arbeit", "heute", "fehler", "vokabeln", "rechnen", "schreiben", "diagramme"]),
-        Tab::Chat => ("chat", &["chat"]),
-        Tab::Fortschritt => ("fortschritt", &["fortschritt", "probe"]),
-        Tab::Profil => ("profil", &["profil", "konto", "admin", "anfragen", "anfrage", "neues"]),
-    }
-}
-
-/// Das Menü in der Ansicht nach Fächern: Ziel, Symbol, Name und die Seiten, die dazu gehören. Profil und Verwaltung stehen oben rechts.
-const FAECHER_TABS: [(&str, &str, &str, &[&str]); 3] = [
+/// Das Menü: Ziel, Symbol, Name und die Seiten, die dazu gehören. Profil und Verwaltung stehen oben rechts.
+const TABS: [(&str, &str, &str, &[&str]); 3] = [
     ("#/", "stapel", "Fächer", &["faecher", "fach", "zettel", "abend", "lernen", "karten", "pfad", "neuer-pfad", "heute", "fehler", "vokabeln", "rechnen", "schreiben", "diagramme", "quiz"]),
     ("#/termine", "kalender", "Arbeiten", &["termine", "arbeiten", "neue-arbeit"]),
     ("#/chat", "chat", "Chat", &["chat"]),
 ];
 
-/// Der erste Tab ist die Startseite. In der früheren Ansicht kommen Reihenfolge und Namen aus der Gestaltung.
+/// Der erste Tab ist die Startseite.
 #[component]
 pub fn TabLeiste(pfad: RwSignal<Vec<String>>) -> impl IntoView {
-    let tabs = Memo::new(move |_| gestalt().with(Gestaltung::sichtbare_tabs));
-    let hier = Memo::new(move |_| pfad.with(|p| tabs.with(|l| {
-        let Some(t) = p.first() else { return Some(0) };
-        if nach_faechern() { return FAECHER_TABS.iter().position(|x| x.3.contains(&t.as_str())); }
-        // Gehört die Seite zu einem ausgeblendeten Tab, gilt der Zettel.
-        l.iter().position(|x| tab_info(x.tab).1.contains(&t.as_str())).or_else(|| l.iter().position(|x| x.tab == Tab::Zettel)).or(Some(0))
-    })));
-    view! { <nav class="tabs glas" aria-label="Hauptmenü" class:ohne-wahl=move || hier.get().is_none() style=("--n", move || if nach_faechern() { FAECHER_TABS.len() } else { tabs.with(Vec::len) }.to_string()) style=("--i", move || hier.get().unwrap_or(0).to_string())>
+    let hier = Memo::new(move |_| pfad.with(|p| p.first().map_or(Some(0), |t| TABS.iter().position(|x| x.3.contains(&t.as_str())))));
+    view! { <nav class="tabs glas" aria-label="Hauptmenü" class:ohne-wahl=move || hier.get().is_none() style=("--n", TABS.len().to_string()) style=("--i", move || hier.get().unwrap_or(0).to_string())>
         <i class="tropfen" aria-hidden="true"></i>
-        {move || nach_faechern().then(|| FAECHER_TABS.iter().enumerate().map(|(i, (ziel, bild, name, _))| view! { <a href=*ziel draggable="false" aria-current=move || (hier.get() == Some(i)).then_some("page")><Symbol name=bild/><span>{*name}</span></a> }).collect_view())}
-        {move || (!nach_faechern()).then(|| tabs.get().into_iter().enumerate().map(|(i, t)| view! { <a href=if i == 0 { "#/".to_string() } else { format!("#/{}", t.tab.weg()) } draggable="false" aria-current=move || (hier.get() == Some(i)).then_some("page")><Symbol name=tab_info(t.tab).0/><span>{t.name}</span></a> }).collect_view())}
+        {TABS.iter().enumerate().map(|(i, (ziel, bild, name, _))| view! { <a href=*ziel draggable="false" aria-current=move || (hier.get() == Some(i)).then_some("page")><Symbol name=bild/><span>{*name}</span></a> }).collect_view()}
     </nav> }
 }
 

@@ -1,5 +1,5 @@
-//! „Heute“: alle Arbeiten mit Datum und was heute dran ist, quer durch alle Fächer. Dazu das Fehlerheft und die Note nach der echten Arbeit.
-use crate::{erstellen::FAECHER, glas::Symbol, konto::Sicher, netz::*, plan::minuten_text};
+//! „Arbeiten“: alle Arbeiten mit Datum, quer durch alle Fächer. Dazu das Fehlerheft und die Note nach der echten Arbeit.
+use crate::{erstellen::FAECHER, glas::Symbol, konto::Sicher, netz::*};
 use chrono::Datelike;
 use gemeinsam::*;
 use leptos::prelude::*;
@@ -11,49 +11,8 @@ pub fn in_tagen(t: i64) -> String { match t { 0 => "heute".into(), 1 => "morgen"
 
 fn kalenderblatt(d: chrono::NaiveDate) -> impl IntoView { view! { <span class="kalenderblatt" aria-hidden="true"><small>{MONATE[d.month0() as usize]}</small><b>{d.day()}</b></span> } }
 
-/// Zusammenfassung oben im Bereich „Lernen“.
-#[component]
-pub fn Karte() -> impl IntoView {
-    lade::<Heute>("/api/heute").zeige(|h| {
-        let dinge = h.schritte.len() + usize::from(h.fehler > 0) + usize::from(h.vokabeln > 0);
-        let naechste = h.termine.first().map(|t| format!("{} {}", t.fach, in_tagen((t.datum - heute()).num_days())));
-        let nachtragen = h.vorbei.iter().any(offen);
-        let unten = [Some(if dinge > 0 { minuten_text(h.minuten) } else { "Alles erledigt".into() }), naechste, nachtragen.then(|| "Wie lief deine Arbeit?".into())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-        view! { <a class="zettel weiter-karte heute-karte" href="#/heute"><Symbol name="kalender"/><span><strong>{match dinge { 0 => "Heute".to_string(), 1 => "Heute ist 1 Sache dran".into(), n => format!("Heute sind {n} Sachen dran") }}</strong><small>{unten}</small></span><Symbol name="vor"/></a> }
-    })
-}
-
 /// Vergangene Arbeit, zu der noch keine Note da ist. Nach drei Wochen fragt die App nicht mehr.
 fn offen(t: &Termin) -> bool { t.note.is_empty() && t.dran.is_empty() && (heute() - t.datum).num_days() <= 21 }
-
-#[component]
-pub fn Seite() -> impl IntoView {
-    let g = lade::<Heute>("/api/heute");
-    let neu = RwSignal::new(false);
-    let danach = Callback::new(move |()| { neu.set(false); g.neu() });
-    view! { <h1>"Heute"</h1>
-        {g.zeige(move |h| {
-            let leer = h.schritte.is_empty() && h.fehler == 0 && h.vokabeln == 0;
-            view! {
-                <div class="zettel"><h2>{if leer { "Dein Tag".to_string() } else { format!("Dein Tag · {}", minuten_text(h.minuten)) }}</h2>
-                    {leer.then(|| view! { <p>{if h.termine.is_empty() { "Für heute ist nichts geplant. Trag deine nächste Arbeit ein oder plane einen Lernpfad." } else { "Für heute ist alles erledigt ✓" }}</p> })}
-                    {h.schritte.into_iter().enumerate().map(|(i, s)| view! { <a class="zeile tagesplan" href=format!("#/pfad/{}", s.pfad)><b class="nummer">{i + 1}</b>
-                        <span class="breit"><strong>{s.titel}</strong><br/><span class="leise">{s.was.join(" · ")}</span></span>
-                        <span class="rechts"><span class="schild">{format!("{} Min.", s.minuten)}</span>{s.tage.map(|t| view! { <small class="leise">{format!("Arbeit {}", in_tagen(t))}</small> })}</span></a> }).collect_view()}
-                    {(h.fehler > 0).then(|| view! { <a class="zeile tagesplan" href="#/fehler"><b class="nummer"><Symbol name="kreislauf"/></b><span class="breit"><strong>"Fehlerheft"</strong><br/><span class="leise">{if h.fehler == 1 { "1 Aufgabe hat noch nicht gestimmt".to_string() } else { format!("{} Aufgaben haben noch nicht gestimmt", h.fehler) }}</span></span><span class="schild">{format!("{} Min.", minuten_fehler(h.fehler))}</span></a> })}
-                    {(h.vokabeln > 0).then(|| view! { <a class="zeile tagesplan" href="#/vokabeln"><b class="nummer"><Symbol name="sprechen"/></b><span class="breit"><strong>"Vokabeln"</strong><br/><span class="leise">{if h.vokabeln == 1 { "1 Wort ist dran".to_string() } else { format!("{} Wörter sind dran", h.vokabeln) }}</span></span><span class="schild">{format!("{} Min.", minuten_vokabeln(h.vokabeln))}</span></a> })}
-                </div>
-                {h.vorbei.iter().filter(|t| offen(t)).cloned().map(|t| view! { <div class="zettel"><h2>{format!("Wie lief es in {}?", t.fach)}</h2><p class="leise">{format!("{}, {}", t.titel, in_tagen((t.datum - heute()).num_days()))}</p><Danach t fertig=danach/></div> }).collect_view()}
-                <div class="zettel"><h2>"Deine Arbeiten"</h2>
-                    {h.termine.is_empty().then(|| view! { <p class="leise">"Trag ein, wann du was schreibst. Dann siehst du hier, was zuerst dran ist."</p> })}
-                    {h.termine.into_iter().map(|t| view! { <Zeile t danach/> }).collect_view()}
-                    {eintragen(neu, danach)}
-                </div>
-            }
-        })}
-        <p class="leise">"Das siehst nur du. "<a href="#/profil">"Ans Lernen erinnern lassen"</a></p>
-    }
-}
 
 fn eintragen(neu: RwSignal<bool>, danach: Callback<()>) -> impl IntoView {
     move || if neu.get() { view! { <Formular t=None fertig=danach/> }.into_any() } else { view! { <button type="button" class="alt" on:click=move |_| neu.set(true)>"Arbeit eintragen"</button> }.into_any() }

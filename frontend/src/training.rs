@@ -9,16 +9,6 @@ use std::collections::VecDeque;
 
 pub fn zufall() -> u64 { (js_sys::Math::random() * 9e15) as u64 }
 
-/// Was zu einem Lernzettel passt: Rechenthemen oder der Vokabeltrainer.
-#[component]
-pub fn Dazu(z: ZettelKurz) -> impl IntoView {
-    let themen = rechnen::passende(&z.fach, &format!("{} {}", z.titel, z.kapitel.join(" ")));
-    let sprache = SPRACHEN.contains(&z.fach.as_str());
-    (sprache || !themen.is_empty()).then(|| view! { <div class="zettel"><h2>{if sprache { "Vokabeln" } else { "Rechnen üben" }}</h2>
-        {if sprache { view! { <p class="leise">"Leg dir eine Liste an und übe in beide Richtungen."</p><a class="knopf alt" href="#/vokabeln">"Zum Vokabeltrainer"</a> }.into_any() } else {
-            view! { <p class="leise">"Immer neue Zahlen, erst vorgerechnet, dann allein."</p>{themen.into_iter().map(|t| view! { <a class="zeile" href=format!("#/rechnen/{}", t.kuerzel)><span><strong>{t.name}</strong><br/><span class="leise">{t.regel}</span></span><Symbol name="vor"/></a> }).collect_view()} }.into_any() }}</div> })
-}
-
 // ── Vokabellisten ─────────────────────────────────────────────────────────
 
 /// Kürzel der Sprache für die Stimme. Latein spricht kein Gerät.

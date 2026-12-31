@@ -1,6 +1,6 @@
 //! Die Ansicht nach Fächern: Startseite, die Seite eines Fachs und am PC die Leiste links.
 //! Alles zu einem Fach liegt an einer Stelle: Lernpfad, Lernzettel, Vokabeln und Extra.
-use crate::{Wer, arbeiten::Arbeitsliste, figur::Spricht, gestaltung::nach_faechern, glas::Symbol, heute::in_tagen, netz::*, plan::{fach_zeichen, minuten_text}, stand::themen_zeile, zettel::Zeilen};
+use crate::{Wer, arbeiten::Arbeitsliste, figur::Spricht, glas::Symbol, heute::in_tagen, netz::*, plan::{fach_zeichen, minuten_text}, stand::themen_zeile, zettel::Zeilen};
 use gemeinsam::vokabeln::{SPRACHEN, VokabelListe};
 use gemeinsam::*;
 use leptos::prelude::*;
@@ -13,10 +13,9 @@ thread_local! { static MEINE: Cell<Option<Geladen<Vec<FachKurz>>>> = const { Cel
 pub fn beginne() { MEINE.set(Some(spaeter("/api/faecher"))); }
 pub fn meine() -> Geladen<Vec<FachKurz>> { MEINE.get().expect("beginne() läuft zuerst") }
 /// Nach allem, was den Stand ändert.
-pub fn auffrischen() { if gilt() { meine().neu() } }
+pub fn auffrischen() { meine().neu() }
 /// Beim Wechsel der Person, damit niemand fremden Fortschritt sieht.
 pub fn vergiss() { meine().wert.set(None); }
-fn gilt() -> bool { crate::gestaltung::gestalt().with_untracked(Gestaltung::nach_faechern) }
 
 fn kodiert(s: &str) -> String { String::from(js_sys::encode_uri_component(s)) }
 /// Adresse eines Fachs. `reiter`: pfad, zettel, vokabeln oder extra; `pfad` 0 nimmt den dringendsten Lernpfad.
@@ -288,4 +287,4 @@ pub fn Stand() -> impl IntoView {
 }
 
 /// Ob diese Seite gerade in der Ansicht nach Fächern steht und der Bildschirm Platz für drei Spalten hat.
-pub fn breit() -> bool { nach_faechern() && window().match_media("(min-width:80rem)").ok().flatten().is_some_and(|m| m.matches()) }
+pub fn breit() -> bool { window().match_media("(min-width:80rem)").ok().flatten().is_some_and(|m| m.matches()) }

@@ -10,9 +10,9 @@ async fn gestaltung_gilt_fuer_alle_und_aendert_nur_das_aussehen() {
     assert_eq!(a.ruf("GET", "/api/gestaltung", "", json!(null)).await.0, 401);
     assert_eq!(a.ruf("PUT", "/api/gestaltung", &kind, json!({"farbe": 2})).await.0, 403);
     assert_eq!(a.ruf("GET", "/api/gestaltung", &kind, json!(null)).await.1["farbe"], json!(0));
-    assert_eq!(a.ruf("PUT", "/api/gestaltung", &admin, json!({"farbe": 2, "abstand": 77, "texte": {"quiz": "Los geht's"}})).await.0, 200);
+    assert_eq!(a.ruf("PUT", "/api/gestaltung", &admin, json!({"farbe": 2, "abstand": 77, "texte": {"gespraech": "Los geht's"}})).await.0, 200);
     let g = a.ruf("GET", "/api/gestaltung", &kind, json!(null)).await.1;
-    assert_eq!((&g["farbe"], &g["abstand"], &g["texte"]["quiz"]), (&json!(2), &json!(1), &json!("Los geht's")));
+    assert_eq!((&g["farbe"], &g["abstand"], &g["texte"]["gespraech"]), (&json!(2), &json!(1), &json!("Los geht's")));
     let (_, v) = a.ruf("POST", "/api/vorschau", &admin, json!(0)).await;
     assert_eq!(a.ruf("GET", &format!("/vorschau/{}/api/gestaltung", v["nr"].as_str().unwrap()), &admin, json!(null)).await.1, g);
     assert_eq!(alles(&a.m.db, &["gestaltung"]), vorher);

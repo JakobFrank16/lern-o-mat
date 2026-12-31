@@ -1,5 +1,5 @@
-//! Liste der Lernzettel und die Ansicht eines Zettels.
-use crate::{Wer, bilder::{self, Verwalter}, freigabe::{FreigabeBlatt, LangDruck}, gestaltung::{gestalt, nach_faechern, wort}, glas::{SchriftRegler, Symbol}, konto::Sicher, netz::*};
+//! Zeilen für Listen von Lernzetteln und die Ansicht eines Zettels.
+use crate::{Wer, bilder::{self, Verwalter}, freigabe::{FreigabeBlatt, LangDruck}, gestaltung::{gestalt, wort}, glas::{SchriftRegler, Symbol}, konto::Sicher, netz::*};
 use gemeinsam::zettel::stichwort;
 use gemeinsam::*;
 use leptos::prelude::*;
@@ -22,38 +22,6 @@ pub fn Zeilen(l: Vec<ZettelKurz>, #[prop(optional)] mit_fach: bool, neu: Callbac
     let lang = LangDruck::neu();
     view! { {l.iter().map(|z| zeile(z, lang, mit_fach)).collect_view()}
         {move || lang.offen.get().map(|(id, von)| view! { <FreigabeBlatt id von loeschen=true zu=move |geaendert: bool| { lang.zu(); if geaendert { neu.run(()) } }/> })} }
-}
-
-#[component]
-pub fn Liste() -> impl IntoView {
-    let wer = expect_context::<Wer>().0;
-    let admin = move || wer.with(|w| w.as_ref().is_some_and(|i| i.admin));
-    let suche = RwSignal::new(String::new());
-    let liste = lade::<Vec<ZettelKurz>>("/api/zettel");
-    let lang = LangDruck::neu();
-    view! { <h1>{move || wort("seite-zettel")}</h1><label class="suche glas"><Symbol name="suche"/><input type="search" placeholder="Suchen" aria-label="Lernzettel suchen" bind:value=suche/></label>
-    {move || (admin() && liste.wert.with(|l| matches!(l, Some(Ok(l)) if !l.is_empty()))).then(|| view! { <p class="leise">"Halte einen Zettel länger gedrückt, um ihn freizugeben oder zu löschen. Am PC geht auch ein Rechtsklick."</p> })}
-    {move || lang.offen.get().map(|(id, von)| view! { <FreigabeBlatt id von loeschen=true zu=move |neu: bool| { lang.zu(); if neu { liste.neu() } }/> })}
-    {liste.zeige(move |mut alle| {
-        if alle.is_empty() {
-            return view! { <div class="zettel"><p>{if admin() { "Noch keine Zettel. Erstelle deinen ersten mit dem Plus oben rechts." } else { "Noch keine Zettel für dich freigegeben. Öffne den Link, den du bekommen hast, oder schau später wieder vorbei." }}</p></div> }.into_any();
-        }
-        let wort = suche.get().trim().to_lowercase();
-        alle.retain(|z| [&z.fach, &z.titel].into_iter().chain(&z.kapitel).any(|t| t.to_lowercase().contains(&wort)));
-        if alle.is_empty() { return view! { <p class="leise">"Nichts gefunden."</p> }.into_any(); }
-        let mut faecher: Vec<String> = alle.iter().map(|z| z.fach.clone()).collect();
-        faecher.dedup();
-        if gestalt().with(|g| g.liste == 1) {
-            return faecher.into_iter().map(|f| view! { <h2 class="fach">{f.clone()}</h2><div class="raster">{alle.iter().filter(|z| z.fach == f).map(|z| view! {
-                <a class="zettel" href=format!("#/zettel/{}", z.id)><h3>{z.titel.clone()}</h3><p class="leise">{if z.kapitel.len() > 1 { format!("Klasse {} · {}", z.klasse, z.kapitel.join(", ")) } else { format!("Klasse {}", z.klasse) }}</p></a>
-            }).collect_view()}</div> }).collect_view().into_any();
-        }
-        faecher.into_iter().map(|f| {
-            let zeilen = alle.iter().filter(|z| z.fach == f).map(|z| zeile(z, lang, false)).collect_view();
-            view! { <div class="zettel"><h2>{f}</h2>{zeilen}</div> }
-        }).collect_view().into_any()
-    })}
-    {move || (!admin()).then(|| view! { <crate::anfragen::Einstieg/> })} }
 }
 
 pub fn punkte(titel: String, a: Vec<String>) -> impl IntoView {
@@ -261,7 +229,7 @@ pub fn Eins(id: i64) -> impl IntoView {
                 {(z.in_arbeit > 0).then(|| view! { <p class="leise" role="status">"Die KI arbeitet noch an Grafiken, Tipps oder Probearbeiten …"</p> })}
                 <p class="leise">"Von einer KI erstellt. Vergleiche Wichtiges mit deinem Heft."</p>
             </article>
-            {if nach_faechern() { view! { <Leseleiste id planbar=k.lesen && k.quiz lesbar=k.lesen fehler/> }.into_any() } else { view! { <a class="knopf" href=format!("#/lernen/{id}")>{move || wort("damit-lernen")}</a> }.into_any() }}
+            <Leseleiste id planbar=k.lesen && k.quiz lesbar=k.lesen fehler/>
             {k.lesen.then(|| view! {
                 <a class="knopf alt" href=format!("#/lesen/{id}")>{move || wort("seitenweise")}</a>
                 <a class="knopf alt" href=format!("#/abend/{id}")>"Kurz vor der Arbeit: das Wichtigste"</a>
