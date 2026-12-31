@@ -108,8 +108,8 @@ pub fn Durchgang_(l: Lauf, ort: StationsOrt, kopf: String) -> impl IntoView {
                     Some(u) => view! { <Ueben s stelle=i u r=x.schritt/> }.into_any(),
                 }).into_any(),
                 Bild::Halbzeit => view! { <Zwischen pose="jubelt" titel="Du lernst richtig!".to_string() text="Jede Aufgabe macht dich besser. Weiter so!"><button type="button" class="dg-knopf" on:click=move |_| s.weiter(None)>"Weiter"</button></Zwischen> }.into_any(),
-                Bild::Fehlerrunde => { let n = s.d.with_untracked(|d| d.fehler().len()); view! { <Zwischen pose="zeigt" titel="Komm, wir schauen uns die Fehler an.".to_string() text=if n == 1 { "Eine Aufgabe kommt noch einmal." } else { "Diese Aufgaben kommen noch einmal. Danach sitzt es!" }>
-                    <button type="button" class="dg-knopf" on:click=move |_| s.weiter(None)>"Weiter"</button><button type="button" class="dg-knopf blass" on:click=move |_| s.ende()>"Überspringen"</button></Zwischen> }.into_any() }
+                Bild::Fehlerrunde => { let n = s.d.with_untracked(|d| d.fehler().len()); view! { <Zwischen pose="zeigt" titel="Komm, wir schauen uns die Fehler an.".to_string() text=if n == 1 { "Eine Aufgabe kommt noch einmal. Stimmt sie, hast du es geschafft." } else { "Diese Aufgaben kommen noch einmal. Stimmen alle, hast du es geschafft." }>
+                    <button type="button" class="dg-knopf" on:click=move |_| s.weiter(None)>"Weiter"</button><button type="button" class="dg-knopf blass" on:click=move |_| s.ende()>"Später"</button></Zwischen> }.into_any() }
                 Bild::Ende => view! { <div class="dg-warte"><Figur pose="jubelt"/><p class="leise" role="status">"Einen Moment …"</p></div> }.into_any(),
             }/> }.into_any(),
         }}

@@ -140,7 +140,8 @@ fn Ziel(l: Lauf, wo: Ort, beute: Abschluss, vorher: u8, einheit: bool, meilenste
         <div class="assistent-mitte ergebnis">
             <Figur pose="winkt"/>
             <h1>"Du warst dabei!"</h1>
-            <p>{if beute.fehler == 1 { "Ein Fehler wartet noch auf dich. Verbessere ihn, dann ist die Station geschafft.".to_string() } else { format!("{} Fehler warten noch auf dich. Verbessere sie, dann ist die Station geschafft.", beute.fehler) }}</p>
+            <p>{if beute.fehler == 1 { "Ein Fehler wartet noch auf dich.".to_string() } else { format!("{} Fehler warten noch auf dich.", beute.fehler) }}
+                {if suche(&p, wo).is_some_and(|x| x.2.stand == StationsStand::Geschafft) { " Geschafft bleibt die Station trotzdem." } else { " Erst wenn alles stimmt, ist die Station geschafft und es geht weiter." }}</p>
             {beute_zeigen(beute)}
         </div>
         <div class="assistent-fuss dg-fuss">

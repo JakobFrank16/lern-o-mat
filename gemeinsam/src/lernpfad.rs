@@ -248,12 +248,9 @@ pub fn faellige(stoff: &[Stoff], stand: &Stand, ziel: u8, heute: NaiveDate, prue
     wieder.into_iter().take(menge).map(|x| x.1).collect()
 }
 
-/// Zwei Drittel beim ersten Versuch richtig: Das reicht, auch ohne die Fehler zu verbessern.
-pub fn verstanden(richtig: u32, gesamt: u32) -> bool { richtig * 3 >= gesamt * 2 }
-
-/// Sterne für eine Station nach dem ersten Versuch; 0 heißt: noch nicht geschafft.
+/// Sterne für eine geschaffte Station, nach dem ersten Versuch.
 pub fn sterne(richtig: u32, gesamt: u32) -> u8 {
-    if !verstanden(richtig, gesamt) { 0 } else if richtig >= gesamt { 3 } else if richtig * 5 >= gesamt * 4 { 2 } else { 1 }
+    if richtig >= gesamt { 3 } else if richtig * 5 >= gesamt * 4 { 2 } else { 1 }
 }
 
 /// Fragen aus früheren Stationen zum Festigen: je Station eine, was am schlechtesten sitzt und am längsten her ist, zuerst.
@@ -460,7 +457,7 @@ mod tests {
 
     #[test]
     fn sterne_und_alte_themen() {
-        assert_eq!([(5, 5), (4, 5), (4, 6), (3, 6), (0, 0)].map(|(r, g)| sterne(r, g)), [3, 2, 1, 0, 3]);
+        assert_eq!([(5, 5), (4, 5), (4, 6), (3, 6), (0, 0)].map(|(r, g)| sterne(r, g)), [3, 2, 1, 1, 3]);
         let s = |zettel, schritt| SchrittRef { zettel, schritt };
         let f = |zettel, frage| FrageRef { zettel, frage };
         let frueher = [(s(1, 0), vec![f(1, 0), f(1, 1)]), (s(1, 1), vec![f(1, 2)]), (s(2, 0), vec![f(2, 0), f(2, 1)])];
@@ -468,7 +465,6 @@ mod tests {
         // Kapitel 2 ist gerade dran: erst Kapitel 1, dort die falsche vor der gekonnten Frage; heute Gekonntes zuletzt.
         assert_eq!(auffrischen(&frueher, 2, &karten, tag(3), 3), [f(1, 2), f(1, 1), f(2, 1)]);
         assert!(auffrischen(&[], 2, &karten, tag(3), 3).is_empty());
-        assert!(verstanden(2, 3) && verstanden(0, 0) && !verstanden(1, 2));
     }
 
     #[test]

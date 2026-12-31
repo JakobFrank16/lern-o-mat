@@ -94,14 +94,13 @@ pub async fn antworte(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>, Js
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Schließt einen Durchgang ab. Sind noch Fehler offen und zu wenig war auf Anhieb richtig, bleibt er liegen. Bei Wiederholungen zählt der beste Versuch.
+/// Schließt einen Durchgang ab. Sind noch Fehler offen, bleibt er liegen. Bei Wiederholungen zählt der beste Versuch.
 pub async fn schliesse(State(m): State<Mitte>, n: Nutzer, Path(id): Path<i64>, Json(o): Json<StationsOrt>) -> R<Json<Abschluss>> {
     let p = pfad_ganz(&m, &n, pfad_roh(&m, &n, id)?)?;
     let (d, ..) = lade(&m, id, o)?.ok_or_else(weg)?;
     if d.naechstes().is_some() { return Err(Fehler(StatusCode::CONFLICT, "Hier fehlen noch Antworten. Öffne die Station noch einmal.".into())); }
     let fehler = d.fehler().len() as u32;
-    // Was heute fällig ist, soll am Ende auch sitzen.
-    let sterne = if o.art == StationsArt::Heute && fehler > 0 { 0 } else { d.sterne() };
+    let sterne = d.sterne();
     let aus = Abschluss { sterne, xp: d.xp(), punkte: d.punkte(), sekunden: d.sekunden, fehler };
     if sterne == 0 { return Ok(Json(aus)); }
     if o.art != StationsArt::Heute {

@@ -53,12 +53,10 @@ impl Durchgang {
     pub fn punkte(&self) -> u8 { if self.aufgaben() == 0 { 100 } else { (100 * self.richtig() / self.aufgaben()) as u8 } }
     pub fn xp(&self) -> u32 { self.stuecke.iter().map(|s| match (s.erst, s.geschafft) { (Some(true), _) => XP_RICHTIG, (_, true) => XP_KLEIN, _ => 0 }).sum() }
 
-    /// Sterne für den Durchgang, 0 heißt: noch nicht geschafft. Wer alle Fehler verbessert, hat es immer geschafft;
-    /// wer sie überspringt, nur mit zwei Dritteln auf Anhieb.
+    /// Sterne für den Durchgang, 0 heißt: noch nicht geschafft. Dafür muss alles dran gewesen und jeder Fehler verbessert sein.
     pub fn sterne(&self) -> u8 {
-        if self.naechstes().is_some() { return 0; }
-        let s = lernpfad::sterne(self.richtig(), self.aufgaben());
-        if self.fehler().is_empty() { s.max(1) } else { s }
+        if self.naechstes().is_some() || !self.fehler().is_empty() { return 0; }
+        lernpfad::sterne(self.richtig(), self.aufgaben())
     }
 
     /// Diese Schritte sind erklärt, und jede Aufgabe dazu war schon einmal dran.

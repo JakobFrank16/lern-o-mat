@@ -127,14 +127,45 @@ async fn durchgang_merkt_sich_alles_und_uebt_die_fehler() {
     assert_eq!(a.m.db.zahl("SELECT count(*) FROM leistungen WHERE nutzer = ?", [kim]).unwrap(), 10, "jede Aufgabe zählt einmal");
     assert_eq!(a.m.db.zahl("SELECT count(*) FROM karten WHERE nutzer = ? AND fach = 1", [kim]).unwrap(), 6);
 
-    // Zwei Drittel auf Anhieb reichen auch ohne die Fehler.
-    assert_eq!(gehe_durch(&a, &kind, &w, &s, 3, false).await.1["sterne"], json!(1));
+    // Wiederholen mit offenen Fehlern bringt nichts dazu, nimmt aber auch nichts weg.
+    assert_eq!(gehe_durch(&a, &kind, &w, &s, 1, false).await.1["sterne"], json!(0));
+    assert_eq!(lade().await["einheiten"][0]["fertig"], json!(true));
     // Ändert sich der Lernzettel, beginnt der Durchgang neu.
     auf().await;
     antworte(&a, &kind, &w, &s, 0, "").await;
     assert_eq!(auf().await["stuecke"][0]["geschafft"], json!(true));
     a.m.db.tu("UPDATE zettel SET inhalt = replace(inhalt, 'F1?', 'Neu?') WHERE ganz = ?", [z]).unwrap();
     assert_eq!(auf().await["stuecke"][0]["geschafft"], json!(false));
+}
+
+#[tokio::test]
+async fn naechste_einheit_erst_wenn_alles_stimmt() {
+    let a = App::neu();
+    let (admin, kind, ..) = a.klasse().await;
+    let fragen: Vec<Value> = (0..12).map(|i| json!({"id": i, "stufe": 1, "frage": format!("F{i}?"), "antwort": "A", "falsch": ["B", "C", "D"]})).collect();
+    let z = a.zettel("Zellen", &json!({"ueberblick": "Ü", "erklaerschritte": ["a", "b"], "fragen": fragen}));
+    a.ruf("PUT", &format!("/api/zettel/{z}/freigabe"), &admin, json!({"freigegeben": true})).await;
+    let (_, id) = a.ruf("POST", "/api/pfade", &kind, json!({"titel": "Bio", "datum": null, "ziel": 2, "kapitel": [z + 100], "anzahl": 2, "minuten": 15, "wuensche": []})).await;
+    let w = format!("/api/pfade/{id}");
+    let lade = || async { a.ruf("GET", &w, &kind, json!(null)).await.1 };
+    let p = lade().await;
+    let (erste, zweite) = (p["einheiten"][0]["stationen"][0].clone(), p["einheiten"][1]["stationen"][0].clone());
+
+    // Ein einziger offener Fehler reicht: Die Einheit bleibt offen, die nächste gesperrt.
+    let (_, r) = gehe_durch(&a, &kind, &w, &erste, 1, false).await;
+    assert_eq!((&r["sterne"], &r["fehler"]), (&json!(0), &json!(1)));
+    let p = lade().await;
+    assert_eq!((&p["kurz"]["einheiten_fertig"], &weg(&p)[..2]), (&json!(0), &["1 lernen dran".to_string(), "2 lernen gesperrt".into()][..]));
+    assert_eq!(a.ruf("POST", &format!("{w}/durchgang"), &kind, ort(&zweite)).await.0, 409);
+    assert_eq!(a.m.db.zahl("SELECT (SELECT count(*) FROM stationen) + (SELECT count(*) FROM gelesen)", []).unwrap(), 0);
+
+    // Beim nächsten Öffnen ist nur noch der Fehler übrig. Ist er verbessert, geht es weiter.
+    let (_, d) = a.ruf("POST", &format!("{w}/durchgang"), &kind, ort(&erste)).await;
+    let offen: Vec<usize> = d["stuecke"].as_array().unwrap().iter().enumerate().filter(|x| x.1["geschafft"] == json!(false)).map(|x| x.0).collect();
+    assert_eq!(offen.len(), 1);
+    assert_eq!(antworte(&a, &kind, &w, &erste, offen[0], &richtig(&d["stuecke"][offen[0]]["uebung"]["aufgabe"])).await, 204);
+    assert_eq!(a.ruf("POST", &format!("{w}/station"), &kind, ort(&erste)).await.1["fehler"], json!(0));
+    assert_eq!(weg(&lade().await)[..2], ["1 lernen geschafft", "2 lernen dran"]);
 }
 
 #[tokio::test]
