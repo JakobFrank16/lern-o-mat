@@ -354,7 +354,7 @@ fn richtung(s: &str) -> Option<(f64, f64)> {
     let x = f64::from(s.contains("rechts")) - f64::from(s.contains("links"));
     let y = f64::from(s.contains("unten")) - f64::from(s.contains("oben"));
     let l = f64::hypot(x, y);
-    (l > 0.0).then(|| (x / l, y / l))
+    (l > 0.0).then_some((x / l, y / l))
 }
 
 fn kraefte(g: &Grafik) -> Bild {
