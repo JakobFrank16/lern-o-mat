@@ -5,14 +5,27 @@ use gemeinsam::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+/// Zeile zu einem Lernzettel. Mit `an` lässt sie sich länger gedrückt halten; das Menü dazu zeigt `HaltMenue`.
+#[component]
+pub fn HaltZeile(id: i64, an: bool, lang: LangDruck, ziel: String, children: Children) -> impl IntoView {
+    view! { <a class="zeile" class:druck=an class:gedrueckt=move || lang.gedrueckt(id) class:gehoben=move || lang.gehoben(id) draggable="false" href=ziel aria-haspopup=an.then_some("dialog")
+        on:pointerdown=move |ev| if an { lang.runter(&ev, id) } on:pointermove=move |ev| lang.bewegt(&ev) on:pointerup=move |_| lang.weg() on:pointercancel=move |_| lang.weg() on:pointerleave=move |_| lang.weg()
+        on:contextmenu=move |ev| if an { lang.menue(&ev, id) } on:click=move |ev| lang.klick(&ev)>{children()}</a> }
+}
+
+/// Freigeben oder löschen, nachdem ein Lernzettel lange gedrückt wurde. `neu`: Es hat sich etwas geändert.
+#[component]
+pub fn HaltMenue(lang: LangDruck, neu: Callback<()>) -> impl IntoView {
+    move || lang.offen.get().map(|(id, von)| view! { <FreigabeBlatt id von loeschen=true zu=move |geaendert: bool| { lang.zu(); if geaendert { neu.run(()) } }/> })
+}
+
 /// Ein Lernzettel in einer Liste. Der Admin hält ihn länger gedrückt, um ihn freizugeben oder zu löschen.
 fn zeile(z: &ZettelKurz, lang: LangDruck, mit_fach: bool) -> impl IntoView + use<> {
+    let z = z.clone();
     let (id, stand) = (z.id, z.freigabe); let an = stand.is_some(); view! {
-                <a class="zeile" class:druck=an class:gedrueckt=move || lang.gedrueckt(id) class:gehoben=move || lang.gehoben(id) draggable="false" href=format!("#/zettel/{id}") aria-haspopup=an.then_some("dialog")
-                    on:pointerdown=move |ev| if an { lang.runter(&ev, id) } on:pointermove=move |ev| lang.bewegt(&ev) on:pointerup=move |_| lang.weg() on:pointercancel=move |_| lang.weg() on:pointerleave=move |_| lang.weg()
-                    on:contextmenu=move |ev| if an { lang.menue(&ev, id) } on:click=move |ev| lang.klick(&ev)>
+                <HaltZeile id an lang ziel=format!("#/zettel/{id}")>
                     <span><strong>{z.titel.clone()}</strong><br/><span class="leise">{mit_fach.then(|| format!("{} · ", z.fach))}{format!("Klasse {} · {} · {}", z.klasse, if z.kapitel.len() == 1 { "1 Thema".into() } else { format!("{} Themen", z.kapitel.len()) }, if !z.quiz { "ohne Quiz".into() } else if z.fragen == 1 { "1 Frage".into() } else { format!("{} Fragen", z.fragen) })}</span>{stand.map(|s| view! { <br/><span class="schild" class:gut=s.frei()>{s.text()}</span> })}</span>
-                </a>
+                </HaltZeile>
 }
 }
 
@@ -21,7 +34,7 @@ fn zeile(z: &ZettelKurz, lang: LangDruck, mit_fach: bool) -> impl IntoView + use
 pub fn Zeilen(l: Vec<ZettelKurz>, #[prop(optional)] mit_fach: bool, neu: Callback<()>) -> impl IntoView {
     let lang = LangDruck::neu();
     view! { {l.iter().map(|z| zeile(z, lang, mit_fach)).collect_view()}
-        {move || lang.offen.get().map(|(id, von)| view! { <FreigabeBlatt id von loeschen=true zu=move |geaendert: bool| { lang.zu(); if geaendert { neu.run(()) } }/> })} }
+        <HaltMenue lang neu/> }
 }
 
 pub fn punkte(titel: String, a: Vec<String>) -> impl IntoView {

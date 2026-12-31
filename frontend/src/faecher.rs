@@ -1,6 +1,6 @@
 //! Die Ansicht nach Fächern: Startseite, die Seite eines Fachs und am PC die Leiste links.
 //! Alles zu einem Fach liegt an einer Stelle: Lernpfad, Lernzettel, Vokabeln und Extra.
-use crate::{Wer, arbeiten::Arbeitsliste, figur::Spricht, glas::Symbol, heute::in_tagen, netz::*, plan::{fach_zeichen, minuten_text}, stand::themen_zeile, zettel::Zeilen};
+use crate::{Wer, arbeiten::Arbeitsliste, figur::Spricht, freigabe::LangDruck, glas::Symbol, heute::in_tagen, netz::*, plan::{fach_zeichen, minuten_text}, stand::themen_zeile, zettel::{HaltMenue, HaltZeile, Zeilen}};
 use gemeinsam::vokabeln::{SPRACHEN, VokabelListe};
 use gemeinsam::*;
 use leptos::prelude::*;
@@ -103,10 +103,13 @@ pub fn Fach(name: String, reiter: String, pfad: i64) -> impl IntoView {
     let fach = StoredValue::new(name.clone());
     let da = Memo::new(move |_| m.wert.with(|w| w.as_ref().and_then(|w| w.as_ref().ok()).and_then(|l| fach.with_value(|n| l.iter().find(|f| f.name == *n).cloned()))));
     let sprache = SPRACHEN.contains(&name.as_str());
+    let admin = admin();
     let teile: Vec<(&'static str, &'static str)> = [("pfad", "Lernpfad"), ("zettel", "Zettel"), ("vokabeln", "Vokabeln"), ("extra", "Extra")].into_iter().filter(|t| sprache || t.0 != "vokabeln").collect();
     let an = RwSignal::new(teile.iter().find(|t| t.0 == reiter).map_or("pfad", |t| t.0));
     let (wahl, plant) = (RwSignal::new(pfad), RwSignal::new(false));
     let geladen = lade::<Vec<ZettelKurz>>("/api/zettel");
+    // Eine Freigabe hat sich geändert, oder ein Lernzettel ist gelöscht.
+    let neu = Callback::new(move |()| { geladen.neu(); auffrischen() });
     let zettel = Memo::new(move |_| geladen.wert.with(|w| w.as_ref().and_then(|w| w.as_ref().ok()).map(|l| fach.with_value(|n| l.iter().filter(|z| z.fach == *n).cloned().collect::<Vec<_>>()))));
     // Nur Nummern und Titel: Ändert sich bloß der Fortschritt, bleibt der gezeigte Weg stehen.
     let pfade = Memo::new(move |_| da.with(|d| d.as_ref().map(|d| d.pfade.iter().map(|p| (p.kurz.id, p.kurz.titel.clone())).collect::<Vec<_>>())));
@@ -136,11 +139,11 @@ pub fn Fach(name: String, reiter: String, pfad: i64) -> impl IntoView {
                 (Some(Some(id)), false) => view! { <crate::pfad::Seite id im_fach=true/> }.into_any(),
                 // Noch nicht geladen, oder das Fach gibt es bei dieser Person nicht.
                 (None, _) if m.wert.with(|w| !matches!(w, Some(Ok(_)))) => m.zeige(|_| ()).into_any(),
-                _ => view! { <Planen ohne_pfad/> }.into_any(),
+                _ => view! { <Planen ohne_pfad neu/> }.into_any(),
             }}
         </div>
         <aside class="fach-rand">
-            <div data-teil="zettel"><div class="zettel"><h2>"Lernzettel"</h2>{move || zettel.get().map_or_else(|| geladen.zeige(|_| ()).into_any(), |l| if l.is_empty() { view! { <p class="leise">"In diesem Fach hast du noch keinen Lernzettel."</p> }.into_any() } else { view! { <Zeilen l neu=Callback::new(move |()| { geladen.neu(); auffrischen() })/> }.into_any() })}</div>
+            <div data-teil="zettel"><div class="zettel"><h2>"Lernzettel"</h2>{move || zettel.get().map_or_else(|| geladen.zeige(|_| ()).into_any(), |l| if l.is_empty() { view! { <p class="leise">"In diesem Fach hast du noch keinen Lernzettel."</p> }.into_any() } else { view! { {admin.then(|| view! { <p class="leise">"Zum Freigeben oder Löschen länger gedrückt halten. Am PC geht auch ein Rechtsklick."</p> })}<Zeilen l neu/> }.into_any() })}</div>
                 <Themen zettel/></div>
             {sprache.then(|| view! { <div data-teil="vokabeln"><Vokabeln fach=fach.get_value()/></div> })}
             <div data-teil="extra"><Extra fach=fach.get_value() da zettel/></div>
@@ -150,16 +153,18 @@ pub fn Fach(name: String, reiter: String, pfad: i64) -> impl IntoView {
 
 /// Noch kein Lernpfad: Hier beginnt die Planung, ohne Umweg über eine andere Seite.
 #[component]
-fn Planen(ohne_pfad: Memo<Option<Vec<(i64, String)>>>) -> impl IntoView {
+fn Planen(ohne_pfad: Memo<Option<Vec<(i64, String)>>>, neu: Callback<()>) -> impl IntoView {
     let admin = admin();
-    move || ohne_pfad.get().map(|l| {
+    let lang = LangDruck::neu();
+    let liste = move || ohne_pfad.get().map(|l| {
         if l.is_empty() { return view! { <div class="planen"><Spricht pose="ruht"><h1>"Hier fehlt noch ein Lernzettel"</h1><p>"Aus einem Lernzettel mit Quiz mache ich dir einen Lernpfad."</p></Spricht>
             {if admin { view! { <a class="knopf" href="#/neu">"Lernzettel erstellen"</a> } } else { view! { <a class="knopf" href="#/anfrage">"Lernzettel anfragen"</a> } }}</div> }.into_any(); }
         let einer = l.len() == 1;
         view! { <div class="planen"><Spricht pose="winkt"><h1>"Sollen wir einen Lernpfad planen?"</h1><p>{if einer { "Du sagst mir, wann die Arbeit ist. Ich teile dir den Stoff ein." } else { "Womit möchtest du anfangen?" }}</p></Spricht>
             {if let [(id, titel)] = &l[..] { view! { <p class="leise">{format!("Aus deinem Lernzettel „{titel}“")}</p><a class="knopf" href=format!("#/neuer-pfad/{id}")>"Lernpfad planen"</a> }.into_any() } else {
-                view! { <div class="zettel">{l.into_iter().map(|(id, titel)| view! { <a class="zeile" href=format!("#/neuer-pfad/{id}")><span class="breit"><strong>{titel}</strong></span><Symbol name="vor"/></a> }).collect_view()}</div> }.into_any() }}</div> }.into_any()
-    })
+                view! { <div class="zettel">{l.into_iter().map(|(id, titel)| view! { <HaltZeile id an=admin lang ziel=format!("#/neuer-pfad/{id}")><span class="breit"><strong>{titel}</strong></span><Symbol name="vor"/></HaltZeile> }).collect_view()}</div> }.into_any() }}</div> }.into_any()
+    });
+    view! { {liste}<HaltMenue lang neu/> }
 }
 
 /// Wie gut jedes Thema sitzt, in Prozent.

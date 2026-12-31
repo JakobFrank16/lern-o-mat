@@ -167,7 +167,7 @@ fn Freigaben() -> impl IntoView {
     view! {
         <div class="zettel">
             <h2>"Einzelne Teile freigeben"</h2>
-            <p class="leise">"Einen ganzen Zettel gibst du schneller unter „Zettel“ frei: länger gedrückt halten."</p>
+            <p class="leise">"Einen ganzen Zettel gibst du schneller in seinem Fach frei: Halte ihn dort unter „Zettel“ länger gedrückt."</p>
             <label for="fgruppe">"Gruppe"</label>
             <select id="fgruppe" on:change=waehle(gruppe)><option value="">"Bitte wählen"</option>
                 {move || gruppen.wert.get().and_then(Result::ok).unwrap_or_default().into_iter().map(|g| view! { <option value=g.id.to_string()>{g.name}</option> }).collect_view()}</select>
