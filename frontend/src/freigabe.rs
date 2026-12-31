@@ -109,7 +109,7 @@ pub fn FachBlatt(fach: String, von: Ort, zettel: Vec<ZettelKurz>, #[prop(into)] 
             <div class="blatt-innen">
                 <div class="blatt-kopf"><h2 id="fachblatt-titel">{fach.clone()}</h2><button type="button" class="rund" aria-label="Schließen" on:click=move |_| zu.run(false)><Symbol name="zu"/></button></div>
                 <p>"Welchen Lernzettel möchtest du freigeben?"</p>
-                {zettel.get_value().into_iter().map(|z| { let id = z.id; view! { <button type="button" class="zeile-wahl" on:click=move |_| wahl.set(Some(id))><strong>{z.titel}</strong>{z.freigabe.map(|s| view! { <span class="schild" class:gut=s.frei()>{s.text()}</span> })}</button> } }).collect_view()}
+                {zettel.get_value().into_iter().map(|z| { let id = z.id; view! { <button type="button" class="zeile-wahl" on:click=move |_| wahl.set(Some(id))><strong>{z.titel}{crate::zettel::wann(z.erstellt)}</strong>{z.freigabe.map(|s| view! { <span class="schild" class:gut=s.frei()>{s.text()}</span> })}</button> } }).collect_view()}
             </div>
         </dialog> }.into_any(),
     }).into_any()

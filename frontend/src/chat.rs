@@ -56,7 +56,7 @@ pub fn Liste() -> impl IntoView {
             <label for="worum">"Worum geht es?"</label>
             <select id="worum" on:change=move |ev| wahl.set(event_target_value(&ev))>
                 <option value="">"Etwas anderes"</option>
-                {move || zettel.wert.get().and_then(Result::ok).unwrap_or_default().into_iter().map(|z| view! { <option value=z.id.to_string()>{format!("{}: {}", z.fach, z.titel)}</option> }).collect_view()}
+                {move || zettel.wert.get().and_then(Result::ok).unwrap_or_default().into_iter().map(|z| view! { <option value=z.id.to_string()>{format!("{}: {} ({})", z.fach, z.titel, zeitpunkt(z.erstellt))}</option> }).collect_view()}
             </select>
             <p class="fehler" role="alert">{fehler}</p>
             <button on:click=move |_| beginne(wahl.get_untracked().parse().ok(), None, fehler)>{move || wort("gespraech")}</button>

@@ -1,6 +1,6 @@
 //! Die Ansicht nach Fächern: Startseite, die Seite eines Fachs und am PC die Leiste links.
 //! Alles zu einem Fach liegt an einer Stelle: Lernpfad, Lernzettel, Vokabeln und Extra.
-use crate::{Wer, arbeiten::Arbeitsliste, figur::Spricht, freigabe::{FachBlatt, LangDruck}, glas::Symbol, heute::in_tagen, netz::*, plan::{fach_zeichen, minuten_text}, stand::themen_zeile, zettel::{HaltMenue, HaltZeile, Zeilen}};
+use crate::{Wer, arbeiten::Arbeitsliste, figur::Spricht, freigabe::{FachBlatt, LangDruck}, glas::Symbol, heute::in_tagen, netz::*, plan::{fach_zeichen, minuten_text}, stand::themen_zeile, zettel::{HaltMenue, HaltZeile, Zeilen, wann}};
 use gemeinsam::vokabeln::{SPRACHEN, VokabelListe};
 use gemeinsam::*;
 use leptos::prelude::*;
@@ -126,7 +126,7 @@ pub fn Fach(name: String, reiter: String, pfad: i64) -> impl IntoView {
     let aktiv = Memo::new(move |_| pfade.with(|p| p.as_ref().map(|p| p.iter().map(|p| p.0).find(|i| *i == wahl.get()).or(p.first().map(|p| p.0)))));
     let ohne_pfad = Memo::new(move |_| {
         let belegt: Vec<i64> = da.with(|d| d.as_ref().map(|d| d.pfade.iter().filter(|p| !p.vorbei()).flat_map(|p| p.zettel.clone()).collect())).unwrap_or_default();
-        zettel.with(|z| z.as_ref().map(|z| z.iter().filter(|z| z.lesen && z.quiz && !belegt.contains(&z.id)).map(|z| (z.id, z.titel.clone())).collect::<Vec<_>>()))
+        zettel.with(|z| z.as_ref().map(|z| z.iter().filter(|z| z.lesen && z.quiz && !belegt.contains(&z.id)).map(|z| (z.id, z.titel.clone(), z.erstellt)).collect::<Vec<_>>()))
     });
     let zeige = move |r: &'static str| { an.set(r); merke_reiter(&fach.with_value(|n| adresse(n, r, wahl.get_untracked()))); window().scroll_to_with_x_and_y(0.0, 0.0); };
     let kopf = move || {
@@ -163,7 +163,7 @@ pub fn Fach(name: String, reiter: String, pfad: i64) -> impl IntoView {
 
 /// Noch kein Lernpfad: Hier beginnt die Planung, ohne Umweg über eine andere Seite.
 #[component]
-fn Planen(ohne_pfad: Memo<Option<Vec<(i64, String)>>>, neu: Callback<()>) -> impl IntoView {
+fn Planen(ohne_pfad: Memo<Option<Vec<(i64, String, i64)>>>, neu: Callback<()>) -> impl IntoView {
     let admin = admin();
     let lang = LangDruck::neu();
     let liste = move || ohne_pfad.get().map(|l| {
@@ -171,8 +171,8 @@ fn Planen(ohne_pfad: Memo<Option<Vec<(i64, String)>>>, neu: Callback<()>) -> imp
             {if admin { view! { <a class="knopf" href="#/neu">"Lernzettel erstellen"</a> } } else { view! { <a class="knopf" href="#/anfrage">"Lernzettel anfragen"</a> } }}</div> }.into_any(); }
         let einer = l.len() == 1;
         view! { <div class="planen"><Spricht pose="winkt"><h1>"Sollen wir einen Lernpfad planen?"</h1><p>{if einer { "Du sagst mir, wann die Arbeit ist. Ich teile dir den Stoff ein." } else { "Womit möchtest du anfangen?" }}</p></Spricht>
-            {if let [(id, titel)] = &l[..] { view! { <p class="leise">{format!("Aus deinem Lernzettel „{titel}“")}</p><a class="knopf" href=format!("#/neuer-pfad/{id}")>"Lernpfad planen"</a> }.into_any() } else {
-                view! { <div class="zettel">{l.into_iter().map(|(id, titel)| view! { <HaltZeile id an=admin lang ziel=format!("#/neuer-pfad/{id}")><span class="breit"><strong>{titel}</strong></span><Symbol name="vor"/></HaltZeile> }).collect_view()}</div> }.into_any() }}</div> }.into_any()
+            {if let [(id, titel, erstellt)] = &l[..] { view! { <p class="leise">{format!("Aus deinem Lernzettel „{titel}“")}{wann(*erstellt)}</p><a class="knopf" href=format!("#/neuer-pfad/{id}")>"Lernpfad planen"</a> }.into_any() } else {
+                view! { <div class="zettel">{l.into_iter().map(|(id, titel, erstellt)| view! { <HaltZeile id an=admin lang ziel=format!("#/neuer-pfad/{id}")><span class="breit"><strong>{titel}</strong>{wann(erstellt)}</span><Symbol name="vor"/></HaltZeile> }).collect_view()}</div> }.into_any() }}</div> }.into_any()
     });
     view! { {liste}<HaltMenue lang neu/> }
 }

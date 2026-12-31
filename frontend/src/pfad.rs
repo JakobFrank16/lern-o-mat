@@ -443,7 +443,7 @@ fn Plan(l: Lauf, p: Pfad) -> impl IntoView {
             <button type="button" disabled=move || laeuft.get() || kapitel.with(Vec::is_empty) on:click=sichern>"Speichern"</button>
         </details>
         <details class="zettel plan-karte"><summary><Symbol name="lernen"/>"Zum Nachschlagen"</summary>
-            {p.zettel.into_iter().map(|z| view! { <a class="zeile" href=format!("#/zettel/{}", z.id)><span>{z.titel}</span></a> }).collect_view()}
+            {p.zettel.into_iter().map(|z| view! { <a class="zeile" href=format!("#/zettel/{}", z.id)><span>{z.titel}{crate::zettel::wann(z.erstellt)}</span></a> }).collect_view()}
             <Loeschen l/>
         </details>
     }

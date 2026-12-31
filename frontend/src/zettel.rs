@@ -19,12 +19,15 @@ pub fn HaltMenue(lang: LangDruck, neu: Callback<()>) -> impl IntoView {
     move || lang.offen.get().map(|(id, von)| view! { <FreigabeBlatt id von loeschen=true zu=move |geaendert: bool| { lang.zu(); if geaendert { neu.run(()) } }/> })
 }
 
+/// Klein unter dem Titel: wann der Lernzettel entstanden ist.
+pub fn wann(erstellt: i64) -> impl IntoView { view! { <small class="wann">{format!("{} Uhr", zeitpunkt(erstellt))}</small> } }
+
 /// Ein Lernzettel in einer Liste. Der Admin hält ihn länger gedrückt, um ihn freizugeben oder zu löschen.
 fn zeile(z: &ZettelKurz, lang: LangDruck, mit_fach: bool) -> impl IntoView + use<> {
     let z = z.clone();
     let (id, stand) = (z.id, z.freigabe); let an = stand.is_some(); view! {
                 <HaltZeile id an lang ziel=format!("#/zettel/{id}")>
-                    <span><strong>{z.titel.clone()}</strong><br/><span class="leise">{mit_fach.then(|| format!("{} · ", z.fach))}{format!("Klasse {} · {} · {}", z.klasse, if z.kapitel.len() == 1 { "1 Thema".into() } else { format!("{} Themen", z.kapitel.len()) }, if !z.quiz { "ohne Quiz".into() } else if z.fragen == 1 { "1 Frage".into() } else { format!("{} Fragen", z.fragen) })}</span>{stand.map(|s| view! { <br/><span class="schild" class:gut=s.frei()>{s.text()}</span> })}</span>
+                    <span><strong>{z.titel.clone()}</strong><br/><span class="leise">{mit_fach.then(|| format!("{} · ", z.fach))}{format!("Klasse {} · {} · {}", z.klasse, if z.kapitel.len() == 1 { "1 Thema".into() } else { format!("{} Themen", z.kapitel.len()) }, if !z.quiz { "ohne Quiz".into() } else if z.fragen == 1 { "1 Frage".into() } else { format!("{} Fragen", z.fragen) })}</span>{wann(z.erstellt)}{stand.map(|s| view! { <span class="schild" class:gut=s.frei()>{s.text()}</span> })}</span>
                 </HaltZeile>
 }
 }
@@ -233,6 +236,7 @@ pub fn Eins(id: i64) -> impl IntoView {
             <article class=format!("zettel lesetext {}", stichpunkte::farbe(&k.fach))>
                 <p class="leise">{format!("{}, Klasse {}", k.fach, k.klasse)}</p>
                 <h1>{k.titel}</h1>
+                {wann(k.erstellt)}
                 {(!k.lesen).then(|| view! { <p>"Für dich ist hier nur das Üben freigegeben."</p> })}
                 {(mehrere && k.lesen).then(|| view! { <div class="inhalt"><strong>"Inhalt"</strong><ol>{z.kapitel.iter().map(|k| {
                     let ziel = format!("k{}", k.id);

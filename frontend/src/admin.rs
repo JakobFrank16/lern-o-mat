@@ -209,7 +209,7 @@ fn Freigaben() -> impl IntoView {
 #[component]
 fn ZettelWahl(zettel: Geladen<Vec<ZettelKurz>>, auswahl: RwSignal<Vec<i64>>) -> impl IntoView {
     zettel.zeige(move |l| if l.is_empty() { view! { <p class="leise">"Es gibt noch keine Lernzettel."</p> }.into_any() } else {
-        wahl(l.into_iter().map(|z| (z.id, format!("{}: {}{}", z.fach, z.titel, if z.freigegeben { " (sehen schon alle)" } else { "" }))).collect(), auswahl).into_any()
+        wahl(l.into_iter().map(|z| (z.id, format!("{}: {} ({}){}", z.fach, z.titel, zeitpunkt(z.erstellt), if z.freigegeben { " (sehen schon alle)" } else { "" }))).collect(), auswahl).into_any()
     })
 }
 

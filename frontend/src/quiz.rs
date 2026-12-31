@@ -37,7 +37,7 @@ pub fn Neu(zettel: i64, thema: i64) -> impl IntoView {
                 let mut faecher: Vec<String> = l.iter().map(|z| z.fach.clone()).collect();
                 faecher.dedup();
                 faecher.into_iter().map(|f| view! { <h3>{f.clone()}</h3><div class="themen">{l.iter().filter(|z| z.fach == f).map(|z| { let id = z.id; let an = move || wahl.with(|w| w.contains(&id)); view! {
-                    <button type="button" class="thema" class:an=an aria-pressed=move || an().to_string() on:click=move |_| { themen.set(vec![]); wahl.update(|w| if w.contains(&id) { w.retain(|x| *x != id) } else { w.push(id) }) }>{move || an().then(|| view! { <Symbol name="haken"/> })}{z.titel.clone()}</button> } }).collect_view()}</div> }).collect_view().into_any() })}
+                    <button type="button" class="thema" class:an=an aria-pressed=move || an().to_string() on:click=move |_| { themen.set(vec![]); wahl.update(|w| if w.contains(&id) { w.retain(|x| *x != id) } else { w.push(id) }) }>{move || an().then(|| view! { <Symbol name="haken"/> })}<span>{z.titel.clone()}{crate::zettel::wann(z.erstellt)}</span></button> } }).collect_view()}</div> }).collect_view().into_any() })}
             {move || { let t = seine.get(); (t.len() > 1).then(|| view! { <h2>"Welche Themen?"</h2><div class="themen">
                 <button type="button" class="thema" class:an=move || themen.with(Vec::is_empty) on:click=move |_| themen.set(vec![])>"Alle"</button>
                 {t.into_iter().map(|t| { let id = t.kapitel; let an = move || themen.with(|w| w.contains(&id)); view! { <button type="button" class="thema" class:an=an aria-pressed=move || an().to_string() on:click=move |_| themen.update(|w| if w.contains(&id) { w.retain(|x| *x != id) } else { w.push(id) })>

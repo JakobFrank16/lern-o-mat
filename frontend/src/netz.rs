@@ -99,6 +99,12 @@ pub fn datum(sekunden: i64) -> String {
     format!("{}.{}.{}", d.get_date(), d.get_month() + 1, d.get_full_year())
 }
 
+/// „30.12.2026, 14:05“
+pub fn zeitpunkt(sekunden: i64) -> String {
+    let d = js_sys::Date::new(&((sekunden as f64) * 1000.0).into());
+    format!("{}, {}:{:02}", datum(sekunden), d.get_hours(), d.get_minutes())
+}
+
 pub fn heute() -> chrono::NaiveDate {
     let d = js_sys::Date::new_0();
     chrono::NaiveDate::from_ymd_opt(d.get_full_year() as i32, d.get_month() + 1, d.get_date()).unwrap_or_default()

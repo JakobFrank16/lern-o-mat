@@ -46,6 +46,8 @@ button.weg{color:var(--schlecht)}
 .zeile{display:flex;align-items:center;justify-content:space-between;gap:12px;text-decoration:none;color:inherit;border-top:1px solid var(--line);padding:12px 2px;min-height:48px}
 .breit{flex:1}.breit .balken{display:block}.zeile:first-of-type{border-top:0}.zeile>span:first-child{min-width:0;overflow-wrap:anywhere}
 .leise{color:var(--leise);font-size:.93rem}
+/* Klein unter dem Titel eines Lernzettels: wann er entstanden ist. */
+.wann{display:block;margin-top:2px;font-size:.8rem;font-weight:400;line-height:1.3;color:var(--leise)}.an>span>.wann,button>span>.wann{color:inherit}.lesetext h1+.wann{margin:-6px 0 14px}
 .schild{flex:none;font-size:.82rem;font-weight:600;border-radius:999px;padding:3px 10px;background:var(--blau-bg);white-space:nowrap}
 .schild.gut{background:var(--gut-bg)}
 .fehler{color:var(--schlecht);font-weight:600}.fehler:empty{display:none}

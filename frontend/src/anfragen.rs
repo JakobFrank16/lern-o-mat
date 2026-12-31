@@ -25,11 +25,6 @@ impl Post {
 
 fn bin_admin() -> bool { expect_context::<Wer>().0.with_untracked(|w| w.as_ref().is_some_and(|i| i.admin)) }
 
-fn zeitpunkt(sekunden: i64) -> String {
-    let d = js_sys::Date::new(&((sekunden as f64) * 1000.0).into());
-    format!("{}, {}:{:02}", datum(sekunden), d.get_hours(), d.get_minutes())
-}
-
 fn schild(s: AnfrageStand) -> impl IntoView {
     view! { <span class="schild" class:gut=matches!(s, AnfrageStand::Angenommen | AnfrageStand::Fertig) class:schlecht=s == AnfrageStand::Abgelehnt>{s.name()}</span> }
 }
@@ -321,7 +316,7 @@ fn Bearbeiten(a: Anfrage, tu: Callback<(&'static str, &'static str, serde_json::
             {move || auf.get().then(|| lade::<Vec<ZettelKurz>>("/api/zettel").zeige(move |l| view! {
                 <select aria-label="Lernzettel" on:change=move |ev| auswahl.set(event_target_value(&ev).parse().ok())>
                     <option value="">"Bitte wählen"</option>
-                    {l.into_iter().map(|z| view! { <option value=z.id.to_string()>{format!("{}: {}", z.fach, z.titel)}</option> }).collect_view()}
+                    {l.into_iter().map(|z| view! { <option value=z.id.to_string()>{format!("{}: {} ({})", z.fach, z.titel, zeitpunkt(z.erstellt))}</option> }).collect_view()}
                 </select>
                 <button class="alt" disabled=move || auswahl.get().is_none() on:click=move |_| if let Some(z) = auswahl.get_untracked() { tu.run(("PUT", "zettel", serde_json::json!(z))) }>"Verknüpfen und fertigstellen"</button>
             }))}
