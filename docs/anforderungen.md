@@ -26,23 +26,24 @@ Stand: 25.12.2026. Version 1 ist mit dem Auftraggeber abgestimmt, die Erweiterun
 
 - Eingaben: Bundesland, Schulart, **Klassenstufe**, **Fach**, Themen (getippt oder als Foto einer Themenliste), Umfang, Fotos der Aufschriebe.
 - Maßstab ist der Bildungsplan. Selbst lesen kann die App nur den für Baden-Württemberg; für andere Länder sagt sie das und nutzt nur Fachquellen.
-- Themen, zwei Wege:
-  - **Vorgegeben** (z. B. Liste der Lehrkraft, getippt oder fotografiert): Die KI erfindet keine eigenen Themen und benennt sie nicht um. Sie ordnet jedem Thema die passenden Seiten zu und fasst sie zusammen. Eine Seite kann zu mehreren Themen gehören.
-  - **Nicht vorgegeben:** Die KI schlägt Themen vor, der Admin ändert oder bestätigt sie.
-  - Vor dem Erstellen zeigt die App die Zuordnung zum Korrigieren, dazu Themen ohne passende Aufschriebe und Seiten ohne Thema.
+- **Themen (Wunsch vom 31.12.2026):** Die App ordnet nicht ganze Seiten nach Stichwort zu, sondern schaut, worum es in jedem Abschnitt geht. Eine Seite kann so zu mehreren Themen gehören, ein Abschnitt gehört zu genau einem. Fachwörter daraus schlägt sie bei Wikipedia nach, um zu sehen, wozu der Stoff gehört.
+  - **Vorgegeben** (z. B. Liste der Lehrkraft, getippt oder fotografiert): Nur diese Themen kommen in den Lernzettel, mit ihrem Namen. Die App sagt, welche Stellen auf welcher Seite übrig sind und zu welchen Themen nichts in den Aufschrieben steht.
+  - **Nicht vorgegeben:** Die App findet die Themen selbst. Sehr große teilt sie in Kapitel.
+  - **Kein Thema doppelt** in einem Lernzettel, auch nicht unter anderem Namen (Fotosynthese und Photosynthese). Jedes Kapitel weiß beim Schreiben, welche es sonst gibt, damit nichts zweimal erklärt wird. Andere Lernzettel zählen nicht: Jeder entsteht neu, egal was es schon gibt.
+  - **Alles läuft von allein, nur den abgelesenen Text prüft der Admin.** Nachgefragt wird sonst nur, wenn zu keinem Thema etwas da ist.
 - Keine Begrenzung der Fotoanzahl. Die App verkleinert die Fotos, lädt sie einzeln hoch und liest sie nacheinander ab.
 - Den Umfang (kurz, mittel, ausführlich) stellt man mit einem Regler ein, durch Ziehen mit Finger oder Maus, Antippen oder Pfeiltasten.
 - Ein Schalter fragt: **„Zusätzlich zu meinen Aufschrieben Informationen aus dem Internet nutzen?“** (Wunsch vom 26.12.2026)
-  - **Nein:** Nur was im Heft steht. Ohne Fotos oder abgelesene Seiten geht es nicht weiter, Themen ohne passende Aufschriebe fehlen im Zettel und werden gemeldet.
+  - **Nein:** Nur was im Heft steht. Ohne Fotos oder abgelesene Seiten geht es nicht weiter, Themen ohne passende Aufschriebe fehlen im Zettel und werden gemeldet. Nachgeschlagen wird auch hier, aber nur zum Zuordnen, in den Zettel kommt davon nichts.
   - **Ja:** Die Aufschriebe gehen vor. Dazu sucht die App zu jedem Thema im Bildungsplan und auf festgelegten Fachseiten, die KI wählt aus und schreibt daraus. Wikipedia nimmt sie nur, wenn sich dort nichts findet, und kennzeichnet das. Fotos kann man weglassen, dann sind Themen Pflicht und alles kommt aus dem Internet. Findet sich nichts Passendes, wird das Thema gemeldet statt erfunden.
-  - Ins Internet gehen nur Suchbegriffe aus Thema, Fach, Klasse und Werk, nie Aufschriebe. Kapitel aus dem Internet tragen einen Hinweis und ihre Quellen (CC BY-SA verlangt das).
+  - Ins Internet gehen nur Suchbegriffe aus Thema, Fach, Klasse und Werk und einzelne Fachwörter aus den Aufschrieben (höchstens 4 Wörter, keine Namen von Leuten in der App), nie Sätze. Aus Seiten von Mitschülern schlägt sie keine Wörter nach, nur das gefundene Thema. Kapitel aus dem Internet tragen einen Hinweis und ihre Quellen (CC BY-SA verlangt das).
 - **Recherche** ist ein eigener Schritt vor dem Schreiben, auf Wunsch auch bei eigenen Aufschrieben:
   - Die gültige Fassung des Bildungsplans für Klasse und Schuljahr liest die App aus der Tabelle des Ministeriums. Steht ein Fach dort nicht, sagt sie „Fassung nicht geprüft“.
   - Der Text aus dem Heft bleibt Grundlage. Widersprüche zu Fachquellen werden nur gezeigt, was laut Bildungsplan fehlt, erscheint als Empfehlung im Wortlaut des Plans.
   - Quellen stehen mit Titel, Herausgeber, Adresse, Datum (wenn angegeben), Abrufdatum und Fassung am Kapitel.
   - Webseiten gelten als fremder Text: nur erlaubte Adressen, keine Anweisungen daraus.
 - Der Admin kann Lernzettel, Quizfragen und Probearbeiten ändern. Das gilt sofort für alle. Je Kapitel bleiben die letzten 20 Fassungen. Sind die Stichpunkte zu knapp oder zu lang, schreibt die KI sie auf Knopfdruck je Thema ausführlicher oder kürzer. Mehr Einzelheiten kommen aus dem Heft (dann nur der eigene KI-Rechner), den Internet-Quellen und dem Zettel selbst, nichts wird erfunden. Quiz, Grafiken, Tabellen und Fortschritt bleiben. Gibt der Lernstoff nicht mehr her, bleibt alles, und die App sagt es. Hat jemand eine Probearbeit begonnen, bleiben Zahl und Punkte der Aufgaben fest.
-- Der abgelesene Text ist vor dem Erstellen prüfbar, der Schritt ist überspringbar.
+- Den abgelesenen Text prüft der Admin immer, bevor es weitergeht (Wunsch vom 31.12.2026).
 - Aufträge laufen im Hintergrund und warten, wenn der KI-Rechner aus ist. Sie lassen sich jederzeit abbrechen: Die KI hört dann sofort auf, fertige Teile bleiben.
 - Pro Fach gibt es einen Ordner mit Lernzetteln und abgelesenem Text. Fotos werden nach dem Ablesen gelöscht, auf dem KI-Rechner samt Verlauf nach spätestens 24 Stunden.
 
@@ -232,8 +233,9 @@ Eindeutige Fälle werden berichtigt und sichtbar gekennzeichnet, unklare dem Adm
 - **Festgelegt: `qwen3-vl:8b-instruct` für alles** (Ablesen, Zuordnen, Schreiben), per Einstellung wechselbar. Liest am besten, etwa 6 Sekunden je Seite.
 - `qwen3.5:9b` liest ähnlich gut, schreibt Formeln aber ungünstig.
 - Fragen je Stufe einzeln anfordern, doppelte aussortieren, ungültiges JSON neu anfordern.
-- Vorgegebene Themen zuordnen: jede Seite einzeln mit 0 bis 3 Punkten je Thema bewerten, ab 2 Punkten zuordnen. Alle Seiten auf einmal ordnet zu großzügig zu (Fangfrage nicht erkannt), einzeln wurden alle drei Fangfragen erkannt.
-- Steht ein vorgegebenes Thema in der Überschrift einer Seite, wird sie immer zugeordnet.
+- Themen zuordnen (gemessen am 31.12.2026 mit ausgedachten Seiten, `ki/themen-proben.json`): Ganze Seiten nach Punkten zu bewerten traf nur 6 von 16. Jetzt teilt das Modell jede Seite in Abschnitte und ordnet dann alle auf einmal zu, mit den ersten Sätzen aus dem Lexikon daneben: 35 von 38 Abschnitten richtig, 1 bis 3 Sekunden je Seite und einmal 5 bis 20 Sekunden. Falsch wird es vor allem, wenn ein fremdes Thema dieselben Fachwörter nutzt (Replikation und Enzyme). Erneut messen: `cargo test -p lern-o-mat themen_ausprobieren -- --ignored --nocapture`.
+- Themen finden: Nach dem Namen des übergeordneten Lexikonartikels fragen. Kennt das Lexikon den Namen nicht, noch einmal mit den Kategorien der Fachwörter. Verschiedenes kam nie zusammen, Verwandtes bleibt manchmal getrennt (pH-Wert und Säure-Base-Reaktion). Die Kapitel des Bildungsplans als Vorschlag machten es schlechter, sie sind zu grob.
+- Steht ein vorgegebenes Thema in der Überschrift eines Abschnitts, wird er zugeordnet, auch wenn das Modell kein Thema nennt.
 - `erklaerschritte` kommt manchmal als Text statt als Liste: in Absätze teilen.
 - `gemma4:12b` erfindet Wörter und scheidet aus.
 

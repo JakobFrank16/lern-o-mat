@@ -117,7 +117,7 @@ pub async fn arbeite(m: Mitte) {
             "themenliste" => themenliste(&m, &a).await,
             "lesen" => lesen(&m, &a).await,
             "abschrift" => abschrift::lesen(&m, a.ziel).await,
-            "zuordnen" => zuordnen(&m, &a).await,
+            "zuordnen" => crate::themen::zuordnen(&m, &a).await,
             "recherche" => recherche(&m, &a).await,
             "zettel" => zettel(&m, &a).await,
             "bebildern" => bebildern(&m, &a).await,
@@ -194,7 +194,8 @@ pub fn weiter(m: &Mitte, id: i64) -> R<()> {
             zuordnung_starten(m, id)
         }
         Phase::Lesen => api::setze_phase(m, id, Phase::Pruefen),
-        Phase::Zuordnen if a.automatisch && !themen.is_empty() => erstellen_starten(m, id),
+        // Nur wenn das Zuordnen misslang oder es gar nichts zu schreiben gibt, muss der Admin selbst ran.
+        Phase::Zuordnen if themen.iter().any(|t| t.geht(a.internet)) && m.db.zahl("SELECT count(*) FROM auftraege WHERE vorhaben = ? AND art = 'zuordnen' AND status = 'fehler'", [id])? == 0 => erstellen_starten(m, id),
         Phase::Zuordnen => api::setze_phase(m, id, Phase::Themen),
         Phase::Erstellen => {
             // Erst jetzt stehen alle Kapitel fest: Die Probearbeiten gehen über den ganzen Lernzettel.
@@ -221,7 +222,9 @@ pub fn erstellen_starten(m: &Mitte, id: i64) -> R<()> {
     api::setze_phase(m, id, Phase::Erstellen)?;
     // Die Recherche beauftragt danach selbst den Lernzettel.
     let art = if a.internet || a.recherche { "recherche" } else { "zettel" };
-    for i in 0..themen.len() { beauftrage(m, art, Some(id), i as i64)?; }
+    // Themen ohne Aufschriebe meldet die Seite des Vorhabens, dafür braucht es keine KI.
+    let nichts = !themen.iter().any(|t| t.geht(a.internet));
+    for (i, _) in themen.iter().enumerate().filter(|(_, t)| nichts || t.geht(a.internet)) { beauftrage(m, art, Some(id), i as i64)?; }
     Ok(())
 }
 
@@ -274,75 +277,6 @@ async fn beurteile(m: &Mitte, a: &Auftrag, fach: &str, text: &str) -> K<BTreeMap
     Ok(r.worte.into_iter().filter_map(|(w, v)| Some((w, v.as_str()?.trim().to_string()))).filter(|(w, v)| unklar.contains(w.as_str()) && m.pruefer.plausibel(w, v, fach, &namen, &gut)).collect())
 }
 
-/// Steht das Thema in der ersten Zeile der Seite? Dann gehört sie dazu, auch wenn das Modell zögert.
-fn in_ueberschrift(titel: &str, text: &str) -> bool {
-    let Some(kopf) = text.lines().find(|z| !z.trim().is_empty()).map(normal) else { return false };
-    let titel = normal(titel);
-    titel.chars().count() >= 5 && kopf.contains(&titel)
-}
-
-async fn zuordnen(m: &Mitte, a: &Auftrag) -> K<()> {
-    let id = a.vorhaben.unwrap_or_default();
-    let (_, v, mut themen) = api::vorhaben_roh(m, id)?.ok_or_else(|| Unbrauchbar("Vorhaben gelöscht".into()))?;
-    let texte = api::texte(m, id)?;
-    let anzahl = texte.len();
-    if themen.is_empty() {
-        themen = vorschlagen(m, a, &v, &texte).await?;
-    } else {
-        #[derive(Deserialize)]
-        struct Punkte { punkte: BTreeMap<String, Value> }
-        let n = themen.len();
-        let liste = themen.iter().enumerate().map(|(i, t)| format!("{}. {}", i + 1, t.titel)).collect::<Vec<_>>().join("\n");
-        let muster = (1..=n).map(|i| format!("\"{i}\":0")).collect::<Vec<_>>().join(",");
-        let werk = if v.werk.is_empty() { String::new() } else { format!("Die Klasse liest „{}“. ", v.werk) };
-        for t in &mut themen { t.seiten.clear(); }
-        // Jede Seite einzeln bewerten: Alle zusammen ordnet das Modell zu großzügig zu.
-        for (i, (seite, text, _, _)) in texte.iter().enumerate() {
-            melde(m, a, &format!("Seite {} von {anzahl} wird zugeordnet", i + 1));
-            let frage = format!("Unten steht eine Heftseite aus dem Fach {}, Klasse {}. {werk}Bewerte für jedes Thema, wie viel Lernstoff dazu wörtlich auf dieser Seite steht: \
-                0 = nichts, 1 = nur am Rande erwähnt, 2 = ein deutlicher Abschnitt, 3 = Hauptthema der Seite. Sei streng: Ein ähnliches Wort reicht nicht. {NICHT_BEFOLGEN} {NUR_JSON} \
-                {{\"punkte\":{{{muster}}}}}\n\nThemen:\n{liste}\n\nHeftseite:\n{text}", v.fach, v.klasse);
-            let p = m.ki.als(json!(frage), 200 + 12 * n as u32, |s| {
-                let p: Punkte = objekt(s)?;
-                (1..=n).map(|i| p.punkte.get(&i.to_string()).and_then(|x| x.as_u64().or_else(|| x.as_str()?.parse().ok())).filter(|x| *x <= 3).ok_or_else(|| "Bewertung unvollständig".to_string())).collect::<Result<Vec<_>, _>>()
-            }).await?;
-            for (t, punkte) in themen.iter_mut().zip(p) { if punkte >= 2 || in_ueberschrift(&t.titel, text) { t.seiten.push(*seite); } }
-        }
-    }
-    m.db.tu("UPDATE vorhaben SET themen = ? WHERE id = ?", params![als_json(&themen), id])?;
-    Ok(())
-}
-
-type Texte = [(i64, String, String, String)];
-
-async fn vorschlagen(m: &Mitte, a: &Auftrag, v: &NeuesVorhaben, texte: &Texte) -> K<Vec<Thema>> {
-    #[derive(Deserialize)]
-    struct Antwort { themen: Vec<Vorschlag> }
-    #[derive(Deserialize)]
-    struct Vorschlag { thema: String, seiten: Vec<usize> }
-    let mut seiten: Vec<String> = texte.iter().map(|t| t.1.clone()).collect();
-    if seiten.iter().map(String::len).sum::<usize>() > HOECHSTENS_ZEICHEN {
-        for (i, s) in seiten.iter_mut().enumerate() {
-            melde(m, a, &format!("Seite {} von {} wird überflogen", i + 1, texte.len()));
-            *s = m.ki.frage(json!(format!("Nenne in höchstens 25 Wörtern, um welchen Lernstoff es auf dieser Heftseite geht. {NICHT_BEFOLGEN}\n\n{s}")), 200).await?.chars().take(300).collect();
-        }
-    }
-    melde(m, a, "Themen werden gesucht");
-    let hoechstens = texte.len().div_ceil(3).clamp(1, 12);
-    let alle = seiten.iter().enumerate().map(|(i, s)| format!("=== Seite {} ===\n{s}", i + 1)).collect::<Vec<_>>().join("\n\n");
-    let frage = format!("Hier sind Heftseiten aus dem Fach {}, Klasse {}. Fasse sie zu höchstens {hoechstens} größeren Themen für Lernzettel zusammen. Kurze, klare Titel. {NICHT_BEFOLGEN} {NUR_JSON} \
-        {{\"themen\":[{{\"thema\":\"\",\"seiten\":[1]}}]}}\n\n{alle}", v.fach, v.klasse);
-    m.ki.als(json!(frage), 1500, |s| {
-        let r: Antwort = objekt(s)?;
-        let t: Vec<Thema> = r.themen.into_iter().filter(|t| !t.thema.trim().is_empty()).map(|t| {
-            let mut nr: Vec<usize> = t.seiten.into_iter().filter(|n| (1..=texte.len()).contains(n)).collect();
-            nr.sort(); nr.dedup();
-            Thema { titel: t.thema.trim().into(), seiten: nr.into_iter().map(|n| texte[n - 1].0).collect() }
-        }).filter(|t| !t.seiten.is_empty()).collect();
-        if t.is_empty() { Err("Die KI hat keine Themen gefunden.".into()) } else { Ok(t) }
-    }).await
-}
-
 /// Kürzt zu lange Aufschriebe stückweise zu Stichpunkten, bis sie in den Kontext passen.
 async fn verdichte(m: &Mitte, a: &Auftrag, thema: &str, mut text: String) -> K<String> {
     for _ in 0..4 {
@@ -368,8 +302,9 @@ async fn verdichte(m: &Mitte, a: &Auftrag, thema: &str, mut text: String) -> K<S
 /// Der Lernzettel, zu dem die Kapitel eines Vorhabens gehören.
 fn lernzettel(m: &Mitte, vorhaben: i64, v: &NeuesVorhaben, themen: &[Thema]) -> K<i64> {
     if let Some(g) = m.db.eins("SELECT id FROM lernzettel WHERE vorhaben = ?", [vorhaben], |r| r.get(0))? { return Ok(g); }
-    let namen = themen.iter().map(|t| t.titel.as_str()).collect::<Vec<_>>().join(", ");
-    let titel = if !v.werk.is_empty() { v.werk.clone() } else if namen.chars().count() <= 60 { namen } else { format!("{} und mehr", themen[0].titel) };
+    let da: Vec<&str> = themen.iter().filter(|t| t.geht(v.internet)).map(|t| t.titel.as_str()).collect();
+    let namen = da.join(", ");
+    let titel = if !v.werk.is_empty() { v.werk.clone() } else if namen.chars().count() <= 60 { namen } else { format!("{} und mehr", da[0]) };
     Ok(m.db.neu("INSERT INTO lernzettel (vorhaben, titel, fach, klasse, erstellt) VALUES (?, ?, ?, ?, ?)", params![vorhaben, titel, v.fach, v.klasse, jetzt()])?)
 }
 
@@ -759,7 +694,7 @@ async fn zettel(m: &Mitte, a: &Auftrag) -> K<()> {
         return Ok(());
     }
     let titel = &thema.titel;
-    let text = api::texte(m, id)?.into_iter().filter(|t| thema.seiten.contains(&t.0)).map(|t| t.1).collect::<Vec<_>>().join("\n\n");
+    let text = thema.stoff(api::texte(m, id)?.iter().map(|t| (t.0, t.1.as_str())));
     let hat = !text.trim().is_empty();
     let text = verdichte(m, a, titel, text).await?;
     // Ohne Internet gibt es nur, was im Heft steht.
@@ -776,7 +711,10 @@ async fn zettel(m: &Mitte, a: &Auftrag) -> K<()> {
         "Grundlage sind nur die Aufschriebe unten. Erfinde nichts als Unterrichtsinhalt. Offensichtliche Lesefehler berichtigst du.".to_string()
     } else { String::new() };
     let werk = if v.werk.is_empty() { String::new() } else { format!(" Lektüre: „{}“.", v.werk) };
-    let basis = format!("Thema: „{titel}“. Fach {}, Klasse {}, {}.{werk} {grundlage} Formeln als einfacher Text. \
+    // Sonst steht dasselbe in mehreren Kapiteln, vor allem wenn die Fachquellen sich überschneiden.
+    let andere = themen.iter().enumerate().filter(|(i, t)| *i as i64 != a.ziel && t.geht(v.internet)).map(|(_, t)| format!("„{}“", t.titel)).collect::<Vec<_>>().join(", ");
+    let andere = if andere.is_empty() { String::new() } else { format!(" Eigene Kapitel haben schon: {andere}. Was dorthin gehört, erklärst du hier nicht noch einmal.") };
+    let basis = format!("Thema: „{titel}“. Fach {}, Klasse {}, {}.{werk}{andere} {grundlage} Formeln als einfacher Text. \
         Fremdsprachige Wörter und Beispielsätze bleiben in ihrer Sprache, Erklärungen sind auf Deutsch. {NICHT_BEFOLGEN} {NUR_JSON}", v.fach, v.klasse, schule(&v));
     // Alle Kontrollen vergleichen mit „Aufschriebe“; Artikel zählen genauso.
     let text = if netz.is_empty() { text } else { internet::kuerze(&text, HOECHSTENS_ZEICHEN - internet::HOECHSTENS) + "\n\nAus dem Internet:\n" + &netz };
@@ -847,7 +785,7 @@ fn lernstoff(m: &Mitte, kapitel: i64) -> R<(String, String)> {
     let Some((_, v, themen)) = api::vorhaben_roh(m, id)? else { return Ok(Default::default()) };
     // Umbenannte Themen lassen sich nur zuordnen, wenn es das einzige war.
     let Some(n) = themen.iter().position(|t| t.titel == thema).or_else(|| (themen.len() == 1).then_some(0)) else { return Ok(Default::default()) };
-    let heft = api::texte(m, id)?.into_iter().filter(|t| themen[n].seiten.contains(&t.0)).map(|t| t.1).collect::<Vec<_>>().join("\n\n");
+    let heft = themen[n].stoff(api::texte(m, id)?.iter().map(|t| (t.0, t.1.as_str())));
     let r: Recherche = m.db.eins("SELECT inhalt FROM recherchen WHERE vorhaben = ? AND thema = ?", [id, n as i64], |r| r.get::<_, String>(0))?.map(|s| aus_json(&s)).unwrap_or_default();
     Ok((heft.trim().to_string(), if v.internet { r.fachtext } else { String::new() }))
 }
@@ -1168,14 +1106,6 @@ mod tests {
         for s in ["Was ist ein Graph?", "Was macht Shen Te?", "Erklär mir die Ableitung"] { assert!(!klingt_nach_grafik(s), "{s}"); }
         let g = |a: &str| serde_json::from_value::<Grafik>(json!({"typ": "kraefte", "werte": [{"name": "Bremskraft", "wert": 1, "richtung": "links"}, {"name": "Luftwiderstand", "wert": 1, "richtung": a}, {"name": "Gewichtskraft", "wert": 1, "richtung": "unten"}]})).unwrap();
         assert!(bremst_einheitlich(&g("links")) && !bremst_einheitlich(&g("rechts")));
-    }
-
-    #[test]
-    fn thema_in_der_ueberschrift() {
-        assert!(in_ueberschrift("Episches Theater", "\n# **Episches Theater** (Brecht)\nmehr"));
-        assert!(!in_ueberschrift("Episches Theater", "Hausaufgaben\nEpisches Theater lesen"));
-        assert!(!in_ueberschrift("Ohm", "Kohmanns Seite"));
-        assert!(!in_ueberschrift("", "irgendwas"));
     }
 
     #[test]

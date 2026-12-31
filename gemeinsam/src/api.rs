@@ -1,4 +1,5 @@
 //! Anfragen und Antworten der Schnittstelle zwischen Frontend und Backend.
+use crate::themen::Thema;
 use crate::aufgaben::{AufgabenArt, AufgabenText};
 use crate::lernpfad::{FrageRef, SchrittRef, StationsArt};
 use crate::quiz::{Lage, Notenschluessel};
@@ -296,9 +297,9 @@ pub struct NeuesVorhaben {
     /// Titel der Lektüre, für die Namensprüfung; leer, wenn keine.
     pub werk: String,
     pub umfang: Umfang,
-    /// Vorgegebene Themen; leer = KI schlägt vor.
+    /// Vorgegebene Themen, so wie eingetippt; leer = die App findet sie selbst.
     pub themen: Vec<String>,
-    /// Ohne Nachfragen durchlaufen.
+    /// Auch die Textkontrolle auslassen. Der Rest läuft immer von allein.
     pub automatisch: bool,
     /// Schon abgelesene Seiten aus dem Ordner des Fachs.
     pub seiten: Vec<i64>,
@@ -356,12 +357,6 @@ pub enum Phase {
     Fertig,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Thema {
-    pub titel: String,
-    pub seiten: Vec<i64>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StellenArt {
@@ -403,6 +398,9 @@ pub struct Vorhaben {
     pub phase: Phase,
     pub seiten: Vec<Seite>,
     pub themen: Vec<Thema>,
+    /// Was zu keinem Thema passt: Nummer der Seite und worum es dort geht.
+    #[serde(default)]
+    pub uebrig: Vec<(u32, String)>,
     /// Zeile für den Fortschritt, z. B. „Seite 3 von 12“.
     pub schritt: String,
     pub fehler: Vec<String>,

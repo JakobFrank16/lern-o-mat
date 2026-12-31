@@ -79,7 +79,7 @@ fn Formular(von: Option<Anfrage>) -> impl IntoView {
     let fremdes_fach = (!FAECHER.contains(&fremdes_fach.as_str())).then_some(fremdes_fach);
     let klasse = RwSignal::new(von.as_ref().and_then(|a| klasse_aus(&a.kurz.klasse)).map(|k| k.to_string()).or_else(|| gemerkt("klasse")).unwrap_or_else(|| "10".into()));
     let vorgabe = von.as_ref().map(|a| themen_vorschlag(&a.kurz.titel, &a.beschreibung).join("\n")).unwrap_or_default();
-    let (werk, themen, umfang, automatisch) = (RwSignal::new(String::new()), RwSignal::new(vorgabe), RwSignal::new(1usize), RwSignal::new(false));
+    let (werk, themen, umfang) = (RwSignal::new(String::new()), RwSignal::new(vorgabe), RwSignal::new(1usize));
     let (schule, recherche) = (SchulFelder::gemerkt(), RwSignal::new(true));
     let (auswahl, fehler, laeuft, info) = (RwSignal::new(HashSet::<i64>::new()), RwSignal::new(String::new()), RwSignal::new(false), RwSignal::new(String::new()));
 
@@ -112,7 +112,7 @@ fn Formular(von: Option<Anfrage>) -> impl IntoView {
                 fach: fach.get_untracked(), klasse: klasse.get_untracked().parse().unwrap_or(10), werk: werk.get_untracked(),
                 umfang: umfang_aus(umfang.get_untracked()),
                 themen: themen_aus(&themen.get_untracked()),
-                automatisch: automatisch.get_untracked(), seiten: auswahl.get_untracked().into_iter().collect(),
+                automatisch: false, seiten: auswahl.get_untracked().into_iter().collect(),
                 internet: internet.get_untracked(), bilder: bilder.get_untracked(), fotos: true, recherche: recherche.get_untracked(), land, schulart, pfad: None,
                 schreiber: Schreiber::Lokal,
             };
@@ -167,7 +167,8 @@ fn Formular(von: Option<Anfrage>) -> impl IntoView {
                 <p class="leise">"Damit erkennt die App die Namen der Figuren. Nachgeschlagen wird nur der Titel."</p>
             </Show>
             <label for="themen">"Themen vom Lehrer (eins pro Zeile)"</label>
-            <textarea id="themen" rows="4" placeholder="Leer lassen, dann schlägt die KI aus deinen Fotos Themen vor" bind:value=themen></textarea>
+            <textarea id="themen" rows="4" placeholder="Leer lassen, dann findet die App die Themen selbst" bind:value=themen></textarea>
+            <p class="leise">{move || if themen.with(|t| themen_aus(t).is_empty()) { "Die App liest deine Aufschriebe und findet selbst heraus, zu welchen Themen sie gehören. Dafür schlägt sie einzelne Fachwörter bei Wikipedia nach. Ganze Sätze gehen nie ins Internet." } else { "Nur diese Themen kommen in den Lernzettel. Die App sucht dazu alles aus deinen Aufschrieben heraus und schlägt dafür einzelne Fachwörter bei Wikipedia nach. Sie sagt dir, was übrig bleibt und wozu nichts da ist." }}</p>
             <label for="liste">"Oder ein Foto der Themenliste"</label>
             <input id="liste" type="file" accept="image/*" on:change=liste_foto/>
             <p class="leise" role="status">{info}</p>
@@ -181,7 +182,6 @@ fn Formular(von: Option<Anfrage>) -> impl IntoView {
                 </details> }
             })}
             <Show when=move || !internet.get()><label class="wahl"><input type="checkbox" bind:checked=recherche/><span>"Mit Bildungsplan und Fachquellen vergleichen"<br/><span class="leise">"Zeigt Widersprüche und was laut Bildungsplan fehlt. Am Inhalt ändert das nichts."</span></span></label></Show>
-            <label class="wahl"><input type="checkbox" bind:checked=automatisch/><span>"Ohne Nachfragen durchlaufen lassen"</span></label>
             <p class="fehler" role="alert">{fehler}</p>
             <button disabled=laeuft>{move || if laeuft.get() { "Einen Moment …" } else { "Weiter zu den Fotos" }}</button>
         </form>
@@ -226,14 +226,15 @@ pub fn Seite(id: i64) -> impl IntoView {
             Phase::Fertig if v.zettel.is_none() => ().into_any(),
             Phase::Fertig => view! { <div class="zettel"><h1>"Fertig"</h1><p>{if v.angaben.internet { "Der Inhalt kommt auch aus dem Internet. Vergleiche ihn mit dem, was ihr im Unterricht gemacht habt. " } else { "Prüfe die Inhalte kurz mit deinem Heft. " }}"Danach kannst du den Lernzettel freigeben."</p>
                 {v.offen.then(|| view! { <p class="leise" role="status">{if v.schritt.is_empty() { "Grafiken, Tipps und Probearbeiten kommen nach und nach dazu.".to_string() } else { v.schritt.clone() }}</p> })}</div> }.into_any(),
-            p => view! { <div class="zettel"><h1>{match p { Phase::Lesen => "Deine Seiten werden abgelesen", Phase::Zuordnen => "Themen werden zugeordnet", _ => "Dein Lernzettel wird geschrieben" }}</h1>
+            p => view! { <div class="zettel"><h1>{match p { Phase::Lesen => "Deine Seiten werden abgelesen", Phase::Zuordnen => "Deine Aufschriebe werden sortiert", _ => "Dein Lernzettel wird geschrieben" }}</h1>
                 <p role="status">{if v.schritt.is_empty() { "Gleich geht es los …".to_string() } else { v.schritt.clone() }}</p>
-                {(p == Phase::Erstellen).then(|| view! { <div class="balken"><i style=format!("width:{}%", 100 * v.kapitel.len() / v.themen.len().max(1))></i></div><p class="leise">{format!("{} von {} Themen fertig", v.kapitel.len(), v.themen.len())}</p> })}
+                {(p == Phase::Erstellen).then(|| { let n = v.themen.iter().filter(|t| t.geht(v.angaben.internet)).count(); view! { <div class="balken"><i style=format!("width:{}%", 100 * v.kapitel.len() / n.max(1))></i></div><p class="leise">{format!("{} von {n} Themen fertig", v.kapitel.len())}</p> } })}
                 <p class="leise">"Du kannst die App schließen. Es läuft im Hintergrund weiter."</p></div> }.into_any(),
         };
         view! {
             <p class="leise">{kopf}</p>
             {innen}
+            {matches!(v.phase, Phase::Erstellen | Phase::Fertig).then(|| view! { <Bescheid v=v.clone()/> })}
             {v.anfrage.map(|(a, t)| view! { <div class="zettel"><h2>"Aus einer Anfrage"</h2><p>{format!("„{t}“")}</p><a class="knopf alt" href=format!("#/anfrage/{a}")>{if v.zettel.is_some() { "Zur Anfrage: freigeben und verknüpfen" } else { "Zur Anfrage" }}</a></div> })}
             {v.pfad.map(|p| view! { <div class="zettel"><h2>"Dein Lernpfad ist bereit"</h2><a class="knopf" href=format!("#/pfad/{p}")>"Lernpfad öffnen"</a></div> })}
             {v.zettel.map(|z| view! { <div class="zettel"><h2>"Dein Lernzettel"</h2><ul>{v.kapitel.iter().map(|k| view! { <li>{k.clone()}</li> }).collect_view()}</ul><a class="knopf" href=format!("#/zettel/{z}")>"Lernzettel öffnen"</a></div> })}
@@ -244,6 +245,21 @@ pub fn Seite(id: i64) -> impl IntoView {
             {(v.phase != Phase::Fertig || v.offen || v.zettel.is_none()).then(|| view! { <Sicher text=if v.phase == Phase::Fertig && v.zettel.is_some() { "Rest abbrechen" } else if v.phase == Phase::Fertig { "Auftrag löschen" } else { "Erstellen abbrechen" } frage="Wirklich abbrechen?" klasse="alt weg" tu=move |()| spawn_local(async move { match sende::<()>("DELETE", &format!("/api/vorhaben/{id}"), &()).await { Ok(()) => gehe(&v.zettel.map_or("/neu".into(), |z| format!("/zettel/{z}"))), Err(e) => fehler.set(e) } })/> })}
         }
     })
+}
+
+/// Was beim Sortieren auffiel: Themen ohne Aufschriebe, Stellen ohne Thema, doppelt Eingetipptes.
+#[component]
+fn Bescheid(v: Vorhaben) -> impl IntoView {
+    let netz = v.angaben.internet;
+    // Ganz ohne Aufschriebe ist klar, dass alles aus dem Internet kommt.
+    let leer: Vec<String> = if v.seiten.is_empty() { vec![] } else { v.themen.iter().filter(|t| t.seiten.is_empty()).map(|t| format!("„{}“", t.titel)).collect() };
+    let doppelt: Vec<String> = ohne_doppelte(&v.angaben.themen).1.into_iter().map(|t| format!("„{t}“")).collect();
+    if leer.is_empty() && doppelt.is_empty() && v.uebrig.is_empty() { return ().into_any(); }
+    view! { <div class="zettel"><h2>"Gut zu wissen"</h2>
+        {(!leer.is_empty()).then(|| view! { <p><strong>"Dazu steht nichts in deinen Aufschrieben: "</strong>{leer.join(", ")}". "{match (netz, leer.len()) { (true, 1) => "Dieses Thema kommt nur aus dem Internet.", (true, _) => "Diese Themen kommen nur aus dem Internet.", (false, 1) => "Dieses Thema fehlt deshalb im Lernzettel.", _ => "Diese Themen fehlen deshalb im Lernzettel." }}</p> })}
+        {(!v.uebrig.is_empty()).then(|| view! { <p><strong>"Das passt zu keinem Thema und ist nicht im Lernzettel:"</strong></p><ul>{v.uebrig.iter().map(|(n, w)| view! { <li>{format!("Seite {n}: {w}")}</li> }).collect_view()}</ul> })}
+        {(!doppelt.is_empty()).then(|| view! { <p><strong>"Stand doppelt in deiner Liste: "</strong>{doppelt.join(", ")}". Im Lernzettel kommt es nur einmal vor."</p> })}
+    </div> }.into_any()
 }
 
 #[component]
@@ -296,7 +312,7 @@ fn Pruefen(v: Vorhaben, g: Geladen<Vorhaben>, fehler: RwSignal<String>) -> impl 
     view! {
         <div class="zettel">
             <h1>"Stimmt der Text?"</h1>
-            <p>"Die KI hat deine Seiten abgelesen. Tippe auf farbige Stellen, um sie zu prüfen."</p>
+            <p>"Die KI hat deine Seiten abgelesen. Tippe auf farbige Stellen, um sie zu prüfen. Danach läuft alles von allein."</p>
             <p><span class="stelle vorschlag">"Vorschlag"</span>" "<span class="stelle mehrdeutig">"mehrere Möglichkeiten"</span>" "<span class="stelle">"unbekannt"</span></p>
             {(!werk.is_empty()).then(|| view! { <Namen werk g/> })}
             <button on:click=move |_| weiter(id, "geprueft", g, fehler)>"Text passt, weiter"</button>
@@ -391,6 +407,7 @@ fn Themen(v: Vorhaben, g: Geladen<Vorhaben>, fehler: RwSignal<String>) -> impl I
     let seiten: Vec<(i64, u32, String)> = v.seiten.iter().filter_map(|s| s.text.as_ref().map(|t| (s.id, s.nummer, t.clone()))).collect();
     let nummern: Vec<(i64, u32)> = seiten.iter().map(|s| (s.0, s.1)).collect();
     let (n1, n2) = (StoredValue::new(nummern), seiten.clone());
+    let nichts = v.themen.iter().all(|t| t.seiten.is_empty());
     let ohne = move || themen.with(|t| { let hat: HashSet<i64> = t.iter().flat_map(|t| t.1.seiten.clone()).collect(); n1.with_value(|n| n.iter().filter(|s| !hat.contains(&s.0)).map(|s| s.1.to_string()).collect::<Vec<_>>()) });
     let (hat_seiten, netz) = (!seiten.is_empty(), v.angaben.internet);
     let los = move |_| spawn_local(async move {
@@ -399,6 +416,7 @@ fn Themen(v: Vorhaben, g: Geladen<Vorhaben>, fehler: RwSignal<String>) -> impl I
     });
     view! {
         <div class="zettel"><h1>"Passen die Themen?"</h1>
+            {(nichts && hat_seiten).then(|| view! { <p class="warnung">{if v.themen.is_empty() { "Die App konnte zu deinen Aufschrieben kein Thema finden. Trag es hier selbst ein." } else { "Zu deinen Themen hat die App in deinen Aufschrieben nichts gefunden. Ordne die Seiten selbst zu, oder ändere die Themen." }}</p> })}
             <p>"Jedes Thema wird ein Abschnitt in deinem Lernzettel. Tippe auf Seitenzahlen, um sie zuzuordnen."</p>
             {move || { let o = ohne(); (!o.is_empty()).then(|| view! { <p class="warnung">{format!("Noch keinem Thema zugeordnet: Seite {}", o.join(", "))}</p> }) }}
         </div>

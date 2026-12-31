@@ -143,8 +143,8 @@ async fn lies(mut r: reqwest::Response, hoechstens: usize) -> Result<Vec<u8>, St
     Ok(b)
 }
 
-fn puffer(db: &Db, schluessel: &str) -> Option<String> { db.eins("SELECT inhalt FROM abrufe WHERE schluessel = ? AND am > ?", rusqlite::params![schluessel, jetzt() - WOCHE], |r| r.get(0)).ok()? }
-fn merke(db: &Db, schluessel: &str, inhalt: &str) {
+pub fn puffer(db: &Db, schluessel: &str) -> Option<String> { db.eins("SELECT inhalt FROM abrufe WHERE schluessel = ? AND am > ?", rusqlite::params![schluessel, jetzt() - WOCHE], |r| r.get(0)).ok()? }
+pub fn merke(db: &Db, schluessel: &str, inhalt: &str) {
     let _ = db.tu("DELETE FROM abrufe WHERE am < ?", [jetzt() - WOCHE]);
     let _ = db.tu("INSERT OR REPLACE INTO abrufe VALUES (?, ?, ?)", rusqlite::params![schluessel, inhalt, jetzt()]);
 }

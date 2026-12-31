@@ -4,7 +4,7 @@
 //! Daten in Rust um (`db::auf_fassung_2`).
 
 /// Neueste Fassung; ältere Datenbanken werden beim Öffnen bis hierher umgebaut.
-pub const FASSUNG: i64 = 19;
+pub const FASSUNG: i64 = 20;
 
 /// SQL der Fassung 2, die `db::auf_fassung_2` um die Daten herum anwendet.
 pub const ZWEI: &str = include_str!("../migrationen/fassung_02.sql");
@@ -28,4 +28,5 @@ pub const SCHRITTE: &[(i64, &str)] = &[
     (17, include_str!("../migrationen/fassung_17.sql")),
     (18, include_str!("../migrationen/fassung_18.sql")),
     (19, include_str!("../migrationen/fassung_19.sql")),
+    (20, include_str!("../migrationen/fassung_20.sql")),
 ];

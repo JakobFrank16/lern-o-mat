@@ -17,6 +17,7 @@ mod freigaben;
 mod zettel_anfragen;
 mod verbindung;
 mod trainer;
+mod themen_finden;
 
 pub struct App { pub m: Mitte, ordner: PathBuf }
 
@@ -201,7 +202,8 @@ fn schreibt(f: &str) -> String {
     if hat("Kapiteln des Bildungsplans") || hat("Seiten erklären das Schulthema") { return json!({"nummern": [1, 2, 9]}).to_string(); }
     if hat("Welche Anforderungen gehören") { return json!({"nummern": [2, 99]}).to_string(); }
     if hat("Nenne nur klare fachliche Widersprüche") { return json!({"widersprueche": [{"im_kapitel": "im Zellkern", "in_der_quelle": "in den Mitochondrien"}]}).to_string(); }
-    if hat("Bewerte für jedes Thema") { return json!({"punkte": {"1": 3}}).to_string(); }
+    if hat("Unten steht eine Heftseite") { return json!({"abschnitte": [{"stuecke": [1], "worum": "wie Zellen Energie gewinnen", "woerter": ["Zellatmung"], "stoff": true}]}).to_string(); }
+    if hat("Ordne Abschnitte aus einem Schulheft") { return json!({"zuordnung": [{"abschnitt": 1, "thema": 1}]}).to_string(); }
     if hat("Erstelle einen Lernzettel") { return json!({"ueberblick": "Zellen gewinnen Energie.", "abschnitte": [{"titel": "Atmung", "punkte": [{"punkt": "a: eins", "unter": ["b zwei"]}, {"punkt": "c drei"}, "d vier"]}], "begriffe": ["ATP: Energieträger"], "erklaerschritte": ["Glucose wird abgebaut.", "Dabei entsteht ATP."], "hinweis": ""}).to_string(); }
     if hat("Diese Stichpunkte eines Lernzettels sind zu knapp") { return json!({"punkte": [{"nr": 1, "dazu": "Glucose wird mit Sauerstoff abgebaut."}, {"nr": 2, "dazu": "Das erfand der Forscher Rothschild."}, {"nr": 99, "dazu": "Gibt es gar nicht."}]}).to_string(); }
     if hat("Kürze diese Stichpunkte") { return json!({"abschnitte": [{"titel": "Atmung", "punkte": ["Folge: ATP", {"punkt": "Ort: Zelle", "unter": ["Kaiser und König"]}]}]}).to_string(); }
@@ -238,8 +240,11 @@ async fn falsches_netz() -> (String, Gesehen) {
     let g = gesehen.clone();
     let app = Router::new().fallback(move |anfrage: Request| { let g = g.clone(); async move {
         let pfad = anfrage.uri().path().to_string();
+        let frage = anfrage.uri().query().unwrap_or_default().to_string();
         let body = String::from_utf8_lossy(&to_bytes(anfrage.into_body(), 100_000).await.unwrap()).into_owned();
-        g.lock().unwrap().push(format!("{pfad} {body}"));
+        g.lock().unwrap().push(format!("{pfad} {frage} {body}"));
+        // Das Lexikon kennt nur die Photosynthese, auch unter ihrem anderen Namen.
+        if pfad.contains("wikipedia") { return Json(json!({"query": {"redirects": [{"from": "Fotosynthese", "to": "Photosynthese"}], "pages": [{"title": "Photosynthese", "extract": "LEXIKONTEXT"}, {"title": "Calvin-Zyklus", "extract": "Teil der Photosynthese."}]}})).into_response(); }
         let html = |s: String| ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], s).into_response();
         let jahr = db::heute();
         if pfad.ends_with("robots.txt") { return "User-agent: *\nDisallow: /geheim".into_response(); }

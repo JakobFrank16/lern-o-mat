@@ -1,0 +1,276 @@
+[
+ {
+  "fach": "Biologie",
+  "klasse": 11,
+  "liste": [
+   "Fotosynthese",
+   "Zellatmung",
+   "Enzyme",
+   "Immunsystem"
+  ],
+  "seiten": [
+   [
+    {
+     "text": "# Calvin-Zyklus\nOrt: Stroma der Chloroplasten\n- CO2 wird an RuBP gebunden (Enzym RuBisCO)\n- Reduktion mit NADPH und ATP zu G3P\n- Regeneration von RuBP\nErgebnis: Glucose entsteht",
+     "thema": "Fotosynthese"
+    }
+   ],
+   [
+    {
+     "text": "# Glykolyse\nGlucose wird im Cytoplasma in 2 Pyruvat zerlegt\nGewinn: 2 ATP, 2 NADH",
+     "thema": "Zellatmung"
+    },
+    {
+     "text": "## Atmungskette\n- innere Membran der Mitochondrien\n- Elektronen wandern zu Sauerstoff, es entsteht Wasser\n- ca. 28 ATP",
+     "thema": "Zellatmung"
+    }
+   ],
+   [
+    {
+     "text": "# Schlüssel-Schloss-Prinzip\nSubstrat passt genau ins aktive Zentrum\nWirkungsspezifisch und substratspezifisch",
+     "thema": "Enzyme"
+    },
+    {
+     "text": "## Lichtreaktion\nAn der Thylakoidmembran wird Wasser gespalten (Fotolyse)\nEs entstehen O2, ATP und NADPH",
+     "thema": "Fotosynthese"
+    }
+   ],
+   [
+    {
+     "text": "# Regeln im Labor\n- Schutzbrille tragen\n- nichts essen und trinken\n- Haare zusammenbinden\nTest am 12.3., Heft mitbringen",
+     "thema": ""
+    }
+   ],
+   [
+    {
+     "text": "# Hemmung\nKompetitiv: Hemmstoff besetzt das aktive Zentrum\nAllosterisch: Hemmstoff bindet an anderer Stelle, Form ändert sich\nBeispiel: Schwermetalle",
+     "thema": "Enzyme"
+    }
+   ],
+   [
+    {
+     "text": "# Replikation\nHelicase öffnet den Doppelstrang\nPolymerase ergänzt Nukleotide von 5' nach 3'\nsemikonservativ: je ein alter und ein neuer Strang",
+     "thema": ""
+    }
+   ],
+   [
+    {
+     "text": "# RGT-Regel\nBei 10 Grad mehr verdoppelt sich die Geschwindigkeit der Reaktion\nüber 40 Grad: Denaturierung",
+     "thema": "Enzyme"
+    },
+    {
+     "text": "HA: S. 45 Nr. 3",
+     "thema": ""
+    }
+   ]
+  ]
+ },
+ {
+  "fach": "Geschichte",
+  "klasse": 9,
+  "liste": [
+   "Weimarer Republik",
+   "Erster Weltkrieg",
+   "Industrialisierung",
+   "Französische Revolution"
+  ],
+  "seiten": [
+   [
+    {
+     "text": "# Krisenjahr 1923\n- Ruhrbesetzung durch Frankreich\n- Hyperinflation: Brot kostet Milliarden\n- Hitlerputsch in München",
+     "thema": "Weimarer Republik"
+    }
+   ],
+   [
+    {
+     "text": "# Schlieffenplan\nErst Frankreich schnell besiegen, dann gegen Russland\nscheitert an der Marne, danach Stellungskrieg",
+     "thema": "Erster Weltkrieg"
+    },
+    {
+     "text": "## Artikel 48\nReichspräsident darf Notverordnungen erlassen\nSchwäche der Verfassung von 1919",
+     "thema": "Weimarer Republik"
+    }
+   ],
+   [
+    {
+     "text": "# James Watt\nverbessert 1769 die Dampfmaschine\nFabriken brauchen kein Wasser mehr\nSpinning Jenny, mechanischer Webstuhl",
+     "thema": "Industrialisierung"
+    },
+    {
+     "text": "## Soziale Frage\nlange Arbeitszeit, Kinderarbeit, Wohnungsnot\nLösungen: Gewerkschaften, Sozialgesetze von Bismarck",
+     "thema": "Industrialisierung"
+    }
+   ],
+   [
+    {
+     "text": "# Marshallplan\nUSA helfen ab 1948 Westeuropa mit Geld\nZiel: Kommunismus eindämmen",
+     "thema": ""
+    }
+   ],
+   [
+    {
+     "text": "# Balkan als Pulverfass\nAttentat von Sarajevo 28.6.1914\nBlankoscheck an Österreich\nBündnisse ziehen alle hinein",
+     "thema": "Erster Weltkrieg"
+    }
+   ]
+  ]
+ },
+ {
+  "fach": "Physik",
+  "klasse": 9,
+  "liste": [
+   "Elektrizitätslehre",
+   "Mechanik",
+   "Optik"
+  ],
+  "seiten": [
+   [
+    {
+     "text": "# Ohmsches Gesetz\nU = R * I\nEinheit von R: Ohm\nReihenschaltung: R = R1 + R2",
+     "thema": "Elektrizitätslehre"
+    }
+   ],
+   [
+    {
+     "text": "# Geschwindigkeit\nv = s / t\nEinheit m/s\nUmrechnen: mal 3,6",
+     "thema": "Mechanik"
+    },
+    {
+     "text": "## Lichtbrechung\nVon Luft in Wasser: zum Lot hin gebrochen\nTotalreflexion ab dem Grenzwinkel",
+     "thema": "Optik"
+    }
+   ],
+   [
+    {
+     "text": "# Halbwertszeit\nZeit, bis die Hälfte der Kerne zerfallen ist\nJod-131: 8 Tage",
+     "thema": ""
+    }
+   ],
+   [
+    {
+     "text": "# Hebelgesetz\nF1 * a1 = F2 * a2\nBeispiel Wippe, Schere",
+     "thema": "Mechanik"
+    }
+   ]
+  ]
+ },
+ {
+  "fach": "Chemie",
+  "klasse": 9,
+  "liste": [
+   "Säuren und Basen",
+   "Chemische Bindung",
+   "Redoxreaktionen"
+  ],
+  "seiten": [
+   [
+    {
+     "text": "# Neutralisation\nHCl + NaOH → NaCl + H2O\nes wird warm\npH-Wert geht Richtung 7",
+     "thema": "Säuren und Basen"
+    }
+   ],
+   [
+    {
+     "text": "# Kochsalz\nNa gibt ein Elektron ab, Cl nimmt es auf\nIonen ziehen sich an, es entsteht ein Gitter\nhoher Schmelzpunkt, spröde",
+     "thema": "Chemische Bindung"
+    },
+    {
+     "text": "# Rosten\nEisen reagiert langsam mit Sauerstoff und Wasser\nEisen gibt Elektronen ab",
+     "thema": "Redoxreaktionen"
+    }
+   ],
+   [
+    {
+     "text": "# Lackmus und Universalindikator\nrot unter 7, blau über 7\nZitronensaft: rot, Seifenlauge: blau",
+     "thema": "Säuren und Basen"
+    },
+    {
+     "text": "Arbeit am Freitag! Taschenrechner mitbringen",
+     "thema": ""
+    }
+   ],
+   [
+    {
+     "text": "# Erdöl\nStoffgemisch aus Alkanen\nFraktionierte Destillation im Turm: Benzin, Diesel, Schweröl",
+     "thema": ""
+    }
+   ]
+  ]
+ },
+ {
+  "fach": "Geographie",
+  "klasse": 8,
+  "liste": [
+   "Plattentektonik",
+   "Tropischer Regenwald",
+   "Klimawandel"
+  ],
+  "seiten": [
+   [
+    {
+     "text": "# San-Andreas-Verwerfung\nZwei Platten schieben aneinander vorbei\nSpannung löst sich ruckartig: Erdbeben",
+     "thema": "Plattentektonik"
+    },
+    {
+     "text": "# Stockwerkbau\nUrwaldriesen, Kronendach, Strauchschicht\nam Boden kommt kaum Licht an",
+     "thema": "Tropischer Regenwald"
+    }
+   ],
+   [
+    {
+     "text": "# Treibhausgase\nCO2 und Methan halten Wärme zurück\nQuellen: Verkehr, Kohle, Rinder",
+     "thema": "Klimawandel"
+    }
+   ],
+   [
+    {
+     "text": "# Landflucht\nJunge Leute ziehen in die Stadt\nPush: keine Arbeit, Pull: Schulen, Ärzte\nMegastädte wachsen, Slums",
+     "thema": ""
+    }
+   ],
+   [
+    {
+     "text": "# Brandrodung\nBauern brennen Flächen ab, Boden nach 3 Jahren ausgelaugt\nKurzgeschlossener Nährstoffkreislauf",
+     "thema": "Tropischer Regenwald"
+    },
+    {
+     "text": "# Seafloor Spreading\nAm mittelozeanischen Rücken steigt Magma auf\nneuer Meeresboden entsteht",
+     "thema": "Plattentektonik"
+    }
+   ]
+  ]
+ },
+ {
+  "fach": "Deutsch",
+  "klasse": 9,
+  "liste": [
+   "Kurzgeschichte",
+   "Erörterung",
+   "Ballade"
+  ],
+  "seiten": [
+   [
+    {
+     "text": "# Das Brot (Borchert)\noffener Anfang, kurzer Ausschnitt aus dem Alltag\nwenige Figuren, Wendepunkt: Lüge des Mannes",
+     "thema": "Kurzgeschichte"
+    }
+   ],
+   [
+    {
+     "text": "# These, Argument, Beispiel\nerst Gegenseite, dann eigene Meinung (Sanduhr)\nSchluss: Fazit",
+     "thema": "Erörterung"
+    },
+    {
+     "text": "# Der Erlkönig\nVater reitet mit krankem Kind durch die Nacht\nerzählt eine Handlung, hat Strophen und Dialog",
+     "thema": "Ballade"
+    }
+   ],
+   [
+    {
+     "text": "# Konjunktiv I\nindirekte Rede: er sage, er habe\nErsatzform: Konjunktiv II",
+     "thema": ""
+    }
+   ]
+  ]
+ }
+]

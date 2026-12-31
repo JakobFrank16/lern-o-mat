@@ -16,6 +16,7 @@ pub mod quiz;
 pub mod rechnen;
 pub mod stichpunkte;
 pub mod schreiben;
+pub mod themen;
 pub mod vokabeln;
 pub mod zettel;
 
@@ -26,4 +27,5 @@ pub use faecher::*;
 pub use gestaltung::*;
 pub use heute::*;
 pub use quiz::*;
+pub use themen::*;
 pub use zettel::*;

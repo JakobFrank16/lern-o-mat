@@ -97,12 +97,13 @@ fn vorhaben_ganz(m: &Mitte, id: i64) -> R<Vorhaben> {
         let was = match art.as_str() { "zettel" | "recherche" => themen.get(ziel as usize).map_or("Lernzettel".into(), |t| format!("„{}“", t.titel)), "zuordnen" => "Themen".into(), _ => "Probearbeit".into() };
         Ok(format!("{was}: {f}"))
     })?;
+    let uebrig = crate::themen::uebrig_zu(&m.db.eins("SELECT uebrig FROM vorhaben WHERE id = ?", [id], |r| r.get::<_, String>(0))?.unwrap_or_default(), &seiten);
     let kapitel = m.db.alle("SELECT thema FROM zettel WHERE vorhaben = ? ORDER BY id", [id], |r| r.get(0))?;
     let zettel = m.db.eins("SELECT id FROM lernzettel WHERE vorhaben = ?", [id], |r| r.get(0))?;
     let pfad = if angaben.pfad.is_some() { pfad_zu(m, id)? } else { None };
     let erstellt = m.db.zahl("SELECT erstellt FROM vorhaben WHERE id = ?", [id])?;
     let offen = m.db.zahl("SELECT count(*) FROM auftraege WHERE vorhaben = ? AND status IN ('wartet', 'laeuft')", [id])? > 0;
-    Ok(Vorhaben { id, angaben, phase, seiten, themen, schritt, fehler, kapitel, zettel, pfad, offen, erstellt, anfrage: crate::anfragen::zu_vorhaben(m, id)? })
+    Ok(Vorhaben { id, angaben, phase, seiten, themen, uebrig, schritt, fehler, kapitel, zettel, pfad, offen, erstellt, anfrage: crate::anfragen::zu_vorhaben(m, id)? })
 }
 
 fn pfad_zu(m: &Mitte, vorhaben: i64) -> R<Option<i64>> {
@@ -154,7 +155,8 @@ pub async fn vorhaben_anlegen(m: &Mitte, mut a: NeuesVorhaben) -> R<i64> {
     if !a.werk.is_empty() && namen(m, &a.werk)?.is_empty() && let Some(n) = ki::schlage_nach(m, &a.werk).await {
         m.db.tu("INSERT OR REPLACE INTO werke VALUES (?, ?)", params![a.werk, als_json(&n)])?;
     }
-    let themen: Vec<Thema> = a.themen.iter().map(|t| Thema { titel: t.clone(), seiten: vec![] }).collect();
+    // In den Angaben bleibt die Liste, wie sie war: Daran sieht der Admin, was doppelt war.
+    let themen: Vec<Thema> = ohne_doppelte(&a.themen).0.into_iter().map(|titel| Thema { titel, ..Default::default() }).collect();
     let id = m.db.neu("INSERT INTO vorhaben (angaben, phase, themen, erstellt) VALUES (?, ?, ?, ?)", params![als_json(&a), phase_text(Phase::Hochladen), als_json(&themen), jetzt()])?;
     for s in &a.seiten { m.db.tu("INSERT OR IGNORE INTO vorhaben_seiten SELECT ?, id FROM seiten WHERE id = ? AND text IS NOT NULL", [id, *s])?; }
     // Mit Internet braucht es keine Fotos. Kommen keine: gleich schreiben, mit Aufschrieben vorher zuordnen.
@@ -209,9 +211,9 @@ pub async fn geprueft(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>) -> 
 pub async fn themen_fertig(State(m): State<Mitte>, _: Admin, Path(id): Path<i64>, Json(themen): Json<Vec<Thema>>) -> Leer {
     erwarte(&m, id, Phase::Themen)?;
     let eigene: HashSet<i64> = texte(&m, id)?.iter().map(|t| t.0).collect();
-    let themen: Vec<Thema> = themen.into_iter().map(|t| Thema { titel: t.titel.trim().chars().take(200).collect(), seiten: t.seiten.into_iter().filter(|s| eigene.contains(s)).collect() }).filter(|t| !t.titel.is_empty()).collect();
+    let themen: Vec<Thema> = themen.into_iter().map(|t| Thema { titel: t.titel.trim().chars().take(200).collect(), teile: t.teile.into_iter().filter(|x| t.seiten.contains(&x.seite)).collect(), seiten: t.seiten.into_iter().filter(|s| eigene.contains(s)).collect() }).filter(|t| !t.titel.is_empty()).collect();
     if themen.is_empty() || themen.len() > 40 { return Err(Fehler::eingabe("Es braucht 1 bis 40 Themen.")); }
-    m.db.tu("UPDATE vorhaben SET themen = ? WHERE id = ?", params![als_json(&themen), id])?;
+    m.db.tu("UPDATE vorhaben SET themen = ?, uebrig = '[]' WHERE id = ?", params![als_json(&themen), id])?;
     ki::erstellen_starten(&m, id)?;
     OK
 }
