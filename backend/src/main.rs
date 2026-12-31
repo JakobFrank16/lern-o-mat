@@ -21,6 +21,7 @@ mod ki;
 mod koppeln;
 mod lernen;
 mod meldung;
+mod migrationen;
 mod muster;
 mod pdf;
 mod pfad;
