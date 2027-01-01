@@ -24,6 +24,7 @@ async fn chat_kennt_nur_freigegebenes_und_das_profil() {
     let (_, c) = a.ruf("POST", "/api/chats", &s, json!({"zettel": z})).await;
     let t = frage(s.clone(), c.clone()).await;
     assert!(t.contains("Realschule in Bayern, Klasse 9") && t.contains("Optik") && t.contains("QUIZSTOFF"));
+    assert!(t.contains("Der erste Satz ist schon die Antwort") && !t.contains("Überlege") && !t.contains("{ART}"));
     assert!(!t.contains("ZETTELSTOFF"), "Lernzettel ist nicht freigegeben");
     // Dasselbe gilt für den Text, den man in eine eigene KI mitnimmt.
     let mitnehmen = format!("/api/chats/{c}/stoff");
@@ -45,8 +46,10 @@ async fn chat_kennt_nur_freigegebenes_und_das_profil() {
     let (_, c) = a.ruf("POST", "/api/chats", &s, json!({"zettel": null, "probe": b["id"]})).await;
     let t = frage(s.clone(), c.clone()).await;
     assert!(t.contains("noch nicht abgegeben") && !t.contains("GEHEIM"));
+    assert!(t.contains("Verrate nie") && t.contains("Hilf mir\\n\\n(Hinweis des Programms") && !t.contains("Der erste Satz ist schon die Antwort"), "vor der Abgabe nur Denkanstöße");
     a.ruf("POST", &format!("/api/bearbeitungen/{}/abgeben", b["id"]), &s, json!(null)).await;
-    assert!(frage(s.clone(), c).await.contains("GEHEIM"));
+    let t = frage(s.clone(), c).await;
+    assert!(t.contains("GEHEIM") && !t.contains("Hinweis des Programms"));
     // Der Admin chattet genauso.
     let (_, c) = a.ruf("POST", "/api/chats", &admin, json!({"zettel": z})).await;
     assert!(frage(admin.clone(), c).await.contains("ZETTELSTOFF"));
