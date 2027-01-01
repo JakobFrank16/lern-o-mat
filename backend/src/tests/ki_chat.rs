@@ -61,7 +61,7 @@ async fn chat_kennt_nur_freigegebenes_und_das_profil() {
 }
 
 #[tokio::test]
-async fn admin_schont_die_kostenlose_menge_wenn_sein_rechner_an_ist() {
+async fn fragen_gehen_in_die_cloud_bis_die_menge_leer_ist() {
     use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
     // Der eigene KI-Rechner lässt sich im Test ein- und ausschalten.
     let an = Arc::new(AtomicBool::new(true));
@@ -76,7 +76,7 @@ async fn admin_schont_die_kostenlose_menge_wenn_sein_rechner_an_ist() {
     let (wolke, _) = falsche_ki(|_| "wolke".into()).await;
     let a = App::mit(anbieter::tests::ki(Some(anbieter::tests::anbieter(anbieter::Art::Connector, &eigener)), Some(anbieter::tests::anbieter(anbieter::Art::Cloud("Cloudflare"), &wolke))), None);
     let (admin, kind, ..) = a.klasse().await;
-    for (s, eigen) in [(&admin, true), (&kind, false)] { assert_eq!(a.ruf("GET", "/api/ki/hinweis", s, json!(null)).await.1, json!({"cloud": "Cloudflare", "zuerst_eigener": eigen})); }
+    for s in [&admin, &kind] { assert_eq!(a.ruf("GET", "/api/ki/hinweis", s, json!(null)).await.1, json!({"cloud": "Cloudflare"})); }
     tokio::spawn(chat::arbeite(a.m.clone()));
     let frage = |s: String| { let a = &a; async move {
         let (_, c) = a.ruf("POST", "/api/chats", &s, json!({"zettel": null})).await;
@@ -85,7 +85,7 @@ async fn admin_schont_die_kostenlose_menge_wenn_sein_rechner_an_ist() {
         bis("Antwort", || async { a.ruf("GET", &w, &s, json!(null)).await.1["stand"] == json!("fertig") }).await;
         a.ruf("GET", &w, &s, json!(null)).await.1["text"].as_str().unwrap().to_string()
     } };
-    assert_eq!((frage(admin.clone()).await.as_str(), frage(kind.clone()).await.as_str()), ("eigener", "wolke"));
+    assert_eq!((frage(admin.clone()).await.as_str(), frage(kind.clone()).await.as_str()), ("wolke", "wolke"), "auch der Admin, obwohl sein Rechner an ist");
     an.store(false, SeqCst);
     assert_eq!((frage(admin.clone()).await.as_str(), frage(kind.clone()).await.as_str()), ("wolke", "wolke"));
     // Ist die Menge weg und der Rechner aus, nimmt der Chat nichts mehr an und verbraucht nichts.
@@ -96,6 +96,7 @@ async fn admin_schont_die_kostenlose_menge_wenn_sein_rechner_an_ist() {
     assert!(s == 429 && v["fehler"].as_str().unwrap().contains("Morgen geht es weiter"), "{s} {v}");
     assert_eq!(a.ruf("GET", &w, &kind, json!(null)).await.1["nachrichten"], json!([]));
     an.store(true, SeqCst);
+    assert_eq!(frage(admin).await, "eigener");
     assert_eq!(frage(kind).await, "eigener", "der eigene Rechner springt für alle ein");
 }
 

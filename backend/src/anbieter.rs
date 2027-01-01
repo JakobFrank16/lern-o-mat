@@ -225,7 +225,8 @@ impl Ki {
         self.cloud.as_ref().filter(|c| c.art == CLOUDFLARE && FUER_CLOUDFLARE.contains(&lage().zweck) && (self.hefte_in_cloud || !(lage().heft || hat_bild(nachrichten))))
     }
 
-    /// Der Admin besitzt den KI-Rechner: Seine Fragen gehen dorthin, solange er an ist. So bleibt die kostenlose Menge den anderen.
+    /// Der Admin besitzt den KI-Rechner: Seine Korrekturen gehen dorthin, solange er an ist. So bleibt mehr von der kostenlosen Menge.
+    /// Seine Fragen im Chat nicht mehr: Das größere Modell in der Cloud antwortet genauer.
     pub fn admin_zuerst_eigen(&self) -> bool { self.lokal.is_some() && self.cloud.as_ref().is_some_and(|c| c.art == CLOUDFLARE) }
 
     pub async fn eigener_an(&self) -> bool { match &self.lokal { Some(l) => self.da(l).await.is_ok(), None => false } }
@@ -339,8 +340,8 @@ impl Ki {
     }
 
     /// Lädt das Modell auf dem eigenen Rechner vor, damit die erste Antwort im Chat nicht darauf wartet.
-    pub async fn waerme(&self, admin: bool) {
-        if (self.cloud.is_some() && !(admin && self.admin_zuerst_eigen())) || self.lokal.is_none() || jetzt() - self.benutzt.load(Relaxed) < 240 { return; }
+    pub async fn waerme(&self) {
+        if self.cloud_frei().is_some() || self.lokal.is_none() || jetzt() - self.benutzt.load(Relaxed) < 240 { return; }
         let _ = mit("vorladen", true, self.gespraech(json!([{"role": "user", "content": "Hallo"}]), 1)).await;
     }
 

@@ -18,7 +18,7 @@ Es antwortet Gemma 4 26B (Apache 2.0) über Workers AI. Geprüft am 25.12.2026 i
 - Kosten: 10.000 „Neurons“ am Tag sind frei. Im kostenlosen Tarif („Workers Free“) wird danach gesperrt, nicht abgerechnet. Nie auf „Workers Paid“ umstellen, sonst kostet es.
 - Menge: Das reicht je nach Länge des Lernzettels für ungefähr 100 bis 200 Fragen am Tag, zusammen für alle. Die Menge beginnt um 0 Uhr UTC neu (1 oder 2 Uhr nachts).
 - Eigene Grenze: Die App hört bei geschätzt 9.000 Neurons von selbst auf, also vor dem Ende der kostenlosen Menge. Danach antwortet nur noch der KI-Rechner. Ist er aus, nimmt der Chat bis zum nächsten Tag keine Fragen an; Korrekturen warten. Nachkaufen kann in der App niemand. Andere Programme mit demselben Konto zählt die App nicht mit.
-- Admin: Fragen und Korrekturen des Admins beantwortet der KI-Rechner, solange er an ist. So bleibt die Menge den anderen.
+- Admin: Korrekturen des Admins macht der KI-Rechner, solange er an ist. Das schont die Menge. Seine Fragen im Chat gehen wie alle anderen zuerst an Cloudflare (Wunsch vom 01.01.2027): Das größere Modell antwortet genauer.
 - Nur Chat und Korrektur (Wunsch vom 28.12.2026): Lernzettel, Grafiken, Tipps, Quizfragen und Probearbeiten schreibt der KI-Rechner. Ist er aus, warten sie.
 - Notfall-Bilder: Findet die App kein fertiges Bild, darf Cloudflare eins malen, höchstens 6 am Tag, je etwa 60 Neurons (gerechnet wird mit 100). Nur der Admin kann das einschalten und Bilder annehmen.
 - Alter: Ein Mindestalter für die Nutzer einer App steht dort nicht. Bei Minderjährigen schließen die Eltern den Vertrag.
