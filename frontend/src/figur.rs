@@ -30,11 +30,13 @@ pub fn Figur(#[prop(into)] pose: Signal<&'static str>) -> impl IntoView {
 }
 
 /// Lomi denkt nach, solange eine Antwort entsteht: In seiner Gedankenblase wechseln Buch, Stift und Glühbirne.
+/// Nach einem ganzen Satz, etwa warum es dauert, stehen keine Pünktchen.
 #[component]
-pub fn Denkt(text: &'static str) -> impl IntoView {
-    view! { <div class="lomi-denkt" role="status"><Figur pose="denkt gruebelt"/><p class="gedanke">
+pub fn Denkt(#[prop(into)] text: Signal<String>) -> impl IntoView {
+    let satz = move || text.with(|t| t.ends_with('.'));
+    view! { <div class="lomi-denkt" role="status"><Figur pose="denkt gruebelt"/><p class="gedanke" class:satz=satz>
         <span class="gedanke-bild" aria-hidden="true"><Symbol name="lernen"/><Symbol name="stift"/><Symbol name="idee"/></span>
-        <span>{text}<span class="denkt" aria-hidden="true"><i></i><i></i><i></i></span></span></p></div> }
+        <span>{text}{move || (!satz()).then(|| view! { <span class="denkt" aria-hidden="true"><i></i><i></i><i></i></span> })}</span></p></div> }
 }
 
 /// Figur mit Sprechblase. Ein neuer Text erscheint mit einer kleinen Bewegung und wird vorgelesen, wenn jemand eine Vorlesehilfe nutzt.

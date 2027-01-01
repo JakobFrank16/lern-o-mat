@@ -229,9 +229,12 @@ pub fn Seite(id: i64) -> impl IntoView {
     let offen = Memo::new(move |_| g.wert.with(|w| matches!(w, Some(Ok(c)) if c.nachrichten.last().is_some_and(|n| matches!(n.stand, AntwortStand::Wartet | AntwortStand::Laeuft)))));
     let zahl = Memo::new(move |_| g.wert.with(|w| match w { Some(Ok(c)) => c.nachrichten.iter().filter(|n| !n.text.is_empty()).count(), _ => 0 }));
     let ende = NodeRef::<leptos::html::Div>::new();
-    let live = RwSignal::new(String::new());
-    // Gefragt wird viermal in der Sekunde; Lomi soll dabei nicht jedes Mal neu anfangen.
-    let denkt = Memo::new(move |_| live.with(String::is_empty));
+    // Wie weit die offene Antwort ist. Der Verlauf wird erst neu gezeichnet, wenn sie fertig ist, sonst fängt Lomi mittendrin von vorn an.
+    let verlauf = RwSignal::new(None::<(AntwortStand, String)>);
+    // Kommt die Antwort sehr schnell, wäre Lomi sonst nur ein Aufblitzen.
+    let haelt = RwSignal::new(false);
+    let live = Memo::new(move |_| verlauf.with(|l| match l { Some((AntwortStand::Laeuft, t)) => t.clone(), _ => String::new() }));
+    let grund = Memo::new(move |_| verlauf.with(|l| matches!(l, Some((AntwortStand::Wartet, t)) if !t.is_empty())));
     // Mitscrollen, außer jemand liest gerade weiter oben.
     let unten = move || ende.get_untracked().is_none_or(|e| e.get_bounding_client_rect().bottom() < window().inner_height().ok().and_then(|h| h.as_f64()).unwrap_or(0.0) + 260.0);
     Effect::new(move |_| if !live.with(String::is_empty) && unten() {
@@ -240,18 +243,22 @@ pub fn Seite(id: i64) -> impl IntoView {
     Effect::new(move |vorher: Option<usize>| { let n = zahl.get(); if n > 0 && (vorher.unwrap_or(0) == 0 || unten()) {
         set_timeout(move || if let Some(Some(e)) = ende.try_get_untracked() { e.scroll_into_view_with_bool(false) }, std::time::Duration::from_millis(60));
     } n });
+    // Mit dem Grund wächst die Blase, und der Knopf „Ohne PC antworten“ kommt dazu.
+    Effect::new(move |_| if grund.get() && unten() {
+        set_timeout(move || if let Some(Some(e)) = ende.try_get_untracked() { e.scroll_into_view_with_bool(false) }, std::time::Duration::from_millis(60));
+    });
     let lebt = StoredValue::new(());
     spawn_local(async move {
         loop {
             gloo_timers::future::TimeoutFuture::new(250).await;
             if lebt.try_get_value().is_none() { break; }
-            if offen.try_get_untracked() != Some(true) { continue; }
-            // Nur die laufende Antwort holen; der ganze Verlauf kommt, wenn sich ihr Stand ändert.
+            if offen.try_get_untracked() != Some(true) || haelt.try_get_untracked() != Some(false) { continue; }
+            // Nur die laufende Antwort holen; der ganze Verlauf kommt, wenn sie fertig ist.
             let Ok(n) = hole::<Nachricht>(&format!("/api/chats/{id}/letzte")).await else { gloo_timers::future::TimeoutFuture::new(2000).await; continue };
-            let alt = g.wert.try_with_untracked(|w| match w { Some(Ok(c)) => c.nachrichten.last().map(|n| (n.stand, n.text.clone())), _ => None }).flatten();
+            if !matches!(n.stand, AntwortStand::Wartet | AntwortStand::Laeuft) { g.neu(); continue; }
             let wartet = n.stand == AntwortStand::Wartet;
-            if alt.as_ref().map(|a| a.0) != Some(n.stand) || (wartet && alt.is_some_and(|a| a.1 != n.text)) { g.neu(); }
-            if n.stand == AntwortStand::Laeuft { let _ = live.try_set(n.text); } else if wartet { gloo_timers::future::TimeoutFuture::new(750).await; }
+            let _ = verlauf.try_set(Some((n.stand, n.text)));
+            if wartet { gloo_timers::future::TimeoutFuture::new(750).await; }
         }
     });
     let nimm = move |dateien: Vec<web_sys::File>| {
@@ -351,7 +358,12 @@ pub fn Seite(id: i64) -> impl IntoView {
         fehler.set(String::new());
         spawn_local(async move {
             match sende::<()>("POST", &format!("/api/chats/{id}"), &NeueNachricht { text: text.get_untracked(), bilder: bilder.get_untracked() }).await {
-                Ok(()) => { let _ = live.try_set(String::new()); let _ = text.try_set(String::new()); let _ = bilder.try_set(vec![]); g.neu(); }
+                Ok(()) => {
+                    let _ = (verlauf.try_set(None), haelt.try_set(true));
+                    set_timeout(move || { let _ = haelt.try_set(false); }, std::time::Duration::from_millis(1500));
+                    let _ = text.try_set(String::new()); let _ = bilder.try_set(vec![]);
+                    g.neu();
+                }
                 Err(e) => { let _ = fehler.try_set(e); }
             }
             let _ = sendet.try_set(false);
@@ -366,10 +378,16 @@ pub fn Seite(id: i64) -> impl IntoView {
                 let gefragt = StoredValue::new(c.nachrichten.iter().rev().find(|n| !n.von_ki).map(|n| n.text.clone()).unwrap_or_default()); c.nachrichten.into_iter().map(|n| {
                     let zeichnen = n.von_ki && n.stand == AntwortStand::Fertig && n.grafik.is_none() && Some(n.id) == letzte;
                     let klasse = if n.von_ki { "blase ki" } else { "blase ich" };
+                    let offene = matches!(n.stand, AntwortStand::Wartet | AntwortStand::Laeuft);
+                    let anfang = (n.stand, n.text.clone());
+                    let jetzt = Memo::new(move |_| verlauf.get().unwrap_or_else(|| anfang.clone()));
+                    let wartet = Memo::new(move |_| !haelt.get() && jetzt.with(|j| j.0 == AntwortStand::Wartet));
                     let innen = match n.stand {
-                        AntwortStand::Laeuft => view! { {move || if denkt.get() { view! { <Denkt text="Lomi denkt nach"/> }.into_any() } else { (move || antwort_text(&live.get())).into_any() }} }.into_any(),
-                        AntwortStand::Wartet if n.text.is_empty() => view! { <Denkt text="Gleich bist du dran"/> }.into_any(),
-                        AntwortStand::Wartet => view! { <p class="leise" role="status">{format!("{} Die Antwort kommt automatisch, sobald es weitergeht.", n.text)}</p> }.into_any(),
+                        AntwortStand::Wartet | AntwortStand::Laeuft => {
+                            let denkt = Memo::new(move |_| jetzt.with(|(s, t)| *s == AntwortStand::Wartet || t.is_empty()));
+                            let spruch = Signal::derive(move || if !wartet.get() { "Lomi denkt nach".to_string() } else { jetzt.with(|(_, t)| if t.is_empty() { "Gleich bist du dran".into() } else { format!("{t} Die Antwort kommt automatisch, sobald es weitergeht.") }) });
+                            view! { {move || if denkt.get() { view! { <Denkt text=spruch/> }.into_any() } else { (move || jetzt.with(|j| antwort_text(&j.1))).into_any() }} }.into_any()
+                        }
                         AntwortStand::Fehler => view! { <p class="fehler">{n.text}</p> }.into_any(),
                         AntwortStand::Fertig if n.von_ki => antwort_text(&n.text).into_any(),
                         AntwortStand::Fertig => view! { <p class="abschrift">{n.text}</p> }.into_any(),
@@ -378,7 +396,7 @@ pub fn Seite(id: i64) -> impl IntoView {
                         {(!n.bilder.is_empty()).then(|| view! { <div class="bilder">{n.bilder.iter().map(|b| view! { <img src=adresse(&format!("/api/chatbild/{b}")) alt="Dein Bild"/> }).collect_view()}</div> })}
                         {innen}
                         {n.grafik.map(|g| view! { <GrafikBild g/><p class="leise">"Von der KI gezeichnet. Prüfe, ob alles stimmt."</p> })}
-                        {(n.stand == AntwortStand::Wartet && !gefragt.with_value(String::is_empty)).then(|| view! { <button class="alt klein" disabled=move || stoff.wert.with(Option::is_none) on:click=move |_| ohne_pc(gefragt.get_value())>"Ohne PC antworten"</button> })}
+                        {move || (offene && wartet.get() && !gefragt.with_value(String::is_empty)).then(|| view! { <button class="alt klein" disabled=move || stoff.wert.with(Option::is_none) on:click=move |_| ohne_pc(gefragt.get_value())>"Ohne PC antworten"</button> })}
                         {match n.herkunft {
                             Herkunft::Eingefuegt if n.von_ki => Some("Aus einer anderen App eingefügt. Prüfe, ob alles stimmt."),
                             Herkunft::Geraet if n.von_ki => Some("Von der kleinen KI auf deinem Gerät. Sie macht öfter Fehler: Vergleiche mit dem Lernzettel."),
